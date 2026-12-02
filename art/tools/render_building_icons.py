@@ -67,7 +67,7 @@ def cable_icon_model(scene, mat):
         uv = bm.loops.layers.uv.new("UVMap")
         for f in bm.faces:
             for loop in f.loops:
-                loop[uv].uv = ((col * 8 + 4) / 64, 1.0 - (row * 8 + 4) / 64)
+                loop[uv].uv = ((col * 8 + 4) / 128, 1.0 - (row * 8 + 4) / 128)
     def add(name, bm, col, row):
         uv_to(bm, col, row)
         me = bpy.data.meshes.new(name)

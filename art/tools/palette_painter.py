@@ -5,13 +5,15 @@
 # Regla de la guía de arte: biselar primero y pintar después.
 #
 # Uso: abrir este archivo en el Editor de texto de Blender y pulsar «Ejecutar script» (Alt+P).
+# Paleta B (D-292/D-293): 128×128 px, rejilla de 16×16. Columnas 0-7 = acabado de siempre; columnas 8-15 = los mismos
+# colores con el acabado contrario (mate ↔ pulido).
 # Dónde tocar: si la paleta cambia de tamaño, PALETTE_SIZE y SWATCH; si cambian las familias, ROW_NAMES.
 
 import bpy
 import bmesh
 from mathutils import Vector
 
-PALETTE_SIZE = 64      # píxeles de lado de palette.png
+PALETTE_SIZE = 128     # píxeles de lado de palette.png
 SWATCH = 8             # píxeles de cada cuadrito
 GRID = PALETTE_SIZE // SWATCH
 MATERIAL_NAME = "palette"
@@ -19,6 +21,8 @@ IMAGE_NAME = "palette.png"
 ROW_NAMES = [
     "Madera", "Piedra y arena", "Verdes", "Cobre | malaquita",
     "Arcilla y tierra", "Grises del Nexo", "Ámbar y fuego", "Agua | cristal",
+    "Hierro forjado", "Óxido y chatarra", "Latón", "Madera curtida",
+    "Quitina lacada", "Paja y fibras", "Esmaltes", "Musgos secos",
 ]
 
 
@@ -98,7 +102,7 @@ class FORMICA_PT_palette(bpy.types.Panel):
         settings = context.scene.formica_palette
         layout = self.layout
         layout.prop(settings, "row")
-        layout.label(text=ROW_NAMES[settings.row])
+        layout.label(text=ROW_NAMES[settings.row] + (" · acabado contrario" if settings.col >= 8 else ""))
         layout.prop(settings, "col")
         layout.prop(settings, "preview", text="")
         layout.operator("formica.paint_swatch", icon="BRUSH_DATA")

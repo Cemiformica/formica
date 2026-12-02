@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.normpath(bpy.path.abspath("//../tools")))
 import crest
 importlib.reload(crest)
 
-PALETTE = 64
+PALETTE = 128
 SWATCH = 8
 ROOT = "logistic_box"
 TEXTURE = "//../../assets/textures/palette.png"

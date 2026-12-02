@@ -141,6 +141,7 @@ func rebuild(island: IslandState) -> void:
 		_build_sea(island.layout)
 		_build_debris(island.layout)
 		_build_rocks(island.layout)
+		_build_singular_tree(island.layout)
 		_build_plants(island.layout)
 		_build_cascade(island)
 		_refresh_grass(island.layout)
@@ -959,6 +960,42 @@ func _build_rocks(layout: IslandLayout) -> void:
 		instance.name = "Rocks_" + piece
 		instance.multimesh = multi
 		add_child(instance)
+
+
+## Árbol singular (sesión 35, `Arbol-singular.md`): en el centro de las casillas `G` del plano. El montículo de
+## `IslandLayout` baja hacia los lados: el árbol se hunde lo justo para que las puntas de todas las raíces se claven.
+const SINGULAR_TREE_CHAR: String = "G"
+## Giro del árbol (César): en Blender la boca mira al oeste y la inclinación va al sur; girado 70° la boca mira al
+## sur-suroeste, a la explanada de la cumbre, y la inclinación y la rama larga quedan al este-sureste (de perfil para quien
+## llega por la explanada). 90° = boca al sur; 45° = al suroeste.
+const SINGULAR_TREE_YAW_DEGREES: float = 70.0
+const SINGULAR_ROOT_REACH: float = 3.6    # distancia de las puntas de las raíces al centro (m)
+const SINGULAR_ROOT_TIP: float = -0.4     # altura de esas puntas bajo el origen del modelo (m)
+const SINGULAR_ROOT_SINK: float = 0.05    # cuánto se clavan, como poco (m)
+
+
+func _build_singular_tree(layout: IslandLayout) -> void:
+	for child: Node in get_children():
+		if child is SingularTreeView:
+			child.queue_free()
+	var cells: Array[Vector2i] = layout.cells_of(SINGULAR_TREE_CHAR)
+	if cells.is_empty():
+		return
+	var center := Vector2.ZERO
+	for cell: Vector2i in cells:
+		center += Vector2(cell.x + 0.5, cell.y + 0.5)
+	center /= cells.size()
+	var y: float = _drawn_height_local(center.x, center.y)
+	for k: int in 12:
+		var angle: float = TAU * k / 12.0
+		var ground: float = _drawn_height_local(center.x + cos(angle) * SINGULAR_ROOT_REACH,
+				center.y + sin(angle) * SINGULAR_ROOT_REACH)
+		y = minf(y, ground - SINGULAR_ROOT_TIP - SINGULAR_ROOT_SINK)
+	var tree := SingularTreeView.new()
+	tree.name = "SingularTree"
+	tree.position = Vector3(center.x, y, center.y)
+	tree.rotation.y = deg_to_rad(SINGULAR_TREE_YAW_DEGREES)
+	add_child(tree)
 
 
 ## Lo que se hunden los guijarros en el suelo (m, a tamaño 1), para que no se vea luz por debajo.

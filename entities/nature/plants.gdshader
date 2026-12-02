@@ -29,7 +29,7 @@ uniform float base_shade_height = 0.25;
 // rectángulo: u mín, v mín, u máx, v máx) se mezcla con `stem_tint_color`. Solo el material de los tréboles lo usa.
 uniform vec3 stem_tint_color : source_color = vec3(0.42, 0.66, 0.29);   // el de las briznas con luz
 uniform float stem_tint : hint_range(0.0, 1.0) = 0.0;
-uniform vec4 stem_swatch = vec4(0.5, 0.25, 0.625, 0.375);
+uniform vec4 stem_swatch = vec4(0.25, 0.125, 0.3125, 0.1875);   // fila 2, columna 4 de la paleta B (128 px)
 
 group_uniforms lighting;
 // Difusa envolvente y translucidez a contraluz, como el césped (las hojas son finas).

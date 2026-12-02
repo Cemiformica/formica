@@ -418,8 +418,10 @@ static func _commit(tool: SurfaceTool) -> ArrayMesh:
 	return mesh
 
 
+## Centro de la casilla (fila, columna) en la paleta B: 128 px, rejilla de 16 × 16 casillas de 8 px (D-292). Las casillas de
+## siempre (filas 0-7, columnas 0-7) están ahora en el cuarto de arriba a la izquierda.
 static func _uv(swatch: Vector2i) -> Vector2:
-	return Vector2((swatch.y * 8 + 4) / 64.0, (swatch.x * 8 + 4) / 64.0)
+	return Vector2((swatch.y * 8 + 4) / 128.0, (swatch.x * 8 + 4) / 128.0)
 
 
 ## Tira de sección cuadrada (2 × `half`) a lo largo de `line`, con las puntas tapadas. `across` es una dirección que no

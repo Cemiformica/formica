@@ -394,7 +394,7 @@ static func _cross_lashing(height: float) -> ArrayMesh:
 		return _crosses[key]
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var uv := Vector2((ROPE_SWATCHES[0].y * 8 + 4) / 64.0, (ROPE_SWATCHES[0].x * 8 + 4) / 64.0)
+	var uv := Vector2((ROPE_SWATCHES[0].y * 8 + 4) / 128.0, (ROPE_SWATCHES[0].x * 8 + 4) / 128.0)
 	var diagonal_steps: int = 6
 	var side_steps: int = 3
 	for slope: float in [1.0, -1.0]:

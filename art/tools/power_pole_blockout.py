@@ -17,7 +17,7 @@ import bmesh
 import math
 from mathutils import Matrix, Vector
 
-PALETTE = 64
+PALETTE = 128
 SWATCH = 8
 ROOT = "power_pole"
 TEXTURE = "//../../assets/textures/palette.png"

@@ -18,7 +18,7 @@ import math
 import random
 from mathutils import Matrix, Vector
 
-PALETTE = 64
+PALETTE = 128
 SWATCH = 8
 TEXTURE = "//../../assets/textures/palette.png"
 

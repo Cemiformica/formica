@@ -66,7 +66,7 @@ void vertex() {
 void fragment() {
 	vec3 color = texture(palette_texture, UV).rgb;
 	vec4 surface = texture(surface_texture, UV);
-	float row = floor(UV.y * 8.0);
+	float row = floor(UV.y * 16.0);   // paleta B: 16 filas; las de siempre son la 0-7
 	float is_wood = 1.0 - step(0.5, row);                        // fila 0
 	float is_stone = step(0.5, row) * (1.0 - step(1.5, row));    // fila 1
 	float is_leaf = step(1.5, row) * (1.0 - step(2.5, row));     // fila 2

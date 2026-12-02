@@ -18,7 +18,7 @@ import bmesh
 import math
 from mathutils import Matrix, Vector
 
-PALETTE = 64
+PALETTE = 128
 SWATCH = 8
 ROOT = "charcoal_kiln"
 BEVEL = 0.02

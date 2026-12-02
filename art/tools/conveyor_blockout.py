@@ -20,7 +20,7 @@ import bmesh
 import math
 from mathutils import Matrix, Vector
 
-PALETTE = 64
+PALETTE = 128
 SWATCH = 8
 PALETTE_PATH = "//../../assets/textures/palette.png"
 BAND_TEXTURE_PATH = "//../../assets/textures/belt_band.png"
