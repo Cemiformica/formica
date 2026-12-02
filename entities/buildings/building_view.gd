@@ -164,6 +164,8 @@ var _belt_corner_exit: int = -1
 ## Solo con modelo: lengüeta de cada puerto (mismo orden que `placed.get_ports()`; null si no tiene) y aislante del borne.
 var _port_tongues: Array[Node3D] = []
 var _insulator: MeshInstance3D = null
+## Modelo con piezas de unión (sesión 32); null si no se une con nada.
+var _join_model: Node3D = null
 ## Solo máquinas con modelo: material propio de la brasa, humo, pivote del fuelle y estado del calor.
 var _ember_material: StandardMaterial3D = null
 ## Brasas de juguete (César): un material por grupo («ember_window_…_0…2»), cada uno con su ritmo y su tono,
@@ -195,6 +197,8 @@ var _antennas: Array[Node3D] = []
 var _chips_origin: Node3D = null
 var _bite_closed: bool = false
 var _store_logs: Array[Node3D] = []
+## Talador (sesión 32): una madeja de esparto en el sitio de cada tronco, para cuando guarda fibra.
+var _store_bundles: Array[Node3D] = []
 ## Solo rueda hidráulica: la rueda que gira, su sentido (las paletas de abajo van con la corriente),
 ## dónde salpica (local al modelo, ya del lado por el que salen del agua) y el modelo.
 var _wheel: Node3D = null
@@ -233,6 +237,8 @@ const DROP_FALL_TIME: float = 0.12
 ## Altura de la construcción: la de `BuildingData.height` si la tiene (modelos reales); si no, la de la
 ## pieza provisional: palo alto para los postes, losa para los generadores, caja para el resto.
 static func body_height(data: BuildingData) -> float:
+	if data.plant_height > 0.0:
+		return data.plant_height   # parcela de cultivo (sesión 32): baja, se pasa por encima
 	if data.height > 0:
 		return float(data.height)
 	if is_pole(data):
@@ -245,6 +251,75 @@ static func body_height(data: BuildingData) -> float:
 ## ¿Es un poste? (admite varios cables y ni genera, ni consume, ni trabaja)
 static func is_pole(data: BuildingData) -> bool:
 	return data.power_connections > 1 and data.power == 0.0 and data.recipe == null and data.belt_speed <= 0.0
+
+
+## Unión con las vecinas (sesión 32, `BuildingData.connect_group`). Piezas del modelo, por nombre (el lado o la
+## esquina, del modelo sin girar: n = norte, e = este…):
+##   join_side_<lado>     se ve si ese lado está cerrado (no hay vecina del grupo): el borde (tronco, pared…);
+##   join_open_<lado>     se ve si está abierto: lo que llega hasta el borde de la casilla para seguir en la vecina;
+##   join_fill_<esquina>  se ve si sus dos lados están abiertos;
+##   join_corner_<esquina> se ve si sus dos lados están abiertos y no hay vecina en la diagonal (esquina de dentro);
+##   join_stub_<esquina><lado> (p. ej. join_stub_nee): el trozo del borde de ese lado entre la diagonal de la esquina y
+##                        el borde de la casilla. Se ve si el borde sigue hacia la vecina (su lado cerrado y el otro lado
+##                        de la esquina abierto) o en una esquina de dentro (los dos abiertos y sin vecina en la
+##                        diagonal). Con los extremos de `join_side_*` cortados a inglete, nada se atraviesa (parcela).
+## Las letras de cada nombre se pasan a la cuadrícula una a una; en los trozos, las dos primeras son la esquina.
+## Los lados se pasan a la cuadrícula con el giro y el reflejo del modelo, así que valen con cualquier giro.
+const JOIN_DIRS: Dictionary[String, Vector3] = {"n": Vector3(0, 0, -1), "e": Vector3(1, 0, 0), "s": Vector3(0, 0, 1),
+		"w": Vector3(-1, 0, 0)}
+
+
+## Enseña u oculta las piezas `join_*` de `model` según `is_open`, que dice si hay vecina del grupo en una casilla
+## relativa (Vector2i → bool). La usan las construcciones colocadas y el fantasma del modo construcción.
+static func show_joins(model: Node3D, is_open: Callable) -> void:
+	for node: Node in model.find_children("join_*", "Node3D", true, false):
+		var parts: PackedStringArray = String(node.name).split("_")
+		if parts.size() != 3:
+			continue   # las mallas de dentro («join_side_n_mesh») van con su pivote
+		var kind: String = parts[1]
+		var where: String = parts[2]
+		var offsets: Array[Vector2i] = []
+		for letter: String in where:
+			if not JOIN_DIRS.has(letter):
+				continue
+			var world: Vector3 = model.global_basis * JOIN_DIRS[letter] if model.is_inside_tree() \
+					else model.transform.basis * JOIN_DIRS[letter]
+			offsets.append(Vector2i(roundi(world.x / maxf(absf(world.x) + absf(world.z), 0.001)),
+					roundi(world.z / maxf(absf(world.x) + absf(world.z), 0.001))))
+		if offsets.is_empty():
+			continue
+		var all_open: bool = true
+		for offset: Vector2i in offsets.slice(0, 2):
+			all_open = all_open and is_open.call(offset)
+		var shown: bool = true
+		match kind:
+			"side":
+				shown = not is_open.call(offsets[0])
+			"open":
+				shown = is_open.call(offsets[0])
+			"fill":
+				shown = all_open
+			"corner":
+				shown = all_open and offsets.size() == 2 and not is_open.call(offsets[0] + offsets[1])
+			"stub":
+				if offsets.size() == 3:
+					# Esquina (dos primeras letras) y lado de su borde (la tercera, que es una de las dos).
+					var side: Vector2i = offsets[2]
+					var other: Vector2i = offsets[0] if offsets[1] == side else offsets[1]
+					var side_open: bool = is_open.call(side)
+					var other_open: bool = is_open.call(other)
+					shown = (not side_open and other_open) \
+							or (side_open and other_open and not is_open.call(offsets[0] + offsets[1]))
+		(node as Node3D).visible = shown
+
+
+## Vuelve a mirar las vecinas y enseña las piezas de unión que tocan (lo llama `IslandView` al poner o quitar algo).
+func refresh_joins() -> void:
+	if _join_model == null or placed == null or island == null:
+		return
+	var group: StringName = placed.data.connect_group
+	var origin: Vector2i = placed.origin
+	show_joins(_join_model, func(offset: Vector2i) -> bool: return island.joins_at(origin + offset, group))
 
 
 ## Punto del mundo donde se engancha un cable a esta construcción: el nodo «cable_anchor» del modelo
@@ -335,6 +410,9 @@ func setup(p_placed: PlacedBuilding, p_island: IslandState) -> void:
 		show_output_tunnel(model, placed.output_turn)
 		_setup_machine_visuals(model)
 		_setup_status_lights(model)
+		if placed.data.connect_group != &"":
+			_join_model = model
+			refresh_joins()
 	elif is_pole(placed.data):
 		_add_box(Vector3(0.2, height, 0.2), Vector3(0.0, height * 0.5, 0.0), POLE_COLOR)
 	else:
@@ -531,6 +609,41 @@ func _paint_store_fill(item: ItemData) -> void:
 
 
 ## Ítems que guarda en su salida, de cualquier tipo.
+## Madeja de esparto (la malla de la fibra de `items.glb`) en el sitio del tronco `log_node` de las bandejas del
+## talador, algo más grande y a lo largo del tronco. Oculta hasta que guarde fibra.
+const BUNDLE_SCALE: float = 1.7
+
+
+func _make_store_bundle(log_node: Node3D) -> Node3D:
+	var fiber: ItemData = _fiber_item()
+	var mesh: Mesh = ItemModels.mesh_for(fiber) if fiber != null else null
+	if mesh == null or log_node.get_parent() == null:
+		return null
+	var bundle := MeshInstance3D.new()
+	bundle.mesh = mesh
+	bundle.transform = log_node.transform
+	bundle.scale = Vector3.ONE * BUNDLE_SCALE
+	bundle.visible = false
+	log_node.get_parent().add_child(bundle)
+	return bundle
+
+
+static var _wood_cache: ItemData = null
+static var _fiber_cache: ItemData = null
+
+
+static func _wood_item() -> ItemData:
+	if _wood_cache == null:
+		_wood_cache = Content.find_item(&"wood")
+	return _wood_cache
+
+
+static func _fiber_item() -> ItemData:
+	if _fiber_cache == null:
+		_fiber_cache = Content.find_item(&"fiber")
+	return _fiber_cache
+
+
 func _stored_total() -> int:
 	var total: int = 0
 	for stack: ItemStack in placed.output.slots:
@@ -672,9 +785,10 @@ func _update_belt_items() -> void:
 		# delante va a la salida a la que le toca y el siguiente, a la de después (como hará `Simulation`).
 		var t: float = shown[i]
 		# Sin salida conectada, el de delante se para cuando su punta llega al borde (sesión 28, César: con los
-		# modelos, la mitad del ítem asomaba por el final de la cinta).
+		# modelos, la mitad del ítem asomaba por el final de la cinta). Se encoge toda la casilla y no solo el de
+		# delante (sesión 32, César: si no, los dos últimos quedaban pegados y la separación no era la misma).
 		if not _belt_out_linked:
-			t = minf(t, 1.0 - ItemModels.half_length_for(item))
+			t *= 1.0 - ItemModels.half_length_for(item)
 		var entry: int = placed.belt_entries[i] if i < placed.belt_entries.size() else PortData.PortSide.SOUTH
 		var exit: int = PortData.PortSide.NORTH
 		if t > 0.45 and _belt_shape != BeltShape.CORNER:
@@ -841,6 +955,7 @@ func _setup_machine_visuals(model: Node3D) -> void:
 			break
 		log_node.visible = false # bandejas vacías hasta que tale algo
 		_store_logs.append(log_node)
+		_store_bundles.append(_make_store_bundle(log_node))
 		log_index += 1
 	_setup_workbench(model)
 
@@ -932,10 +1047,15 @@ func _update_machine_visuals(delta: float) -> void:
 		_antennas[i].rotation.x = ANTENNA_SWAY * _heat * sin(_time * 2.3 + p)
 		_antennas[i].rotation.z = ANTENNA_SWAY * 0.7 * _heat * sin(_time * 1.4 + p * 1.3)
 	if not _store_logs.is_empty():
-		# Un tronco por cada LOG_WOOD de madera guardada (lo que da un árbol).
-		var shown: int = mini(ceili(float(_stored_total()) / LOG_WOOD), _store_logs.size())
+		# Un tronco por cada LOG_WOOD de madera guardada (lo que da un árbol) y, en los sitios que quedan, una madeja
+		# por cada mata de esparto cosechada (sesión 32: César, que se vea el esparto en lugar de los troncos).
+		var logs: int = mini(ceili(float(placed.output.get_total(_wood_item())) / LOG_WOOD), _store_logs.size())
+		var bundles: int = mini(ceili(float(placed.output.get_total(_fiber_item())) / IslandState.ESPARTO_FIBER),
+				_store_logs.size() - logs)
 		for i: int in _store_logs.size():
-			_store_logs[i].visible = i < shown
+			_store_logs[i].visible = i < logs
+			if _store_bundles[i] != null:
+				_store_bundles[i].visible = i >= logs and i < logs + bundles
 	if _crank != null:
 		_crank.rotation.x += CRANK_SPIN * _heat * delta
 	if _spool != null:

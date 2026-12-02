@@ -164,6 +164,8 @@ func _on_build_mode_changed(build_active: bool) -> void:
 func _set_mark(id: int, marked: bool) -> void:
 	if marked == _marked.has(id):
 		return
+	if marked and _island().has_plant_on(id):
+		return   # parcela con algo plantado (sesión 32): no se desmonta hasta quitarlo
 	if marked:
 		_marked[id] = true
 	else:

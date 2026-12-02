@@ -10,13 +10,13 @@ signal changed
 const PATH: String = "user://settings.cfg"
 ## Nombres de las opciones (también son las claves del archivo), por sección del archivo.
 const GRAPHICS_OPTIONS: Array[StringName] = [&"fullscreen", &"vsync", &"msaa", &"smaa", &"shadow_quality", &"render_scale"]
-const AUDIO_OPTIONS: Array[StringName] = [&"music_volume", &"sfx_volume"]
+const AUDIO_OPTIONS: Array[StringName] = [&"music_volume", &"sfx_volume", &"ambient_volume"]
 ## Volumen en pasos de 10 %: 0 = silencio, 10 = 100 %.
 const VOLUME_STEPS: int = 10
 ## Ganancia base de cada bus (mezcla, C1.8): con la barra al máximo el bus suena a esta fracción. César
 ## tenía que bajar música y efectos al 20–30 %; así el 70 % de música y el 100 % de efectos que vienen por
 ## defecto suenan como entonces, y la barra conserva todo su recorrido.
-const BUS_GAIN: Dictionary[StringName, float] = {&"Music": 0.35, &"SFX": 0.3}
+const BUS_GAIN: Dictionary[StringName, float] = {&"Music": 0.35, &"SFX": 0.3, &"Ambient": 0.5}
 ## MSAA por índice: No · 2x · 4x · 8x.
 const MSAA_LEVELS: Array[Viewport.MSAA] = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_8X]
 ## Sombras por índice (Baja · Media · Alta): tamaño del mapa del sol, filtro y distancia máxima en metros.
@@ -36,6 +36,7 @@ var shadow_quality: int = 2 ## índice en SHADOW_LEVELS (Alta)
 var render_scale: int = 2 ## índice en RENDER_SCALES (100 %)
 var music_volume: int = 7 ## en décimas: 7 = 70 % (bus «Music»)
 var sfx_volume: int = 10 ## en décimas: 10 = 100 % (bus «SFX»)
+var ambient_volume: int = 7 ## en décimas: 7 = 70 % (bus «Ambient», sesión 32)
 
 
 func _ready() -> void:
@@ -65,6 +66,7 @@ func apply() -> void:
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync else DisplayServer.VSYNC_DISABLED)
 	root.msaa_3d = MSAA_LEVELS[msaa]
+	root.msaa_2d = MSAA_LEVELS[msaa]   # la interfaz también (sesión 32): los hexágonos y el emblema son polígonos 2D
 	root.screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA if smaa else Viewport.SCREEN_SPACE_AA_DISABLED
 	root.scaling_3d_scale = RENDER_SCALES[render_scale]
 	root.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if render_scale < RENDER_SCALES.size() - 1 else Viewport.SCALING_3D_MODE_BILINEAR
@@ -75,6 +77,7 @@ func apply() -> void:
 		_apply_sun(node)
 	_apply_volume(&"Music", music_volume)
 	_apply_volume(&"SFX", sfx_volume)
+	_apply_volume(&"Ambient", ambient_volume)
 	changed.emit()
 
 
@@ -87,6 +90,11 @@ func _apply_volume(bus_name: StringName, steps: int) -> void:
 		return
 	AudioServer.set_bus_mute(index, steps <= 0)
 	AudioServer.set_bus_volume_db(index, linear_to_db(maxf(float(steps) / VOLUME_STEPS * gain, 0.001)))
+
+
+## Volumen (dB) del bus «Ambient» según el ajuste: `AmbientPlayer` le suma lo que baja con la música.
+func ambient_bus_db() -> float:
+	return linear_to_db(maxf(float(ambient_volume) / VOLUME_STEPS * BUS_GAIN[&"Ambient"], 0.001))
 
 
 func _on_node_added(node: Node) -> void:
@@ -129,6 +137,7 @@ func _section(option: StringName) -> String:
 func _clamp_values() -> void:
 	music_volume = clampi(music_volume, 0, VOLUME_STEPS)
 	sfx_volume = clampi(sfx_volume, 0, VOLUME_STEPS)
+	ambient_volume = clampi(ambient_volume, 0, VOLUME_STEPS)
 	msaa = clampi(msaa, 0, MSAA_LEVELS.size() - 1)
 	shadow_quality = clampi(shadow_quality, 0, SHADOW_LEVELS.size() - 1)
 	render_scale = clampi(render_scale, 0, RENDER_SCALES.size() - 1)

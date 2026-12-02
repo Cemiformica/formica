@@ -16,6 +16,9 @@ extends Interactable
 ## guarda el estado del árbol (C1.9); la variante, el giro y el tamaño los elige la casilla, siempre los
 ## mismos: al rebrotar sale el mismo árbol. Dónde tocar: SCALE_MIN/MAX, PHASE_SCALE (ancho y alto de cada
 ## fase), las listas de variantes de MODELS y NatureState.PINE_EVERY (cuántos pinos salvajes).
+## Mata de esparto (sesión 32, D-184): se dibuja con las piezas `esparto_*` de `plants.glb` y el shader de las plantas
+## (viento y empuje al pasar, como las demás). Madura: solo la E la cosecha (2 fibra + 1 semilla; César: nada de
+## mordedora) y queda el rebrote; rebrote: la barrena la arranca (2 golpes, 1 fibra, libera la casilla).
 
 const NATURE_SCENE: PackedScene = preload("res://assets/models/props/nature.glb")
 ## Modelos de cada especie en `nature.glb` (a = frondoso: el roble; b = pino de hexágonos).
@@ -44,6 +47,14 @@ const MODELS: Dictionary = {
 	"b": {"mature": 2, "young": 1, "sprout": 1, "stump": 1},
 }
 const ROCK_VARIANTS: int = 3
+## Esparto (sesión 32): piezas de `plants.glb`, material de las plantas y cómo lo mueve el viento.
+const PLANTS_SCENE: PackedScene = preload("res://assets/models/props/plants.glb")
+const PLANTS_MATERIAL: ShaderMaterial = preload("res://assets/materials/plants.tres")
+const ESPARTO_RIPE_VARIANTS: int = 2         # esparto_0, esparto_1
+const ESPARTO_STIFFNESS: float = 0.25        # hojas finas: se doblan bastante (0 = junco, 1 = arbusto)
+const ESPARTO_REACH: float = 1.0             # se ve el doble de lejos que el césped: es algo que se recoge
+const ESPARTO_SINK: float = 0.03             # algo hundida, para que no flote en las cuestas suaves
+const FIBER_COLOR: Color = Color(0.72, 0.68, 0.38)   # las briznas que saltan al cortarla
 const STICKS_VARIANTS: int = 3   # palos caídos (C3)
 ## Golpes de barrena para arrancar un tocón (C3).
 const UPROOT_HITS: int = 2
@@ -74,6 +85,8 @@ const YOUNG_WOOD: Vector3 = Vector3(1.25, 1.45, 0.9)
 
 ## Mallas de `nature.glb` por nombre, compartidas por todas las vistas.
 static var _meshes: Dictionary[String, Mesh] = {}
+## Mallas de `plants.glb` por nombre (sin «_mesh»), para el esparto.
+static var _plant_meshes: Dictionary[String, Mesh] = {}
 ## Material de naturaleza, compartido por todas las vistas.
 static var _material: ShaderMaterial = null
 
@@ -103,8 +116,8 @@ func setup(p_cell: Vector2i, p_island: IslandState) -> void:
 	cell = p_cell
 	island = p_island
 	name = "tree_%d_%d" % [cell.x, cell.y]
-	position = GridMath.cell_center(cell, island.ground_height(cell))   # a la altura de su suelo (C5.3b)
-	if island.layout != null and not island.layout.is_buildable(cell):
+	position = GridMath.cell_center(cell, island.plant_ground(cell))   # a la altura de su suelo (C5.3b) o de su parcela
+	if island.layout != null and not island.layout.is_buildable(cell) and island.plot_at(cell) == null:
 		# En cuesta, apoyado en lo más bajo bajo su base: si no, el pie y las raíces asomaban por el lado de abajo.
 		position.y = island.layout.lowest_around(position.x, position.z, BASE_RADIUS)
 	_shape = CylinderShape3D.new()
@@ -141,6 +154,16 @@ func refresh() -> void:
 		_shape.height = 0.15
 		(get_child(0) as CollisionShape3D).position.y = 0.075
 		return
+	if state.is_esparto():
+		var ripe: bool = state.is_ripe_esparto()
+		display_name_key = "PROP_ESPARTO" if ripe else "PROP_ESPARTO_SPROUT"
+		var piece: String = "esparto_%d" % ((seed_value >> 5) % ESPARTO_RIPE_VARIANTS) if ripe else "esparto_cut"
+		_add_esparto(piece, seed_value)
+		_visual.position.y = -ESPARTO_SINK
+		_shape.radius = 0.3
+		_shape.height = 0.55 if ripe else 0.2
+		(get_child(0) as CollisionShape3D).position.y = _shape.height * 0.5
+		return
 	var species: String = MODEL_PREFIX.get(state.species, "a")
 	var phase: String = "mature"
 	match state.stage:
@@ -170,6 +193,9 @@ func use(_by: Node) -> void:
 		return
 	if state.is_rock() or state.is_sticks():
 		return # las rocas y los palos se recogen con la E (interact)
+	if state.is_esparto():
+		_use_esparto(state, _by)
+		return
 	var inventory: Inventory = WorldState.player_inventory
 	var preview: Dictionary[ItemData, int] = {}
 	if state.is_mature_tree():
@@ -232,7 +258,34 @@ func use(_by: Node) -> void:
 	_give(gained, _by)
 
 
-## E sobre una roca o unos palos: recogerlos de una vez (si cabe en el inventario).
+## Clic sobre una mata de esparto (sesión 32): solo el rebrote, con la barrena, que lo arranca en `UPROOT_HITS` golpes.
+## La madura se cosecha con la E (`interact`). Si lo que da no cabe en el inventario, no se hace nada.
+func _use_esparto(state: NatureState, by: Node) -> void:
+	var ripe: bool = state.is_ripe_esparto()
+	if ripe:
+		return
+	var preview: Dictionary[ItemData, int] = {Content.find_item(&"fiber"): IslandState.ESPARTO_UPROOT_FIBER}
+	if not WorldState.player_inventory.can_add_all(preview):
+		return
+	var now: int = Time.get_ticks_msec()
+	var at: Vector3 = by.work_point() if by.has_method("work_point") else global_position + Vector3(0.0, 0.3, 0.0)
+	_tremble = 1.0
+	if now - _fx_ms >= TOOL_FX_MS:
+		_fx_ms = now
+		DustPuff.spawn(self, at, BuildingView.CHIPS_COLOR, true)
+	if now - _last_hit_ms < int(NatureState.HIT_COOLDOWN * 1000.0):
+		return
+	_last_hit_ms = now
+	_hits += 1
+	_shake = 0.5
+	if _hits < UPROOT_HITS:
+		return
+	_hits = 0
+	_give(island.uproot_esparto(cell), by)
+
+
+## E sobre una roca o unos palos: recogerlos de una vez (si cabe en el inventario). Sobre una mata de esparto madura,
+## cosecharla a mano (sesión 32).
 func interact(by: Node) -> void:
 	var state: NatureState = island.nature.get(cell, null)
 	if state == null:
@@ -245,6 +298,13 @@ func interact(by: Node) -> void:
 		var wood: Dictionary[ItemData, int] = {Content.find_item(&"wood"): IslandState.STICKS_WOOD}
 		if WorldState.player_inventory.can_add_all(wood):
 			_give(island.pick_sticks(cell), by)
+	elif state.is_ripe_esparto():
+		var crop: Dictionary[ItemData, int] = {Content.find_item(&"fiber"): IslandState.ESPARTO_FIBER,
+				Content.find_item(&"esparto_seed"): 1}
+		if WorldState.player_inventory.can_add_all(crop):
+			_shake = 0.6
+			DustPuff.spawn(self, global_position + Vector3(0.0, 0.35, 0.0), FIBER_COLOR, true)
+			_give(island.harvest_esparto(cell, true), by)
 
 
 ## Mete lo obtenido en el inventario, con el icono que vuela a la barra y el aviso de arriba.
@@ -268,6 +328,8 @@ func get_required_tool() -> StringName:
 		return TOOL_CHOP
 	if state.is_stump():
 		return TOOL_UPROOT
+	if state.is_esparto() and not state.is_ripe_esparto():
+		return TOOL_UPROOT   # la madura no pide herramienta: se cosecha con la E
 	return &""
 
 
@@ -278,7 +340,7 @@ func get_progress_text() -> String:
 		return ""
 	if state.is_mature_tree():
 		return "%d/%d" % [_hits, NatureState.CHOP_HITS]
-	if state.is_stump():
+	if state.is_stump() or (state.is_esparto() and not state.is_ripe_esparto()):
 		return "%d/%d" % [_hits, UPROOT_HITS]
 	return ""
 
@@ -292,12 +354,16 @@ func get_use_hint_key() -> String:
 		return "HINT_CHOP"
 	if state.is_stump():
 		return "HINT_UPROOT"
+	if state.is_esparto():
+		return "" if state.is_ripe_esparto() else "HINT_UPROOT"   # la madura, solo con la E
 	return ""
 
 
 ## Qué hace la E aquí: recoger las rocas (C3).
 func get_interact_hint_key() -> String:
 	var state: NatureState = island.nature.get(cell, null) if island != null else null
+	if state != null and state.is_ripe_esparto():
+		return "HINT_HARVEST"
 	return "HINT_PICK_UP" if state != null and (state.is_rock() or state.is_sticks()) else ""
 
 
@@ -326,6 +392,37 @@ func _add_model(model_name: String, wood_tint: Vector3 = Vector3.ONE, leaf_tint:
 	_visual.add_child(instance)
 	instance.set_instance_shader_parameter(&"wood_tint", wood_tint)
 	instance.set_instance_shader_parameter(&"leaf_tint", leaf_tint)
+
+
+## Pone la mata de esparto `piece` de `plants.glb` con el shader de las plantas. Va en un MultiMesh de una sola copia
+## porque el shader lee de la instancia el tono, la rigidez y el alcance (INSTANCE_CUSTOM), como las plantas del terreno.
+func _add_esparto(piece: String, seed_value: int) -> void:
+	var mesh: Mesh = esparto_mesh(piece)
+	if mesh == null:
+		push_warning("TreeView: no hay modelo «%s» en plants.glb" % piece)
+		return
+	var multi := MultiMesh.new()
+	multi.transform_format = MultiMesh.TRANSFORM_3D
+	multi.use_custom_data = true
+	multi.mesh = mesh
+	multi.instance_count = 1
+	multi.set_instance_transform(0, Transform3D.IDENTITY)
+	multi.set_instance_custom_data(0, Color(float((seed_value >> 11) % 101) / 100.0, ESPARTO_STIFFNESS, ESPARTO_REACH, 0.0))
+	var instance := MultiMeshInstance3D.new()
+	instance.multimesh = multi
+	instance.material_override = PLANTS_MATERIAL
+	instance.extra_cull_margin = 1.0
+	_visual.add_child(instance)
+
+
+## Malla de esparto de `plants.glb` («esparto_0», «esparto_1», «esparto_cut»); también para el fantasma de plantar.
+static func esparto_mesh(piece: String) -> Mesh:
+	if _plant_meshes.is_empty():
+		var scene: Node = PLANTS_SCENE.instantiate()
+		for node: Node in scene.find_children("*", "MeshInstance3D", true, false):
+			_plant_meshes[String(node.name).trim_suffix("_mesh")] = (node as MeshInstance3D).mesh
+		scene.free()
+	return _plant_meshes.get(piece, null)
 
 
 ## Tono de la madera de la casilla (`seed_value` = `NatureState.cell_hash`): más clara u oscura y más fría o

@@ -54,6 +54,7 @@ func _build() -> void:
 		volumes.append("%d %%" % (step * 10))
 	_add_row(grid, &"music_volume", "SETTINGS_MUSIC_VOLUME", volumes)
 	_add_row(grid, &"sfx_volume", "SETTINGS_SFX_VOLUME", volumes)
+	_add_row(grid, &"ambient_volume", "SETTINGS_AMBIENT_VOLUME", volumes)
 	var hint := _make_label("SETTINGS_CLOSE_HINT")
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.modulate = Color(1.0, 1.0, 1.0, 0.6)

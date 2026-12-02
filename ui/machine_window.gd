@@ -7,7 +7,7 @@ extends CanvasLayer
 ## (arcones); a la derecha, la mochila compacta. La barra se queda abajo en la pantalla.
 ## - Máquina (horno, carbonera…): entrada, progreso por celdas, salida y la receta con iconos.
 ## - Máquinas, extractores y taladores: lo que piden y dan por minuto (sesión 25, César, `UiRateRow`).
-## - Extractor y talador: progreso y lo que guardan.
+## - Extractor y talador: progreso y lo que guardan. El talador elige qué cosecha, madera o fibra (sesión 32).
 ## - Almacén (arcón, caja logística): su contenido.
 ## - Generador y poste: la red y, en los generadores, el botón para rearmar el fusible.
 ## Se maneja con clics, como el inventario. Mayús + clic manda lo del jugador a la entrada (o al almacén).
@@ -35,6 +35,9 @@ var _status_row: HBoxContainer
 var _status_hex: UiHex
 var _status: Label
 var _fuse_button: Button
+## Talador (sesión 32): qué cosecha. Una pestaña por cosa (madera, fibra), con su icono.
+var _harvest_box: VBoxContainer
+var _harvest_tabs: Dictionary[StringName, UiTabButton] = {}
 ## Columna de la información y su separador (se ocultan si no hay nada que enseñar).
 var _info: VBoxContainer
 var _info_separator: VSeparator
@@ -90,6 +93,25 @@ func _ready() -> void:
 	_info.custom_minimum_size.x = INFO_WIDTH
 	_info.add_theme_constant_override("separation", 14)
 	row.add_child(_info)
+	# Qué cosecha el talador
+	_harvest_box = VBoxContainer.new()
+	_harvest_box.add_theme_constant_override("separation", 8)
+	_harvest_box.add_child(UiSection.new(tr("WINDOW_HARVEST")))
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 6)
+	tabs.alignment = BoxContainer.ALIGNMENT_CENTER
+	_harvest_box.add_child(tabs)
+	for target: StringName in [PlacedBuilding.HARVEST_WOOD, PlacedBuilding.HARVEST_FIBER]:
+		var item: ItemData = Content.find_item(target)
+		var tab := UiTabButton.new(tr(item.name_key) if item != null else String(target))
+		if item != null:
+			tab.icon = item.icon
+			tab.expand_icon = false
+			tab.add_theme_constant_override("icon_max_width", 22)
+		tab.pressed.connect(_on_harvest_target.bind(target))
+		tabs.add_child(tab)
+		_harvest_tabs[target] = tab
+	_info.add_child(_harvest_box)
 	# Receta
 	_recipe_box = VBoxContainer.new()
 	_recipe_box.add_theme_constant_override("separation", 8)
@@ -160,6 +182,7 @@ func open_for(view: BuildingView) -> void:
 		# Almacenes en filas de 4 (arcón 4 × 4, caja logística 4 × 2); salidas de máquina, en una fila.
 		_output_grid.setup(placed.output, 0, -1, 4 if placed.is_storage() else mini(placed.output.get_slot_count(), 5))
 	_progress_box.visible = placed.is_machine() or placed.is_extractor() or placed.is_harvester()
+	_harvest_box.visible = placed.is_harvester()
 	_fuse_button.visible = placed.data.power > 0.0
 	_build_recipe(placed.data.recipe if placed.is_machine() else null)
 	_refresh()
@@ -233,6 +256,13 @@ func _refresh() -> void:
 	if placed.is_extractor() and placed.vein_item == null:
 		lines.append(tr("BUILD_NEEDS_VEIN"))
 		ok = false
+	if placed.is_harvester():
+		# Talador (sesión 32): una sola casilla de salida; tras cambiar lo que cosecha, espera a que salga lo anterior.
+		for stack: ItemStack in placed.output.slots:
+			if stack != null and stack.item.id != placed.harvest_target:
+				lines.append(tr("WINDOW_HARVEST_WAIT"))
+				ok = false
+				break
 	if island != null and (placed.data.power != 0.0 or placed.data.power_connections > 0):
 		var network: PowerNetwork = island.get_network(placed.id)
 		if network != null:
@@ -249,9 +279,22 @@ func _refresh() -> void:
 	_status.add_theme_color_override("font_color", color)
 	_status_hex.color = color
 	_status_hex.queue_redraw()
-	var has_info: bool = _recipe_box.visible or _rates_box.visible or _status_box.visible or _fuse_button.visible
+	if placed.is_harvester():
+		for target: StringName in _harvest_tabs:
+			_harvest_tabs[target].set_active(placed.harvest_target == target)
+	var has_info: bool = _harvest_box.visible or _recipe_box.visible or _rates_box.visible or _status_box.visible \
+			or _fuse_button.visible
 	_info.visible = has_info
 	_info_separator.visible = has_info
+
+
+## Talador: cambia lo que cosecha (empieza el ciclo de nuevo). Lo ya guardado se queda hasta que salga.
+func _on_harvest_target(target: StringName) -> void:
+	if not is_instance_valid(_view) or _view.placed == null or _view.placed.harvest_target == target:
+		return
+	_view.placed.harvest_target = target
+	_view.placed.progress = 0.0
+	_refresh()
 
 
 func _on_reset_fuse() -> void:

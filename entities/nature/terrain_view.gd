@@ -137,6 +137,7 @@ func rebuild(island: IslandState) -> void:
 		return
 	if island.layout != null:
 		_build_layout_ground(island)
+		island.set_lawn(_compute_lawn(island.layout))
 		_build_sea(island.layout)
 		_build_debris(island.layout)
 		_build_rocks(island.layout)
@@ -624,6 +625,43 @@ func get_footstep_surface(at: Vector3, collider: Object) -> StringName:
 	if _grid_sample(_grid_grass, at.x, at.z) > 0.5 and not _is_clearing(at.x, at.z):
 		return &"grass"
 	return &"dirt"
+
+
+## Casillas con césped (sesión 32, César: solo se planta en el césped): 1 si el centro y cuatro puntos hacia las
+## esquinas son césped con la misma regla que las pisadas (`_is_lawn_at`), así se planta justo donde se ve hierba. Sin
+## tierra pisada, sendero, claros, arena, roca ni agua. Lo guarda `IslandState.set_lawn`.
+const LAWN_SAMPLE: float = 0.3
+
+
+func _compute_lawn(layout: IslandLayout) -> PackedByteArray:
+	var mask := PackedByteArray()
+	mask.resize(layout.size.x * layout.size.y)
+	var started: int = Time.get_ticks_msec()
+	var count: int = 0
+	for y: int in layout.size.y:
+		for x: int in layout.size.x:
+			if not layout.is_land(Vector2i(x, y)):
+				continue
+			var lawn: bool = true
+			for offset: Vector2 in [Vector2(0.5, 0.5), Vector2(0.5 - LAWN_SAMPLE, 0.5 - LAWN_SAMPLE),
+					Vector2(0.5 + LAWN_SAMPLE, 0.5 - LAWN_SAMPLE), Vector2(0.5 - LAWN_SAMPLE, 0.5 + LAWN_SAMPLE),
+					Vector2(0.5 + LAWN_SAMPLE, 0.5 + LAWN_SAMPLE)]:
+				if not _is_lawn_at(to_global(Vector3(x + offset.x, 0.0, y + offset.y))):
+					lawn = false
+					break
+			if lawn:
+				mask[y * layout.size.x + x] = 1
+				count += 1
+	print("TerrainView: %d casillas de césped para plantar (%d ms)" % [count, Time.get_ticks_msec() - started])
+	return mask
+
+
+## ¿Hay césped en este punto del mundo? La misma regla que `get_footstep_surface` para «grass».
+func _is_lawn_at(at: Vector3) -> bool:
+	var up: float = get_up_at(at.x, at.z)
+	if up < FOOTSTEP_ROCK_UP or (get_wall_at(at.x, at.z) > 0.5 and up < FOOTSTEP_WALL_UP):
+		return false
+	return _grid_sample(_grid_grass, at.x, at.z) > 0.5 and not _is_clearing(at.x, at.z)
 
 
 ## Pisadas: ¿hay un claro de tierra en este punto? Las mismas cuentas que `terrain.gdshader` (con el ruido de

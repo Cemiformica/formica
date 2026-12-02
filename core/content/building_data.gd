@@ -65,6 +65,14 @@ extends Resource
 ## Rueda hidráulica (D-094): casillas locales (sin girar) que tienen que ser AGUA QUE CORRE a lo largo
 ## del eje Y local (norte-sur sin girar). El resto de la huella, tierra. Vacío = no necesita agua.
 @export var water_cells: Array[Vector2i] = []
+## Unión con las vecinas (sesión 32, César; primero la parcela, después paredes, muros, ventanas, escaleras y tejados):
+## las construcciones del mismo grupo que se tocan por un lado se unen por ese lado. El modelo trae las piezas que cambian
+## con nombres fijos (`join_side_*`, `join_open_*`, `join_fill_*`, `join_corner_*`; ver `BuildingView.show_joins`).
+## Vacío = no se une. De momento, solo construcciones de 1 × 1.
+@export var connect_group: StringName = &""
+## Parcelas de cultivo (sesión 32): altura (m) de la tierra donde se apoya lo plantado; en ellas se planta aunque no
+## haya césped. 0 = no es una parcela. También es la altura de su choque (son bajas: se pasa por encima).
+@export var plant_height: float = 0.0
 ## Almacenes (arcón y caja logística, D-093): casillas de su inventario. 0 = no es almacén.
 @export_range(0, 64) var storage_slots: int = 0
 

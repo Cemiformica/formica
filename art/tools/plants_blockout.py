@@ -7,6 +7,10 @@
 #   - clover_3 / clover_4: matita de tréboles de 6–10 cm (César: especial para él). Se comporta como el césped (lo reparte
 #     el mismo sistema, con viento, empuje y sin salir bajo lo construido). En clover_4, uno de los tréboles tiene CUATRO
 #     hojas: Godot pone muchas menos matas de esta que de la de tres.
+#   - esparto_N: mata de esparto de 0,6–0,7 m (sesión 32, D-184). Es la ÚNICA planta que se recoge (2 fibra + 1 semilla):
+#     hojas finas en forma de fuente (verde, verde oscuro y paja seca) y 3 o 4 espigas altas de color blanco roto que avisan de lejos
+#     de que está madura. Sin cepa en el suelo, para que no deje mancha sobre el césped. esparto_cut es el rebrote corto,
+#     sin espigas, que queda tras cosecharla y vuelve a crecer.
 # Godot las mece con el viento según la altura del vértice (cuanto más arriba, más se mueven) y las aparta al pasar Mira.
 # Convenciones: origen de cada pieza en el centro de su casilla, a ras de suelo; cada pieza bajo su vacío raíz. Todo con la
 # paleta compartida (verdes, madera y, en las flores, ámbar, arcilla y piedra clara).
@@ -32,6 +36,10 @@ WOOD_DARK = (0, 5)
 SPIKE = (0, 4)
 # Flores: (pétalo, centro).
 FLOWER_COLORS = {"yellow": ((6, 1), (6, 3)), "pink": ((4, 0), (6, 2)), "cream": ((1, 0), (6, 2))}
+# Esparto: hojas (verde, verde oscuro, paja seca), tallo de la espiga y espiga blanco roto con la punta más clara, como
+# el esparto de verdad (César, sesión 32: primero dorada).
+ESPARTO_FRESH, ESPARTO_DARK, ESPARTO_DRY = (2, 4), (2, 5), (1, 3)
+ESPARTO_STALK, ESPARTO_SEED, ESPARTO_SEED_TIP = (1, 2), (1, 1), (1, 0)
 
 ROOT = "plants"
 SPACING = 2.5
@@ -50,6 +58,9 @@ PIECES = [
     ("reeds_1", "reeds", 58, 1.25, None),
     ("clover_3", "clover", 61, 0.08, 3),
     ("clover_4", "clover", 67, 0.08, 4),
+    ("esparto_0", "esparto", 81, 0.6, True),
+    ("esparto_1", "esparto", 88, 0.7, True),
+    ("esparto_cut", "esparto", 93, 0.16, False),
 ]
 
 
@@ -357,7 +368,61 @@ def clover(name, root, mat, rng, height, leaves):
         finish(name + "_lucky", join(lucky), root, mat, LEAF, smooth=False)
 
 
-BUILDERS = {"flowers": flowers, "fern": fern, "bush": bush, "reeds": reeds, "clover": clover}
+def esparto_blade(rng, height, foot_radius, droop):
+    # Hoja de esparto: sube recta y se vence hacia fuera al final, como una fuente. Las de fuera (lean alto) salen más
+    # tumbadas y largas; las del centro, más derechas.
+    a = rng.uniform(0, math.tau)
+    out = Vector((math.cos(a), math.sin(a), 0.0))
+    foot = out * rng.uniform(0.0, foot_radius)
+    lean = rng.uniform(0.35, 1.0)
+    h = height * rng.uniform(0.75, 1.0) * (1.15 - 0.35 * lean)
+    reach = height * (0.35 + 0.75 * lean)
+    points = [foot + out * reach * t ** 1.3 + Vector((0, 0, h * (1.0 - (1.0 - t) ** 2) - h * droop * lean * t ** 3))
+              for t in (0.0, 0.35, 0.7, 1.0)]
+    return tube(points, 0.016, 0.0015, 3)
+
+
+def esparto_spike(rng, height, seeds, tips, stalks):
+    # Espiga alta: tallo de paja y cinco husos blanco roto que se estrechan; los últimos se vencen un poco hacia fuera.
+    a = rng.uniform(0, math.tau)
+    out = Vector((math.cos(a), math.sin(a), 0.0))
+    foot = out * rng.uniform(0.02, 0.06)
+    h = height * rng.uniform(1.5, 1.8)
+    top = foot + out * rng.uniform(0.12, 0.22) + Vector((0, 0, h))
+    mid = foot + out * 0.03 + Vector((0, 0, h * 0.6))
+    stalks.append(tube([foot, mid, top], 0.007, 0.005, 3))
+    d = (top - mid).normalized()
+    bend = (d + out * 0.35).normalized()
+    pos = top - d * 0.04
+    for k in range(5):
+        dk = d.lerp(bend, k / 4).normalized()
+        s = bmesh.new()
+        bmesh.ops.create_cone(s, cap_ends=True, segments=6, radius1=0.032 - k * 0.0045, radius2=0.006, depth=0.085)
+        bmesh.ops.transform(s, matrix=dk.to_track_quat("Z", "Y").to_matrix().to_4x4(), verts=s.verts)
+        bmesh.ops.translate(s, vec=pos + dk * 0.04, verts=s.verts)
+        (tips if k == 4 else seeds).append(s)
+        pos = pos + dk * 0.062
+
+
+def esparto(name, root, mat, rng, height, ripe):
+    fresh, dark, dry, stalks, seeds, tips = [], [], [], [], [], []
+    for i in range(rng.randint(36, 40)):
+        blade = esparto_blade(rng, height, 0.1, 0.55)
+        r = rng.random()
+        (dry if r < 0.22 else dark if r < 0.5 else fresh).append(blade)
+    if ripe:
+        for i in range(rng.randint(3, 4)):
+            esparto_spike(rng, height, seeds, tips, stalks)
+    finish(name + "_fresh", join(fresh), root, mat, ESPARTO_FRESH)
+    finish(name + "_dark", join(dark), root, mat, ESPARTO_DARK)
+    finish(name + "_dry", join(dry), root, mat, ESPARTO_DRY)
+    if stalks:
+        finish(name + "_stalks", join(stalks), root, mat, ESPARTO_STALK)
+        finish(name + "_seeds", join(seeds), root, mat, ESPARTO_SEED, smooth=False)
+        finish(name + "_seed_tips", join(tips), root, mat, ESPARTO_SEED_TIP, smooth=False)
+
+
+BUILDERS = {"flowers": flowers, "fern": fern, "bush": bush, "reeds": reeds, "clover": clover, "esparto": esparto}
 
 
 def clear_previous():

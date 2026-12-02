@@ -222,3 +222,10 @@ BUILDING_CONVEYOR_DESC,Lleva ítems de una construcción a otra: hasta 90/min.,P
 BUILDING_LOGISTIC_BOX_DESC,Guarda 8 casillas y pasa lo que le llega a la cinta de salida.,Guarda 8 caselles i passa el que li arriba a la cinta de sortida.,Holds 8 slots and passes items on to the output belt.
 BUILDING_STORAGE_CHEST_DESC,Guarda 16 casillas.,Guarda 16 caselles.,Holds 16 slots.
 WINDOW_STATUS,Estado,Estat,Status
+PROP_ESPARTO,Esparto,Espart,Esparto grass
+PROP_ESPARTO_SPROUT,Esparto rebrotando,Espart rebrotant,Regrowing esparto
+HINT_HARVEST,Cosechar,Collir,Harvest
+BUILDING_FARM_PLOT,Parcela de cultivo,Parcel·la de conreu,Farm plot
+WINDOW_HARVEST,Cosecha,Collita,Harvest
+WINDOW_HARVEST_WAIT,Vacía la salida para cosechar lo nuevo,Buida la sortida per collir el nou,Empty the output to harvest the new crop
+SETTINGS_AMBIENT_VOLUME,Volumen del ambiente,Volum de l'ambient,Ambience volume

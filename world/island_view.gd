@@ -138,6 +138,7 @@ func _rebuild() -> void:
 		_on_building_placed(placed)
 	_rebuilding = false
 	_refresh_connections()
+	_refresh_joins()
 	_queue_grass_mask()
 	_redraw_cables()
 	for cell: Vector2i in _island.nature:
@@ -152,6 +153,7 @@ func _on_building_placed(placed: PlacedBuilding) -> void:
 	_views[placed.id] = view
 	if not _rebuilding:
 		_refresh_connections()
+		_refresh_joins()
 		_queue_grass_mask()
 		if _island.is_dropping():
 			view.play_drop_effect() # soltar tras moverla (C2b): cae y rebota, sin crecer
@@ -164,6 +166,7 @@ func _on_building_removed(placed: PlacedBuilding) -> void:
 		_views[placed.id].queue_free()
 		_views.erase(placed.id)
 	_refresh_connections()
+	_refresh_joins()
 	_queue_grass_mask()
 
 
@@ -313,6 +316,12 @@ func _redraw_cables() -> void:
 
 ## Dice a cada vista qué puertos suyos están conectados (para la lengüeta de cinta, B3). Se llama al
 ## colocar o quitar algo, no en cada fotograma: recorre las conexiones una vez y reparte el resultado.
+## Construcciones que se unen con sus vecinas (sesión 32): vuelven a mirar a sus lados. Las demás no hacen nada.
+func _refresh_joins() -> void:
+	for view: BuildingView in _views.values():
+		view.refresh_joins()
+
+
 func _refresh_connections() -> void:
 	var linked: Dictionary[int, Array] = {}
 	for link: Dictionary in _island.get_links():

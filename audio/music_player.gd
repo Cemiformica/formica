@@ -57,5 +57,10 @@ func _play_next() -> void:
 	print("Música: %s" % TRACKS[index].resource_path.get_file())
 
 
+## ¿Suena ahora un tema? (el ambiente baja un poco mientras tanto, sesión 32)
+func is_playing() -> bool:
+	return _player != null and _player.playing
+
+
 func _on_track_finished() -> void:
 	_timer.start(_rng.randf_range(pause_min, pause_max))

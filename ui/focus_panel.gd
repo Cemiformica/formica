@@ -1,8 +1,9 @@
 class_name FocusPanel
 extends CanvasLayer
 ## Letrero de arriba (C1.8, César; como el mod Jade de Minecraft): nombre de lo que miras, su estado de
-## energía si es una construcción, la primera fila de lo que guarda si es un almacén, y qué hacen la E y el
-## clic. Sustituye a los textos flotantes de las construcciones. Debajo del estado, el ritmo por minuto: lo que
+## energía si es una construcción y la primera fila de lo que guarda si es un almacén. Qué hacen la E y el clic se
+## enseña junto a la mira desde la sesión 32 (`InteractPrompt`, César: aquí se veía poco). Sustituye a los textos
+## flotantes de las construcciones. Debajo del estado, el ritmo por minuto: lo que
 ## pide y lo que da (sesión 25, César, `UiRateRow`). Se oculta en el modo construcción y con una ventana abierta.
 ## Uso: `add_child(FocusPanel.new())` y `set_player(player)`.
 
@@ -139,7 +140,7 @@ func _process(_delta: float) -> void:
 	_rates_row.show_for(view.placed if view != null else null, view.island if view != null else null)
 	_update_storage(view)
 	_update_needs(target)
-	_update_hint(target)
+	_hint_label.visible = false   # las teclas, junto a la mira (`InteractPrompt`, sesión 32)
 
 
 ## Energía de una construcción: gasta (con o sin energía), genera, o no la necesita.

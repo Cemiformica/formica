@@ -1,5 +1,5 @@
 extends Node
-## Prueba de árboles y talador (B2.7a), solo en datos (solo desarrollo).
+## Prueba de árboles, esparto y talador (B2.7a; esparto en la sesión 32), solo en datos (solo desarrollo).
 ## Ejecuta con F6 y mira la pestaña Salida: cada comprobación imprime OK o FALLO.
 ##
 ## Plano: talador de 3×1 en (−1,0) (casillas x −1..1) mirando al norte (giro 0) → tala la arboleda de 3×3
@@ -47,12 +47,42 @@ func _ready() -> void:
 		wild_ok = wild_ok and island.nature[wild_cell].species == NatureState.wild_species(wild_cell)
 	_check("salvajes: especie según su casilla", wild_ok)
 
-	# 2) Rebrote: el tocón pasa a brote a los 30 s y a maduro a los 90 s.
+	# 2) Rebrote: el tocón pasa a brote en una fase (STAGE_TIME) y a maduro en tres (180 s desde la sesión 32).
+	var phase: float = NatureState.STAGE_TIME
 	island.add_tree(Vector2i(10, 10), NatureState.Stage.STUMP)
-	Simulation.advance(30.0)
-	_check("30 s: brote", island.nature[Vector2i(10, 10)].stage == NatureState.Stage.SPROUT)
-	Simulation.advance(60.0)
-	_check("90 s: maduro", island.nature[Vector2i(10, 10)].is_mature_tree())
+	Simulation.advance(phase)
+	_check("%d s: brote" % int(phase), island.nature[Vector2i(10, 10)].stage == NatureState.Stage.SPROUT)
+	Simulation.advance(phase * 2.0 - 1.0)
+	_check("un segundo antes: aún joven", island.nature[Vector2i(10, 10)].stage == NatureState.Stage.YOUNG)
+	Simulation.advance(1.0)
+	_check("%d s: maduro" % int(phase * 3.0), island.nature[Vector2i(10, 10)].is_mature_tree())
+
+	# 2b) Mata de esparto (sesión 32): cosechar a mano da 2 fibra + 1 semilla y deja el rebrote, que madura en
+	# ESPARTO_GROW_TIME; arrancarla con la barrena da 1 fibra y libera la casilla.
+	var fiber: ItemData = Content.find_item(&"fiber")
+	var esparto_seed: ItemData = Content.find_item(&"esparto_seed")
+	var grow: float = NatureState.ESPARTO_GROW_TIME
+	var mat_cell := Vector2i(16, 8)
+	_check("esparto: se pone en casilla libre y bloquea", island.add_esparto(mat_cell) and not island.can_place(crusher, mat_cell)
+			and not island.add_esparto(mat_cell) and not island.can_plant(mat_cell))
+	_check("esparto: no es un árbol ni un tocón", not island.nature[mat_cell].is_mature_tree() and not island.nature[mat_cell].is_stump()
+			and island.chop_tree(mat_cell, true).is_empty() and island.uproot_stump(mat_cell).is_empty())
+	var mat_gain: Dictionary[ItemData, int] = island.harvest_esparto(mat_cell, true)
+	_check("esparto a mano: 2 fibra y 1 semilla", mat_gain.get(fiber, 0) == 2 and mat_gain.get(esparto_seed, 0) == 1 and mat_gain.size() == 2)
+	_check("queda el rebrote, que no se cosecha", island.nature[mat_cell].is_esparto() and not island.nature[mat_cell].is_ripe_esparto()
+			and island.harvest_esparto(mat_cell, true).is_empty())
+	Simulation.advance(grow - 1.0)
+	_check("un segundo antes: aún rebrote", not island.nature[mat_cell].is_ripe_esparto())
+	Simulation.advance(1.0)
+	_check("%d s: madura otra vez" % int(grow), island.nature[mat_cell].is_ripe_esparto())
+	_check("sin semilla (talador): solo 2 fibra", _only(island.harvest_esparto(mat_cell, false), fiber, 2))
+	var mat_root: Dictionary[ItemData, int] = island.uproot_esparto(mat_cell)
+	_check("arrancar el rebrote: 1 fibra y casilla libre", _only(mat_root, fiber, 1) and island.can_place(crusher, mat_cell)
+			and island.esparto_count() == 0)
+	island.add_esparto(Vector2i(18, 8))
+	island.add_esparto(Vector2i(20, 8), NatureState.Stage.STUMP)
+	Simulation.advance(30.0)   # rebrote a medio crecer, para el guardado
+	_check("esparto: dos matas", island.esparto_count() == 2)
 
 	# 3) El área del talador depende de su giro.
 	var cutter: PlacedBuilding = island.place(cutter_data, Vector2i(-1, 0))
@@ -90,6 +120,23 @@ func _ready() -> void:
 	Simulation.advance(10.0)
 	_check("sin maduros: espera", cutter.output.get_total(wood) == 36)
 
+	# 4b) Talador de fibra (sesión 32): con la fibra elegida, cosecha las matas maduras y deja los árboles.
+	var fiber_cutter: PlacedBuilding = island.place(cutter_data, Vector2i(60, 0))
+	fiber_cutter.harvest_target = PlacedBuilding.HARVEST_FIBER
+	var fiber_cells: Array[Vector2i] = fiber_cutter.get_harvest_cells()
+	island.add_esparto(fiber_cells[0])
+	island.add_esparto(fiber_cells[1])
+	island.add_tree(fiber_cells[2])
+	var fiber_solar: PlacedBuilding = island.place(solar_data, Vector2i(64, 0))
+	island.add_cable(fiber_solar.id, fiber_cutter.id)
+	Simulation.advance(6.0)
+	_check("talador de fibra: 2 matas → 4 fibra, sin madera ni semillas", fiber_cutter.output.get_total(fiber) == 4
+			and fiber_cutter.output.get_total(wood) == 0 and fiber_cutter.output.get_total(esparto_seed) == 0)
+	_check("deja los rebrotes y el árbol", island.nature[fiber_cells[0]].is_esparto() and not island.nature[fiber_cells[0]].is_ripe_esparto()
+			and island.nature[fiber_cells[2]].is_mature_tree())
+	var fiber_copy: PlacedBuilding = PlacedBuilding.from_data(JSON.parse_string(JSON.stringify(fiber_cutter.to_data())))
+	_check("guarda lo que cosecha", fiber_copy != null and fiber_copy.harvest_target == PlacedBuilding.HARVEST_FIBER)
+
 	# 5) Guardar y cargar la naturaleza: fase y tiempo.
 	var restored := IslandState.new()
 	restored.load_data(JSON.parse_string(JSON.stringify(island.to_data())))
@@ -98,6 +145,11 @@ func _ready() -> void:
 	_check("cargada: fase y tiempo del árbol", copy != null and copy.stage == original.stage and is_equal_approx(copy.timer, original.timer))
 	var pine_copy: NatureState = restored.nature.get(Vector2i(12, 8), null)
 	_check("cargada: la especie", pine_copy != null and pine_copy.species == NatureState.PINE)
+	var ripe_copy: NatureState = restored.nature.get(Vector2i(18, 8), null)
+	var sprout_copy: NatureState = restored.nature.get(Vector2i(20, 8), null)
+	_check("cargada: el esparto maduro y el rebrote con su tiempo", ripe_copy != null and ripe_copy.is_ripe_esparto()
+			and sprout_copy != null and sprout_copy.is_esparto() and not sprout_copy.is_ripe_esparto()
+			and is_equal_approx(sprout_copy.timer, island.nature[Vector2i(20, 8)].timer) and sprout_copy.timer > 0.0)
 	# Partida de antes de C1.9 (sin especie): sale con la regla de los salvajes.
 	var old_data: Dictionary = JSON.parse_string(JSON.stringify(island.to_data()))
 	for entry: Dictionary in old_data["nature"]:
@@ -113,6 +165,11 @@ func _ready() -> void:
 		print("--- Naturaleza y talador: TODO OK ---")
 	else:
 		print("--- Naturaleza y talador: %d FALLOS ---" % _failures)
+
+
+## ¿Da solo `amount` de `item` y nada más?
+func _only(gained: Dictionary[ItemData, int], item: ItemData, amount: int) -> bool:
+	return gained.size() == 1 and gained.get(item, 0) == amount
 
 
 func _check(label: String, condition: bool) -> void:

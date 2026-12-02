@@ -520,6 +520,8 @@ func _lift_aimed() -> void:
 		return
 	var island: IslandState = WorldState.get_island(island_id)
 	var target: PlacedBuilding = view.placed
+	if island.has_plant_on(target.id):
+		return   # parcela con algo plantado (sesión 32): no se mueve hasta quitarlo
 	_carried_cables = island.cables_of(target.id)
 	_carried_taut_cables.clear()
 	for cable: Vector2i in _carried_cables:
@@ -678,6 +680,13 @@ func _update_ghost_model(building: BuildingData, ground_y: float) -> void:
 	else:
 		_ghost_body.scale.z = 1.0
 	BuildingView.show_output_tunnel(_ghost_body, output_turn) # caja logística: el túnel del lado elegido
+	if building.connect_group != &"":
+		# Unión con las vecinas (sesión 32): el fantasma ya enseña cómo se unirá.
+		var join_island: IslandState = WorldState.get_island(island_id)
+		var join_origin: Vector2i = _target_origin
+		var group: StringName = building.connect_group
+		BuildingView.show_joins(_ghost_body, func(offset: Vector2i) -> bool:
+				return join_island.joins_at(join_origin + offset, group))
 	var ghost_ports: Array[PortData] = building.ports_for(output_turn)
 	for i: int in _ghost_ports.size():
 		var port: PortData = ghost_ports[i]

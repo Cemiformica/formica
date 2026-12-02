@@ -102,24 +102,27 @@ func _step_machine(placed: PlacedBuilding) -> void:
 
 ## Talador (B2.7, D-069): si en su área hay un árbol maduro y cabe la madera, avanza; al completar
 ## `harvest_time` tala el primero que encuentra (sin semilla) y deja la madera en su salida.
-## El tocón rebrota solo, así que no hace falta replantar.
+## El tocón rebrota solo, así que no hace falta replantar. Con la fibra elegida (sesión 32), lo mismo con las matas de
+## esparto maduras: las cosecha (2 fibra, sin semilla) y queda el rebrote.
 func _step_harvester(island: IslandState, placed: PlacedBuilding) -> void:
+	var fiber: bool = placed.harvest_target == PlacedBuilding.HARVEST_FIBER
 	var target: Vector2i = Vector2i.ZERO
 	var found: bool = false
 	for cell: Vector2i in placed.get_harvest_cells():
-		if island.nature.has(cell) and island.nature[cell].is_mature_tree():
+		if island.nature.has(cell) and (island.nature[cell].is_ripe_esparto() if fiber else island.nature[cell].is_mature_tree()):
 			target = cell
 			found = true
 			break
-	if not found or not placed.output_fits(_tree_wood()):
+	var crop: Dictionary[ItemData, int] = _esparto_fiber() if fiber else _tree_wood()
+	if not found or not placed.output_fits(crop):
 		return
 	if placed.data.output_capacity > 0:
-		for item: ItemData in _tree_wood():
-			if placed.output.get_total(item) + _tree_wood()[item] > placed.data.output_capacity:
-				return # bandejas llenas (D-092): espera a que la cinta (o E) se lleve la madera
+		for item: ItemData in crop:
+			if placed.output.get_total(item) + crop[item] > placed.data.output_capacity:
+				return # bandejas llenas (D-092): espera a que la cinta (o E) se lo lleve
 	placed.progress += TICK
 	if placed.progress + EPSILON >= placed.data.harvest_time:
-		var gained: Dictionary[ItemData, int] = island.chop_tree(target, false)
+		var gained: Dictionary[ItemData, int] = island.harvest_esparto(target, false) if fiber else island.chop_tree(target, false)
 		for item: ItemData in gained:
 			placed.output.add_item(item, gained[item])
 		placed.progress = 0.0
@@ -146,6 +149,16 @@ func _tree_wood() -> Dictionary[ItemData, int]:
 	if _tree_wood_cache.is_empty():
 		_tree_wood_cache[Content.find_item(&"wood")] = IslandState.TREE_WOOD
 	return _tree_wood_cache
+
+
+## Fibra que da una mata de esparto cosechada por el talador (sesión 32), preparada una sola vez.
+var _esparto_fiber_cache: Dictionary[ItemData, int] = {}
+
+
+func _esparto_fiber() -> Dictionary[ItemData, int]:
+	if _esparto_fiber_cache.is_empty():
+		_esparto_fiber_cache[Content.find_item(&"fiber")] = IslandState.ESPARTO_FIBER
+	return _esparto_fiber_cache
 
 
 ## Pasa un ítem de una salida a la entrada conectada, si hay algo listo y el destino lo acepta.

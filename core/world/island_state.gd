@@ -52,6 +52,9 @@ const MAX_ROCKS: int = 16
 const STICKS_WOOD: int = 1   # como las rocas, 1 de piedra (César)
 const STICKS_SPAWN_TIME: float = 30.0
 const MAX_STICKS: int = 10
+## Mata de esparto (sesión 32, D-184): fibra que da al cosecharla (a mano también 1 semilla) y al arrancarla.
+const ESPARTO_FIBER: int = 2
+const ESPARTO_UPROOT_FIBER: int = 1
 
 ## Casillas de la isla donde pueden aparecer rocas. Vacío = no aparecen. Es parte de cómo es la isla
 ## (lo pone su escena), no de la partida, así que no se guarda.
@@ -255,6 +258,9 @@ func refund_for(ids: Array[int]) -> Dictionary[ItemData, int]:
 ## Desmonta varias construcciones de una vez y mete el reembolso en `into` (D-089, D-033). Todo o nada:
 ## si el reembolso no cabe entero, no quita ninguna y devuelve false. Los cables se quitan con ellas.
 func dismantle(ids: Array[int], into: Inventory) -> bool:
+	for id: int in ids:
+		if has_plant_on(id):
+			return false   # una parcela con algo plantado (sesión 32): antes hay que quitarlo
 	var refund: Dictionary[ItemData, int] = refund_for(ids)
 	if not into.can_add_all(refund):
 		return false
@@ -297,6 +303,7 @@ func to_data() -> Dictionary:
 
 ## Datos del guardado → estado. Ignora con aviso lo dañado, lo desconocido y lo que se solape.
 func load_data(data: Dictionary) -> void:
+	_wild_esparto_pending = false   # la partida guardada ya trae sus matas
 	grid = OccupancyGrid.new()
 	buildings.clear()
 	_links_dirty = true
@@ -371,6 +378,14 @@ func load_data(data: Dictionary) -> void:
 			if int(entry.get("k", NatureState.Kind.TREE)) == NatureState.Kind.STICKS:
 				if not add_sticks(cell):
 					push_warning("IslandState: palos en casilla ocupada ignorados: %s" % str(entry))
+				continue
+			if int(entry.get("k", NatureState.Kind.TREE)) == NatureState.Kind.ESPARTO:
+				var esparto_stage: int = NatureState.Stage.MATURE if int(entry.get("s", NatureState.Stage.MATURE)) \
+						== NatureState.Stage.MATURE else NatureState.Stage.STUMP
+				if add_esparto(cell, esparto_stage as NatureState.Stage):
+					nature[cell].timer = clampf(float(entry.get("t", 0.0)), 0.0, NatureState.ESPARTO_GROW_TIME)
+				else:
+					push_warning("IslandState: esparto en casilla ocupada ignorado: %s" % str(entry))
 				continue
 			var stage: int = clampi(int(entry.get("s", NatureState.Stage.MATURE)), 0, NatureState.Stage.MATURE)
 			# Especie (C1.9); las partidas de antes no la guardaban y salen con la regla de los salvajes.
@@ -695,9 +710,152 @@ func _rebuild_networks() -> void:
 
 # --- Naturaleza (B2.7, D-057, D-069) ---
 
-## ¿Se puede plantar aquí? (no hay construcción, ni naturaleza, ni veta, ni agua)
+## ¿Se puede plantar aquí? (no hay construcción, ni naturaleza, ni veta, ni agua; o es una parcela de cultivo libre,
+## sesión 32). Lo usan el plano y la partida guardada; plantar a mano pide además césped (`can_plant_seed`).
 func can_plant(cell: Vector2i) -> bool:
-	return _is_free_ground(cell)
+	return _is_free_ground(cell) or _is_free_plot(cell)
+
+
+## Parcela de cultivo (sesión 32) de la casilla, o null.
+func plot_at(cell: Vector2i) -> PlacedBuilding:
+	var placed: PlacedBuilding = get_at(cell)
+	return placed if placed != null and placed.data.plant_height > 0.0 else null
+
+
+## ¿Hay una parcela de cultivo sin nada plantado en la casilla?
+func _is_free_plot(cell: Vector2i) -> bool:
+	return plot_at(cell) != null and not nature.has(cell)
+
+
+## Altura del suelo donde se apoya lo que crece en la casilla: la tierra de la parcela, o el suelo.
+func plant_ground(cell: Vector2i) -> float:
+	var plot: PlacedBuilding = plot_at(cell)
+	if plot != null:
+		return plot.ground_y + plot.data.plant_height
+	return ground_height(cell)
+
+
+## ¿Tiene algo plantado encima? (una parcela con un árbol, un tocón o una mata: no se desmonta ni se mueve, sesión 32)
+func has_plant_on(id: int) -> bool:
+	var placed: PlacedBuilding = buildings.get(id, null)
+	if placed == null or placed.data.plant_height <= 0.0:
+		return false
+	for cell: Vector2i in OccupancyGrid.footprint_cells(placed.origin, placed.data.size, placed.rotation):
+		if nature.has(cell):
+			return true
+	return false
+
+
+## ¿Hay en la casilla una construcción del grupo de unión `group` (sesión 32, `BuildingData.connect_group`)?
+func joins_at(cell: Vector2i, group: StringName) -> bool:
+	if group == &"":
+		return false
+	var placed: PlacedBuilding = get_at(cell)
+	return placed != null and placed.data.connect_group == group
+
+
+## Casillas con césped (sesión 32): 1 = césped. La calcula el terreno al dibujarse (`TerrainView._compute_lawn`), así que
+## no se guarda. Vacía = aún no se sabe (pruebas sin vista, islas sin plano): entonces todo cuenta como césped.
+var _lawn: PackedByteArray = PackedByteArray()
+
+
+func set_lawn(mask: PackedByteArray) -> void:
+	_lawn = mask
+	if _wild_esparto_pending and not mask.is_empty():
+		_wild_esparto_pending = false
+		print("IslandState: %d matas de esparto salvajes" % place_wild_esparto())
+
+
+## Matas de esparto salvajes (sesión 32, D-184): en una partida nueva, en cuanto se sabe dónde hay césped (lo calcula el
+## terreno al dibujarse), se reparten en corros. Las partidas cargadas ya traen las suyas.
+const WILD_ESPARTO_CLUMPS: int = 6
+const WILD_ESPARTO_PER_CLUMP: Vector2i = Vector2i(3, 5)   # matas por corro (mínimo, máximo)
+const WILD_ESPARTO_SPREAD: int = 2                        # radio del corro (casillas)
+const WILD_ESPARTO_GAP: int = 14                          # distancia mínima entre corros
+const WILD_ESPARTO_FIRST: Vector2i = Vector2i(5, 22)      # el primero, a esta distancia del portal (al empezar hace falta cuerda)
+const WILD_ESPARTO_SEED: int = 3232                       # siempre los mismos sitios en cada partida nueva
+var _wild_esparto_pending: bool = false
+
+
+## ¿Puede crecer aquí una mata salvaje? Césped libre que no estorbe al construir (fuera de lo construible).
+func _wild_esparto_spot(cell: Vector2i) -> bool:
+	return is_lawn(cell) and _is_free_ground(cell) and (layout == null or not layout.can_build(cell))
+
+
+## Reparte las matas salvajes en corros y devuelve cuántas puso. El primer corro, cerca del portal; los demás, separados
+## entre sí. En cada corro, casi todas maduras y algún rebrote.
+func place_wild_esparto() -> int:
+	if layout == null or _lawn.is_empty():
+		return 0
+	var wild_rng := RandomNumberGenerator.new()
+	wild_rng.seed = WILD_ESPARTO_SEED
+	var candidates: Array[Vector2i] = []
+	for y: int in layout.size.y:
+		for x: int in layout.size.x:
+			var spot := Vector2i(x, y)
+			if _wild_esparto_spot(spot):
+				candidates.append(spot)
+	# Mezcla con la semilla fija (Array.shuffle usaría el azar global).
+	for i: int in range(candidates.size() - 1, 0, -1):
+		var j: int = wild_rng.randi_range(0, i)
+		var swap: Vector2i = candidates[i]
+		candidates[i] = candidates[j]
+		candidates[j] = swap
+	var centers: Array[Vector2i] = []
+	var portal: Array[Vector2i] = layout.cells_of("P")
+	if not portal.is_empty():
+		for spot: Vector2i in candidates:
+			var reach: float = Vector2(spot - portal[0]).length()
+			if reach >= WILD_ESPARTO_FIRST.x and reach <= WILD_ESPARTO_FIRST.y:
+				centers.append(spot)
+				break
+	for spot: Vector2i in candidates:
+		if centers.size() >= WILD_ESPARTO_CLUMPS:
+			break
+		var apart: bool = true
+		for other: Vector2i in centers:
+			if Vector2(spot - other).length() < WILD_ESPARTO_GAP:
+				apart = false
+				break
+		if apart:
+			centers.append(spot)
+	var count: int = 0
+	for center: Vector2i in centers:
+		var wanted: int = wild_rng.randi_range(WILD_ESPARTO_PER_CLUMP.x, WILD_ESPARTO_PER_CLUMP.y)
+		var spots: Array[Vector2i] = [center]
+		for dy: int in range(-WILD_ESPARTO_SPREAD, WILD_ESPARTO_SPREAD + 1):
+			for dx: int in range(-WILD_ESPARTO_SPREAD, WILD_ESPARTO_SPREAD + 1):
+				if (dx != 0 or dy != 0) and wild_rng.randf() < 0.5:
+					spots.append(center + Vector2i(dx, dy))
+		var placed_here: int = 0
+		for spot: Vector2i in spots:
+			if placed_here >= wanted:
+				break
+			if not _wild_esparto_spot(spot):
+				continue
+			var stage: NatureState.Stage = NatureState.Stage.MATURE
+			if placed_here > 0 and wild_rng.randf() < 0.2:
+				stage = NatureState.Stage.STUMP
+			if add_esparto(spot, stage):
+				if stage == NatureState.Stage.STUMP:
+					nature[spot].timer = wild_rng.randf_range(0.0, NatureState.ESPARTO_GROW_TIME)   # cada rebrote, a su ritmo
+				placed_here += 1
+				count += 1
+	return count
+
+
+## ¿Hay césped en la casilla? Sin plano o sin máscara, sí.
+func is_lawn(cell: Vector2i) -> bool:
+	if layout == null or _lawn.is_empty():
+		return true
+	if cell.x < 0 or cell.y < 0 or cell.x >= layout.size.x or cell.y >= layout.size.y:
+		return false
+	return _lawn[cell.y * layout.size.x + cell.x] == 1
+
+
+## ¿Se puede plantar aquí una semilla a mano? (César, sesión 32): casilla libre con césped, o una parcela libre.
+func can_plant_seed(cell: Vector2i) -> bool:
+	return _is_free_plot(cell) or (_is_free_ground(cell) and is_lawn(cell))
 
 
 ## Planta un árbol en la fase indicada. `species` vacía = árbol salvaje (la especie la decide su casilla).
@@ -779,6 +937,50 @@ func pick_sticks(cell: Vector2i) -> Dictionary[ItemData, int]:
 	result[Content.find_item(&"wood")] = STICKS_WOOD
 	nature_changed.emit(cell)
 	return result
+
+
+## Pone una mata de esparto (madura o rebrote, sesión 32). Devuelve false si la casilla no está libre.
+func add_esparto(cell: Vector2i, stage: NatureState.Stage = NatureState.Stage.MATURE) -> bool:
+	if not can_plant(cell):
+		return false
+	nature[cell] = NatureState.new(NatureState.Kind.ESPARTO, stage)
+	nature_changed.emit(cell)
+	return true
+
+
+## Cosecha una mata madura: da `ESPARTO_FIBER` de fibra y, a mano, 1 semilla de esparto (el talador no da semilla, como
+## con los árboles). Queda el rebrote, que vuelve a madurar solo. Vacío si ahí no hay una mata madura.
+func harvest_esparto(cell: Vector2i, with_seed: bool) -> Dictionary[ItemData, int]:
+	var result: Dictionary[ItemData, int] = {}
+	if not nature.has(cell) or not nature[cell].is_ripe_esparto():
+		return result
+	nature[cell].stage = NatureState.Stage.STUMP
+	nature[cell].timer = 0.0
+	result[Content.find_item(&"fiber")] = ESPARTO_FIBER
+	if with_seed:
+		result[Content.find_item(&"esparto_seed")] = 1
+	nature_changed.emit(cell)
+	return result
+
+
+## Arranca una mata de esparto (madura o rebrote) con la barrena: da `ESPARTO_UPROOT_FIBER` de fibra y libera la casilla.
+func uproot_esparto(cell: Vector2i) -> Dictionary[ItemData, int]:
+	var result: Dictionary[ItemData, int] = {}
+	if not nature.has(cell) or not nature[cell].is_esparto():
+		return result
+	nature.erase(cell)
+	result[Content.find_item(&"fiber")] = ESPARTO_UPROOT_FIBER
+	nature_changed.emit(cell)
+	return result
+
+
+## Matas de esparto que hay ahora en la isla (maduras y rebrotes).
+func esparto_count() -> int:
+	var count: int = 0
+	for state: NatureState in nature.values():
+		if state.is_esparto():
+			count += 1
+	return count
 
 
 ## Palos que hay ahora en la isla.
@@ -1157,6 +1359,7 @@ func populate_from_layout() -> int:
 		for cell: Vector2i in layout.cells_of(ch):
 			if add_tree(cell):
 				trees += 1
+	_wild_esparto_pending = true   # las matas de esparto, cuando el terreno diga dónde hay césped (`set_lawn`)
 	return trees
 
 

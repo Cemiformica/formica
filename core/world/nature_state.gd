@@ -4,14 +4,20 @@ extends RefCounted
 ## caídos (C3, César: se recogen con la E como las rocas y dan madera para empezar sin herramientas).
 ## Bloquea construir en su casilla (ver `IslandState`).
 ##
-## Ciclo del árbol: TOCÓN → BROTE → JOVEN → MADURO, 30 s por fase (90 s en total).
+## Ciclo del árbol: TOCÓN → BROTE → JOVEN → MADURO, 60 s por fase (180 s en total; César, sesión 32, para probar).
 ## Talar un árbol maduro deja un TOCÓN que, si no se arranca, rebrota solo (monte bajo).
 ## Solo el tocón se puede arrancar (libera la casilla).
+##
+## Mata de esparto (sesión 32, D-184): dos fases, REBROTE (`Stage.STUMP`) y MADURA (`Stage.MATURE`, con espigas).
+## El rebrote madura en `ESPARTO_GROW_TIME`. Cosecharla (E o mordedora a mano, o el talador) deja el rebrote; arrancarla
+## con la barrena libera la casilla. La semilla de esparto planta un rebrote.
 
-enum Kind { TREE, ROCK, STICKS }   # al final, para que las partidas guardadas sigan valiendo
+enum Kind { TREE, ROCK, STICKS, ESPARTO }   # siempre al final, para que las partidas guardadas sigan valiendo
 ## Especies de árbol (C1.9, César): cada una da su semilla y se dibuja con su modelo.
 const OAK: StringName = &"oak"
 const PINE: StringName = &"pine"
+## Lo que planta la semilla de esparto (`ItemData.plants_tree`); no es una especie de árbol.
+const ESPARTO: StringName = &"esparto"
 ## Semilla que da cada especie al talarla a mano (y que la planta).
 const SEED_ITEMS: Dictionary[StringName, StringName] = {OAK: &"acorn", PINE: &"pine_cone"}
 ## Árboles salvajes: uno de cada PINE_EVERY es pino, según su casilla (la misma regla que antes, así las
@@ -21,7 +27,9 @@ const PINE_EVERY: int = 4
 enum Stage { STUMP, SPROUT, YOUNG, MATURE }
 
 ## Segundos que dura cada fase hasta pasar a la siguiente.
-const STAGE_TIME: float = 30.0
+const STAGE_TIME: float = 60.0
+## Segundos que tarda el rebrote de esparto en madurar (César, sesión 32: 120 s para probar).
+const ESPARTO_GROW_TIME: float = 120.0
 ## Talar a mano (D-090, César): golpes de E que hacen falta y segundos mínimos entre golpe y golpe.
 ## La herramienta necesaria llegará con las herramientas (fase C).
 const CHOP_HITS: int = 4
@@ -69,6 +77,21 @@ func is_sticks() -> bool:
 	return kind == Kind.STICKS
 
 
+## ¿Es una mata de esparto (madura o rebrote)?
+func is_esparto() -> bool:
+	return kind == Kind.ESPARTO
+
+
+## ¿Es una mata de esparto madura (con espigas: se puede cosechar)?
+func is_ripe_esparto() -> bool:
+	return kind == Kind.ESPARTO and stage == Stage.MATURE
+
+
+## Segundos que dura la fase actual hasta la siguiente (los árboles y el esparto crecen a ritmos distintos).
+func stage_time() -> float:
+	return ESPARTO_GROW_TIME if kind == Kind.ESPARTO else STAGE_TIME
+
+
 ## ¿Es un tocón (se puede arrancar)?
 func is_stump() -> bool:
 	return kind == Kind.TREE and stage == Stage.STUMP
@@ -76,13 +99,14 @@ func is_stump() -> bool:
 
 ## Avanza `dt` segundos. Devuelve true si ha cambiado de fase (la vista se redibuja).
 func grow(dt: float) -> bool:
-	if kind != Kind.TREE or stage == Stage.MATURE:
+	if (kind != Kind.TREE and kind != Kind.ESPARTO) or stage == Stage.MATURE:
 		return false
 	timer += dt
-	if timer + 0.0001 < STAGE_TIME:
+	if timer + 0.0001 < stage_time():
 		return false
 	timer = 0.0
-	stage = (stage + 1) as Stage
+	# El esparto pasa del rebrote a madura de una vez; el árbol, fase a fase.
+	stage = Stage.MATURE if kind == Kind.ESPARTO else (stage + 1) as Stage
 	return true
 
 

@@ -1,9 +1,11 @@
 class_name PlantController
 extends Node3D
-## Plantar con la mano (C1.9, César). Con una semilla elegida en la barra (bellota o piña), clic izquierdo
-## sobre una casilla libre de suelo planta un brote de su especie y gasta una semilla. Mientras se lleva la
-## semilla, su fantasma (el brote, verde si se puede y rojo si no) marca dónde caería. No se planta sobre
-## agua, vetas, construcciones, rocas ni otros árboles (`IslandState.can_plant`).
+## Plantar con la mano (C1.9, César). Con una semilla elegida en la barra (bellota, piña o semilla de esparto), clic
+## izquierdo sobre una casilla libre de suelo planta un brote de su especie (o un rebrote de esparto, sesión 32) y gasta
+## una semilla. Mientras se lleva la
+## semilla, su fantasma (el brote, verde si se puede y rojo si no) marca dónde caería. Solo en el césped (sesión 32,
+## César): no sobre tierra pisada, arena, roca, agua, vetas, construcciones, rocas ni otros árboles
+## (`IslandState.can_plant_seed`).
 ## Hijo del jugador: lo crea `Player`, que le pasa el clic izquierdo si se lleva una semilla (`try_plant`).
 
 ## Alcance de la mano para plantar (m).
@@ -58,7 +60,7 @@ func _process(_delta: float) -> void:
 	_target_cell = GridMath.world_to_cell(position_hit)
 	var island: IslandState = WorldState.get_island(player.build_controller.island_id)
 	var on_ground: bool = (hit["normal"] as Vector3).y > 0.7 # apuntando al suelo, no a una pared
-	_can_plant = on_ground and island.can_plant(_target_cell)
+	_can_plant = on_ground and island.can_plant_seed(_target_cell)
 	_show_ghost(seed_item.plants_tree, GridMath.cell_center(_target_cell, position_hit.y if on_ground else 0.0))
 
 
@@ -68,7 +70,12 @@ func try_plant() -> bool:
 	if seed_item == null or not _can_plant:
 		return false
 	var island: IslandState = WorldState.get_island(player.build_controller.island_id)
-	if not island.add_tree(_target_cell, NatureState.Stage.SPROUT, seed_item.plants_tree):
+	var planted: bool = false
+	if seed_item.plants_tree == NatureState.ESPARTO:
+		planted = island.add_esparto(_target_cell, NatureState.Stage.STUMP)   # sale el rebrote, que madura solo
+	else:
+		planted = island.add_tree(_target_cell, NatureState.Stage.SPROUT, seed_item.plants_tree)
+	if not planted:
 		return false
 	WorldState.player_inventory.remove_item(seed_item, 1)
 	DustPuff.spawn(get_parent(), _ghost.global_position + Vector3(0.0, 0.05, 0.0))
@@ -78,7 +85,10 @@ func try_plant() -> bool:
 func _show_ghost(species: StringName, at: Vector3) -> void:
 	if species != _ghost_species:
 		_ghost_species = species
-		_ghost.mesh = TreeView.get_model_mesh(species, "sprout")
+		if species == NatureState.ESPARTO:
+			_ghost.mesh = TreeView.esparto_mesh("esparto_cut")
+		else:
+			_ghost.mesh = TreeView.get_model_mesh(species, "sprout")
 	_ghost.material_override = _ok_material if _can_plant else _bad_material
 	_ghost.global_position = at
 	_ghost.visible = _ghost.mesh != null

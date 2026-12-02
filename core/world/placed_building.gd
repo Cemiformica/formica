@@ -50,6 +50,11 @@ var in_turn: int = 0
 var links_out: Array = []
 var links_in: Array = []
 ## Solo taladores: casillas del área, calculadas una vez (la construcción no se mueve; B2.9).
+## Talador (sesión 32, César): qué cosecha, para que por la salida no salgan cosas mezcladas. HARVEST_WOOD tala los
+## árboles maduros de su área; HARVEST_FIBER, las matas de esparto maduras. Se elige en su ventana y se guarda.
+const HARVEST_WOOD: StringName = &"wood"
+const HARVEST_FIBER: StringName = &"fiber"
+var harvest_target: StringName = HARVEST_WOOD
 var _harvest_cells: Array[Vector2i] = []
 
 ## Solo extractores: ítem de la veta que tiene debajo la cabeza (lo pone `IslandState` al colocar o
@@ -353,7 +358,8 @@ func predict_belt_progress(dt: float, front_limit: float = 1.0) -> Array[float]:
 ## - Extractor: 1 ítem de su veta cada `extract_time`.
 ## - Talador (`approx`): la madera de los árboles de su área al ritmo al que rebrotan (cada uno da TREE_WOOD cada
 ##   ciclo de tocón a maduro, más lo que tarda en talarlo), sin pasar de un árbol por `harvest_time`. Con `island`
-##   cuenta los árboles que hay ahora; sin ella, el área llena.
+##   cuenta los árboles que hay ahora; sin ella, el área llena. Si cosecha fibra (sesión 32), lo mismo con las matas
+##   de esparto (ESPARTO_FIBER cada ESPARTO_GROW_TIME).
 ## Las cintas, con `belt_rate_per_minute()`. Lo demás (almacenes, postes, generadores), vacío.
 func rates_per_minute(island: IslandState = null) -> Dictionary:
 	var inputs: Dictionary = {}
@@ -368,19 +374,24 @@ func rates_per_minute(island: IslandState = null) -> Dictionary:
 	elif is_extractor() and vein_item != null:
 		outputs[vein_item] = 60.0 / data.extract_time
 	elif is_harvester() and data.harvest_time > 0.0:
-		var trees: int = data.harvest_area.x * data.harvest_area.y
+		var fiber: bool = harvest_target == HARVEST_FIBER
+		var kind: NatureState.Kind = NatureState.Kind.ESPARTO if fiber else NatureState.Kind.TREE
+		var plants: int = data.harvest_area.x * data.harvest_area.y
 		if island != null:
-			trees = 0
+			plants = 0
 			for cell: Vector2i in get_harvest_cells():
 				var state: NatureState = island.nature.get(cell, null)
-				if state != null and state.kind == NatureState.Kind.TREE:
-					trees += 1
+				if state != null and state.kind == kind:
+					plants += 1
 		var regrow: float = float(NatureState.Stage.MATURE - NatureState.Stage.STUMP) * NatureState.STAGE_TIME
-		var per_minute: float = minf(trees * IslandState.TREE_WOOD * 60.0 / (regrow + data.harvest_time),
-				IslandState.TREE_WOOD * 60.0 / data.harvest_time)
-		var wood: ItemData = Content.find_item(&"wood")
-		if wood != null and per_minute > 0.0:
-			outputs[wood] = per_minute
+		var each: int = IslandState.TREE_WOOD
+		if fiber:
+			regrow = NatureState.ESPARTO_GROW_TIME
+			each = IslandState.ESPARTO_FIBER
+		var per_minute: float = minf(plants * each * 60.0 / (regrow + data.harvest_time), each * 60.0 / data.harvest_time)
+		var product: ItemData = Content.find_item(harvest_target)
+		if product != null and per_minute > 0.0:
+			outputs[product] = per_minute
 			approx = true
 	return {"in": inputs, "out": outputs, "approx": approx}
 
@@ -421,6 +432,8 @@ func to_data() -> Dictionary:
 	if output != null:
 		result["out"] = output.to_data()
 		result["progress"] = progress
+	if is_harvester():
+		result["target"] = String(harvest_target)
 	if data.power > 0.0:
 		result["fuse"] = fuse_tripped
 	if is_belt():
@@ -451,6 +464,8 @@ static func from_data(entry: Dictionary) -> PlacedBuilding:
 	elif placed.is_harvester():
 		placed.output.load_data(_as_array(entry.get("out")))
 		placed.progress = clampf(float(entry.get("progress", 0.0)), 0.0, building_data.harvest_time)
+		if str(entry.get("target", "")) == String(HARVEST_FIBER):
+			placed.harvest_target = HARVEST_FIBER
 	elif placed.is_extractor():
 		placed.output.load_data(_as_array(entry.get("out")))
 		placed.progress = clampf(float(entry.get("progress", 0.0)), 0.0, building_data.extract_time)
