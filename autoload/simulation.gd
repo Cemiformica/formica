@@ -68,20 +68,13 @@ func _step() -> void:
 					_step_extractor(placed)
 			elif placed.is_belt():
 				placed.advance_belt(TICK)
-		# 3) Conexiones, recorridas por destino: como mucho un ítem por conexión y paso. Una cinta con
-		#    varias entradas (T o X que junta, C2b) toma uno por paso, por turnos entre las que tienen algo.
+		# 3) Conexiones, recorridas por destino: como mucho un ítem por conexión y paso. Una cinta con varias
+		#    entradas (T o X que junta) tiene una boca por entrada (sesión 33, D-241): cada una recibe lo suyo y los
+		#    turnos se reparten dentro de la cinta (`PlacedBuilding._advance_belt_mouths`).
 		#    Solo se recorren los destinos que tienen conexiones (no todas las construcciones).
 		for target: PlacedBuilding in island.get_link_targets():
-			var incoming: Array = target.links_in
-			if target.is_belt() and incoming.size() > 1:
-				for k: int in incoming.size():
-					var index: int = (target.in_turn + k) % incoming.size()
-					if _transfer(incoming[index]):
-						target.in_turn = (index + 1) % incoming.size()
-						break
-			else:
-				for link: Dictionary in incoming:
-					_transfer(link)
+			for link: Dictionary in target.links_in:
+				_transfer(link)
 	tick_count += 1
 
 
@@ -162,28 +155,21 @@ func _esparto_fiber() -> Dictionary[ItemData, int]:
 
 
 ## Pasa un ítem de una salida a la entrada conectada, si hay algo listo y el destino lo acepta.
-## Devuelve si lo pasó. Una cinta con varias salidas (L, T o X que divide, C2b, D-118) reparte por turnos:
-## el ítem espera a la salida a la que le toca, salvo que esa no pueda aceptarlo ahora (entonces vale
-## cualquier otra, para que una rama llena no pare la cinta).
+## Devuelve si lo pasó. Una cinta con varias salidas (T o X que divide) reparte por turnos dentro de la cinta, en
+## sus brazos de salida (cola por salida, sesión 33): aquí cada brazo solo da a su conexión.
 func _transfer(link: Dictionary) -> bool:
 	var from: PlacedBuilding = link["from"]
 	var to: PlacedBuilding = link["to"]
 	var item: ItemData = from.peek_output(link["out"])
 	if item == null or not to.can_accept(item, link["in"]):
 		return false
-	if from.is_belt():
-		var outgoing: Array = from.links_out
-		if outgoing.size() > 1:
-			var preferred: Dictionary = outgoing[from.out_turn % outgoing.size()]
-			if preferred != link and (preferred["to"] as PlacedBuilding).can_accept(item, preferred["in"]):
-				return false
-			from.out_turn = (outgoing.find(link) + 1) % outgoing.size()
 	# Dónde empieza en la cinta de destino: lo que se pasó del final de la anterior o, si esperaba, lo que habría
 	# avanzado desde que se abrió el hueco (sesión 28: así la separación es exacta y una cinta llena da 90/min).
+	var in_port: PortData = link["in"]
 	var start: float = 0.0
 	if to.is_belt():
-		start = from.belt_overflow if from.is_belt() and from.belt_overflow > 0.0 else to.belt_entry_slack()
-	from.take_output(item)
-	var in_port: PortData = link["in"]
+		var overflow: float = from.belt_overflow_for(link["out"]) if from.is_belt() else 0.0
+		start = overflow if overflow > 0.0 else to.belt_entry_slack(in_port.side)
+	from.take_output(item, link["out"])
 	to.accept(item, start, in_port.side)
 	return true

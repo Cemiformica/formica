@@ -41,8 +41,21 @@ var belt_entries: Array[int] = []
 var _belt_wanted: Array[float] = []
 ## Margen para comparar avances (0,05 × 7 no da exactamente 0,35 con decimales).
 const BELT_EPSILON: float = 0.0001
-## Solo cintas con varias salidas o varias entradas: a qué conexión le toca (reparto por turnos, D-118).
-## No se guardan.
+## Solo cintas que juntan (cruce con más de una entrada; sesión 33, D-241): **cola por boca**. Cada entrada guarda
+## un ítem dentro del cruce, en su brazo, aunque no le toque entrar, para que las bocas no se vean vacías. Clave: lado
+## SIN girar por el que entró (`PortData.PortSide`); valor: {"item": ItemData, "p": avance en su brazo (0 = borde)}.
+## El ítem avanza hasta `belt_merge_point()` y espera ahí a que le toque pasar a la cola de la cinta (por turnos entre
+## las bocas, con `in_turn`). Se guarda.
+var belt_mouths: Dictionary[int, Dictionary] = {}
+## Solo cintas que dividen (cruce con más de una salida; sesión 33, César): **cola por salida**. Cada salida tiene su
+## brazo con su propia cola: al pasar el punto de reparto (`belt_wait_point()`), el de delante de la cola se va al
+## brazo de la salida a la que le toca, aunque esa salida esté llena, y espera allí. Así, con todo lleno, se ve un
+## ítem en cada brazo. Clave: lado SIN girar de la salida; valor: [{"item", "p" (avance en la casilla, de la
+## entrada a la salida), "e" (lado sin girar por el que entró), "w" (adonde quería llegar en el último paso),
+## "o" (lo que se pasó del final en el último paso)}], del de delante al último. Se guarda (sin "w" ni "o").
+var belt_exits: Dictionary[int, Array] = {}
+## Solo cintas con varias salidas o varias entradas: a qué conexión le toca (reparto por turnos, D-118). `in_turn`
+## es, desde la sesión 33, el lado sin girar de la boca a la que le toca pasar (D-241). No se guardan.
 var out_turn: int = 0
 var in_turn: int = 0
 ## Conexiones que salen de aquí y que entran aquí (las rellena `IslandState` al recalcularlas; no se
@@ -110,6 +123,15 @@ func get_contents() -> Dictionary[ItemData, int]:
 	for item: ItemData in belt_items:
 		if item != null:
 			result[item] = result.get(item, 0) + 1
+	for side: int in belt_mouths:
+		var waiting: ItemData = belt_mouths[side]["item"]
+		if waiting != null:
+			result[waiting] = result.get(waiting, 0) + 1
+	for side: int in belt_exits:
+		for leaving: Dictionary in belt_exits[side]:
+			var leaving_item: ItemData = leaving["item"]
+			if leaving_item != null:
+				result[leaving_item] = result.get(leaving_item, 0) + 1
 	return result
 
 
@@ -259,9 +281,13 @@ func can_accept(item: ItemData, port: PortData) -> bool:
 	if port.item_filter != null and port.item_filter != item:
 		return false
 	if is_belt():
+		if uses_belt_mouths():
+			return not belt_mouths.has(port.side) and _belt_arm_rear(port.side) >= _belt_spacing() - BELT_EPSILON
 		if belt_items.size() >= data.belt_capacity:
 			return false
-		return belt_items.is_empty() or belt_progress[belt_progress.size() - 1] >= _belt_spacing() - BELT_EPSILON
+		if belt_items.is_empty():
+			return _belt_ceiling() >= -BELT_EPSILON
+		return belt_progress[belt_progress.size() - 1] >= _belt_spacing() - BELT_EPSILON
 	if is_machine():
 		if not input.accepted_items.is_empty() and not input.accepted_items.has(item):
 			return false
@@ -277,8 +303,11 @@ func can_accept(item: ItemData, port: PortData) -> bool:
 ## Cinta: el ítem entra en `start` (lo que se pasó en la cinta anterior), sin acercarse al de delante.
 ## `entry`: lado sin girar por el que entra (`PortData.PortSide`; por defecto, por detrás).
 func accept(item: ItemData, start: float = 0.0, entry: int = PortData.PortSide.SOUTH) -> void:
-	if is_belt():
-		var max_start: float = 1.0
+	if is_belt() and uses_belt_mouths():
+		var limit: float = minf(belt_merge_point(), _belt_arm_rear(entry) - _belt_spacing())
+		belt_mouths[entry] = {"item": item, "p": clampf(start, 0.0, maxf(limit, 0.0))}
+	elif is_belt():
+		var max_start: float = _belt_ceiling()
 		if not belt_progress.is_empty():
 			max_start = belt_progress[belt_progress.size() - 1] - _belt_spacing()
 		belt_items.append(item)
@@ -295,6 +324,12 @@ func accept(item: ItemData, start: float = 0.0, entry: int = PortData.PortSide.S
 ## Máquina: el primero de la salida que pase el filtro del puerto. Cinta: el de delante, si ha llegado al final.
 func peek_output(port: PortData) -> ItemData:
 	if is_belt():
+		# Cinta que divide (cola por salida): el de delante del brazo de esa salida.
+		if belt_exits.has(port.side) or uses_exit_arms():
+			var lane: Array = belt_exits.get(port.side, [])
+			if not lane.is_empty() and float(lane[0]["p"]) >= 1.0 - BELT_EPSILON:
+				return lane[0]["item"]
+			return null
 		if not belt_items.is_empty() and belt_progress[0] >= 1.0 - BELT_EPSILON:
 			return belt_items[0]
 		return null
@@ -305,9 +340,12 @@ func peek_output(port: PortData) -> ItemData:
 	return null
 
 
-## Entrega una unidad de `item` (la que dio `peek_output()`).
-func take_output(item: ItemData) -> void:
-	if is_belt():
+## Entrega una unidad de `item` (la que dio `peek_output()`). `port`: la salida por la que sale (en una cinta que
+## divide, de qué brazo; sin él, de la cola).
+func take_output(item: ItemData, port: PortData = null) -> void:
+	if is_belt() and port != null and belt_exits.has(port.side) and not (belt_exits[port.side] as Array).is_empty():
+		_take_from_exit(port.side)
+	elif is_belt():
 		belt_items.remove_at(0)
 		belt_progress.remove_at(0)
 		belt_entries.remove_at(0)
@@ -316,26 +354,247 @@ func take_output(item: ItemData) -> void:
 		# César: con 3 por casilla se perdía un paso en cada salida y la cinta llena no llegaba a 90/min).
 		if _belt_wanted.size() == belt_progress.size() + 1:
 			_belt_wanted.remove_at(0)
-			var limit: float = 1.0
-			for i: int in belt_progress.size():
-				belt_progress[i] = maxf(belt_progress[i], minf(_belt_wanted[i], limit))
-				limit = belt_progress[i] - _belt_spacing()
+			_recover_belt_queue()
 		_belt_wanted.clear()
 	elif output != null:
 		output.remove_item(item, 1)
 
 
+## Los de la cola que se pararon en este paso avanzan lo que les faltó, hasta donde les deja el de delante (o el
+## punto de reparto y los brazos, en una cinta que divide). Necesita `_belt_wanted` al día.
+func _recover_belt_queue() -> void:
+	var limit: float = _belt_ceiling()
+	for i: int in belt_progress.size():
+		belt_progress[i] = maxf(belt_progress[i], minf(_belt_wanted[i], limit))
+		limit = belt_progress[i] - _belt_spacing()
+
+
+## Sale el de delante del brazo `side` (cola por salida). Como en las uniones, los de detrás recuperan lo que les
+## frenó este paso, y el de la cola que esperaba para ese brazo pasa ya en este paso: si no, se pierde un paso por
+## ítem y una rama sola no llega a 90/min.
+func _take_from_exit(side: int) -> void:
+	var lane: Array = belt_exits[side]
+	lane.remove_at(0)
+	var limit: float = 1.0
+	for leaving: Dictionary in lane:
+		leaving["p"] = maxf(float(leaving["p"]), minf(float(leaving["w"]), limit))
+		leaving["o"] = 0.0
+		limit = float(leaving["p"]) - _belt_spacing()
+	if lane.is_empty():
+		belt_exits.erase(side)
+	if uses_exit_arms() and _belt_wanted.size() == belt_progress.size():
+		_assign_to_exit()
+		_recover_belt_queue()
+
+
 ## Avanza los ítems de la cinta `dt` segundos. Ninguno adelanta al de delante (separación mínima)
 ## ni pasa del final (1,0): si el destino está lleno, la cinta se para y se llena hacia atrás.
 func advance_belt(dt: float) -> void:
+	# 1) Brazos de salida (cinta que divide): cada uno, como una cinta corta que acaba en su salida.
+	for side: int in belt_exits:
+		var limit: float = 1.0
+		var first: bool = true
+		for leaving: Dictionary in belt_exits[side]:
+			var p: float = float(leaving["p"])
+			var go: float = p + data.belt_speed * dt
+			leaving["w"] = go
+			leaving["o"] = maxf(0.0, go - 1.0) if first and p < 1.0 - BELT_EPSILON else 0.0
+			leaving["p"] = maxf(p, minf(go, limit))
+			limit = float(leaving["p"]) - _belt_spacing()
+			first = false
+	# 2) La cola.
 	belt_overflow = 0.0
 	# Solo cuenta si el de delante llega al final en este paso (si ya estaba parado allí, no se pasa).
-	if not belt_progress.is_empty() and belt_progress[0] < 1.0 - BELT_EPSILON:
+	if not uses_exit_arms() and not belt_progress.is_empty() and belt_progress[0] < 1.0 - BELT_EPSILON:
 		belt_overflow = maxf(0.0, belt_progress[0] + data.belt_speed * dt - 1.0)
 	_belt_wanted.clear()
 	for value: float in belt_progress:
 		_belt_wanted.append(value + data.belt_speed * dt)
 	belt_progress = predict_belt_progress(dt)
+	# 3) Reparto a los brazos y 4) bocas de entrada.
+	if uses_exit_arms():
+		_assign_to_exit()
+	if not belt_mouths.is_empty():
+		_advance_belt_mouths(dt)
+
+
+## Cola por salida: si el de delante de la cola ha llegado al punto de reparto, va al brazo de la salida a la que le
+## toca (`out_turn`). Primero, las salidas que pueden recibirlo ya (una rama llena no para la cinta, D-118); si no
+## puede ninguna, cualquier brazo con sitio, para que con todo lleno se vea un ítem esperando en cada brazo.
+func _assign_to_exit() -> void:
+	if belt_items.is_empty() or _belt_wanted.is_empty() or _belt_wanted[0] < belt_wait_point() - BELT_EPSILON:
+		return
+	var item: ItemData = belt_items[0]
+	var count: int = links_out.size()
+	var chosen: int = -1
+	for need_accept: bool in [true, false]:
+		for k: int in count:
+			var index: int = (out_turn + k) % count
+			var link: Dictionary = links_out[index]
+			var target: PlacedBuilding = link["to"]
+			var can_go: bool = not need_accept or target.can_accept(item, link["in"])
+			if can_go and _exit_has_room((link["out"] as PortData).side, target, link["in"]):
+				chosen = index
+				break
+		if chosen >= 0:
+			break
+	if chosen < 0:
+		return
+	var side: int = (links_out[chosen]["out"] as PortData).side
+	if not belt_exits.has(side):
+		belt_exits[side] = []
+	var lane: Array = belt_exits[side]
+	var limit: float = 1.0 if lane.is_empty() else float(lane[lane.size() - 1]["p"]) - _belt_spacing()
+	var wanted: float = _belt_wanted[0]
+	lane.append({"item": item, "p": clampf(wanted, belt_wait_point(), limit), "e": belt_entries[0], "w": wanted, "o": 0.0})
+	belt_items.remove_at(0)
+	belt_progress.remove_at(0)
+	belt_entries.remove_at(0)
+	_belt_wanted.remove_at(0)
+	out_turn = (chosen + 1) % count
+
+
+## ¿Cabe uno más en el brazo `side`? Dos como mucho (lo que cabe de la espera a la salida); un tercero solo si el de
+## delante sale en este mismo paso, porque si no se quedaría en el brazo de entrada y taparía las otras salidas.
+func _exit_has_room(side: int, target: PlacedBuilding, in_port: PortData) -> bool:
+	var lane: Array = belt_exits.get(side, [])
+	if lane.is_empty():
+		return true
+	if float(lane[lane.size() - 1]["p"]) < belt_wait_point() + _belt_spacing() - BELT_EPSILON:
+		return false
+	if lane.size() < 2:
+		return true
+	return lane.size() == 2 and float(lane[0]["p"]) >= 1.0 - BELT_EPSILON and target.can_accept(lane[0]["item"], in_port)
+
+
+## Solo cintas: ¿divide (más de una salida conectada)? Entonces cada salida tiene su brazo (cola por salida).
+func uses_exit_arms() -> bool:
+	return is_belt() and links_out.size() > 1
+
+
+## Solo cintas que dividen: avance en el que el de delante de la cola pasa a un brazo de salida. A dos separaciones del
+## final (1/3 con 3 por casilla), para que no roce al segundo de un brazo lleno.
+func belt_wait_point() -> float:
+	return maxf(0.0, 1.0 - 2.0 * _belt_spacing())
+
+
+## Hasta dónde puede llegar el de delante de la cola: el final (1), o en una cinta que divide, el punto de reparto; y
+## siempre a una separación de los que hay en los brazos (pasan por el centro y el brazo de entrada). Si se quitó la
+## salida de un brazo con ítems, los que ya pasaron del centro se quedan en él y no estorban.
+func _belt_ceiling() -> float:
+	var ceiling: float = belt_wait_point() if uses_exit_arms() else 1.0
+	if belt_exits.is_empty():
+		return ceiling
+	var linked: Dictionary[int, bool] = {}
+	for link: Dictionary in links_out:
+		linked[(link["out"] as PortData).side] = true
+	for side: int in belt_exits:
+		for leaving: Dictionary in belt_exits[side]:
+			if not linked.has(side) and float(leaving["p"]) >= 0.5:
+				continue
+			ceiling = minf(ceiling, float(leaving["p"]) - _belt_spacing())
+	return ceiling
+
+
+## Solo cintas: lo que se pasó del final el que sale por `port` (cola por salida: el de delante de su brazo).
+func belt_overflow_for(port: PortData) -> float:
+	if port != null and belt_exits.has(port.side):
+		var lane: Array = belt_exits[port.side]
+		if not lane.is_empty():
+			return float(lane[0]["o"])
+	return belt_overflow
+
+
+## Solo cintas que dividen: lo que se ve en los brazos dentro de `dt` segundos, sin cambiar los datos (la vista):
+## [{"item", "p", "entry", "exit"}]. `poke`: el de delante puede asomar por la salida mientras llega el paso.
+func predict_belt_exits(dt: float, poke: bool = false) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for side: int in belt_exits:
+		var lane: Array = belt_exits[side]
+		var limit: float = 1.0
+		if poke and not lane.is_empty() and float(lane[0]["p"]) < 1.0:
+			limit = 1.0 + data.belt_speed * Simulation.TICK
+		for leaving: Dictionary in lane:
+			var p: float = float(leaving["p"])
+			var shown: float = maxf(p, minf(p + data.belt_speed * dt, limit))
+			result.append({"item": leaving["item"], "p": shown, "entry": int(leaving["e"]), "exit": side})
+			limit = shown - _belt_spacing()
+	return result
+
+
+## Cola por boca (D-241): los ítems de las bocas avanzan por su brazo hasta el punto de unión y, si en la cola de la
+## cinta hay hueco detrás del último, pasa uno, por turnos entre las bocas que han llegado (si a la que le toca no ha
+## llegado, pasa otra: una boca vacía no para el cruce). Entra donde estaría sin haber esperado, como en las uniones
+## entre cintas, para no perder caudal.
+func _advance_belt_mouths(dt: float) -> void:
+	var merge: float = belt_merge_point()
+	var wanted: Dictionary[int, float] = {}
+	for side: int in belt_mouths:
+		var mouth: Dictionary = belt_mouths[side]
+		var go: float = float(mouth["p"]) + data.belt_speed * dt
+		wanted[side] = go
+		mouth["p"] = maxf(float(mouth["p"]), minf(go, minf(merge, _belt_arm_rear(side, false) - _belt_spacing())))
+	while not belt_mouths.is_empty() and belt_items.size() < data.belt_capacity:
+		var room: float = _belt_ceiling()
+		if not belt_progress.is_empty():
+			room = belt_progress[belt_progress.size() - 1] - _belt_spacing()
+		if room < merge - BELT_EPSILON:
+			return
+		var chosen: int = -1
+		for k: int in 4:
+			var side: int = (in_turn + k) % 4
+			if belt_mouths.has(side) and wanted[side] >= merge - BELT_EPSILON:
+				chosen = side
+				break
+		if chosen < 0:
+			return
+		var item: ItemData = belt_mouths[chosen]["item"]
+		belt_mouths.erase(chosen)
+		belt_items.append(item)
+		belt_progress.append(clampf(wanted[chosen], merge, room))
+		belt_entries.append(chosen)
+		_belt_wanted.append(wanted[chosen])
+		in_turn = (chosen + 1) % 4
+
+
+## Solo cintas: ¿junta (más de una entrada conectada)? Entonces cada entrada tiene su boca (D-241). Con ítems en las
+## bocas, siguen pasando aunque se quite una entrada.
+func uses_belt_mouths() -> bool:
+	return is_belt() and links_in.size() > 1
+
+
+## Solo cintas que juntan: avance en el que los ítems de las bocas esperan para pasar a la cola (D-241). Está a una
+## separación del centro, para que el que espera no roce al que cruza por el centro: con 3 por casilla, a 1/6 del borde.
+func belt_merge_point() -> float:
+	return maxf(0.0, 0.5 - _belt_spacing())
+
+
+## Lo más atrás que hay en el brazo del lado `side` (ítem de su boca o de la cola que entró por él y aún no ha pasado
+## del centro), en avance desde el borde; 1 si no hay nada. Con `with_mouth` false, solo la cola.
+func _belt_arm_rear(side: int, with_mouth: bool = true) -> float:
+	var rear: float = 1.0
+	if with_mouth and belt_mouths.has(side):
+		rear = float(belt_mouths[side]["p"])
+	for i: int in belt_items.size():
+		if i < belt_entries.size() and belt_entries[i] == side and belt_progress[i] < rear:
+			rear = belt_progress[i]
+	for exit_side: int in belt_exits:
+		for leaving: Dictionary in belt_exits[exit_side]:
+			if int(leaving["e"]) == side and float(leaving["p"]) < rear:
+				rear = float(leaving["p"])
+	return rear
+
+
+## Solo cintas que juntan: lo que se ve en las bocas dentro de `dt` segundos, sin cambiar los datos (la vista):
+## [{"item", "p", "side"}], con el mismo tope que `_advance_belt_mouths` (no pasan del punto de unión).
+func predict_belt_mouths(dt: float) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var merge: float = belt_merge_point()
+	for side: int in belt_mouths:
+		var p: float = float(belt_mouths[side]["p"])
+		var shown: float = maxf(p, minf(p + data.belt_speed * dt, minf(merge, _belt_arm_rear(side, false) - _belt_spacing())))
+		result.append({"item": belt_mouths[side]["item"], "p": shown, "side": side})
+	return result
 
 
 ## Avance que tendrían los ítems de la cinta dentro de `dt` segundos, con las mismas reglas que
@@ -344,6 +603,8 @@ func advance_belt(dt: float) -> void:
 func predict_belt_progress(dt: float, front_limit: float = 1.0) -> Array[float]:
 	var result: Array[float] = []
 	var limit: float = front_limit
+	if uses_exit_arms() or not belt_exits.is_empty():
+		limit = minf(limit, _belt_ceiling())
 	for i: int in belt_items.size():
 		var current: float = belt_progress[i]
 		var value: float = maxf(current, minf(current + data.belt_speed * dt, limit))
@@ -404,7 +665,13 @@ func belt_rate_per_minute() -> float:
 ## Solo cintas: dónde empieza un ítem que entra y estaba esperando (en la salida de una máquina o al final de otra
 ## cinta parada). El hueco se abrió durante el paso, cuando el último pasó de la separación mínima, así que entra
 ## lo que habría avanzado desde entonces (como mucho, un paso). Vacía: al principio.
-func belt_entry_slack() -> float:
+## `side`: lado sin girar por el que entra; en un cruce que junta cuenta lo que hay en ese brazo (D-241).
+func belt_entry_slack(side: int = PortData.PortSide.SOUTH) -> float:
+	if uses_belt_mouths():
+		var rear: float = _belt_arm_rear(side)
+		if rear >= 1.0:
+			return 0.0
+		return clampf(rear - _belt_spacing(), 0.0, data.belt_speed * Simulation.TICK)
 	if belt_progress.is_empty():
 		return 0.0
 	return clampf(belt_progress[belt_progress.size() - 1] - _belt_spacing(), 0.0, data.belt_speed * Simulation.TICK)
@@ -441,6 +708,17 @@ func to_data() -> Dictionary:
 		for i: int in belt_items.size():
 			items.append({"id": String(belt_items[i].id), "p": belt_progress[i]})
 		result["belt"] = items
+		if not belt_mouths.is_empty():
+			var mouths: Array = []
+			for side: int in belt_mouths:
+				mouths.append({"id": String((belt_mouths[side]["item"] as ItemData).id), "p": belt_mouths[side]["p"], "s": side})
+			result["mouths"] = mouths
+		if not belt_exits.is_empty():
+			var exits: Array = []
+			for side: int in belt_exits:
+				for leaving: Dictionary in belt_exits[side]:
+					exits.append({"id": String((leaving["item"] as ItemData).id), "p": leaving["p"], "s": side, "e": leaving["e"]})
+			result["exits"] = exits
 	return result
 
 
@@ -483,6 +761,29 @@ static func from_data(entry: Dictionary) -> PlacedBuilding:
 			placed.belt_items.append(item)
 			placed.belt_progress.append(clampf(float(belt_entry.get("p", 0.0)), 0.0, 1.0))
 			placed.belt_entries.append(PortData.PortSide.SOUTH)
+		for mouth_entry: Variant in _as_array(entry.get("mouths")):
+			if not mouth_entry is Dictionary:
+				continue
+			var waiting: ItemData = Content.find_item(StringName(str(mouth_entry.get("id", ""))))
+			var side: int = int(mouth_entry.get("s", -1))
+			if waiting == null or side < 0 or side > 3:
+				push_warning("PlacedBuilding: boca de cinta no válida en el guardado: %s" % str(mouth_entry))
+				continue
+			placed.belt_mouths[side] = {"item": waiting, "p": clampf(float(mouth_entry.get("p", 0.0)), 0.0, placed.belt_merge_point())}
+		# Brazos de salida, en orden (del de delante al último de cada brazo).
+		for exit_entry: Variant in _as_array(entry.get("exits")):
+			if not exit_entry is Dictionary:
+				continue
+			var leaving_item: ItemData = Content.find_item(StringName(str(exit_entry.get("id", ""))))
+			var exit_side: int = int(exit_entry.get("s", -1))
+			if leaving_item == null or exit_side < 0 or exit_side > 3:
+				push_warning("PlacedBuilding: brazo de salida no válido en el guardado: %s" % str(exit_entry))
+				continue
+			if not placed.belt_exits.has(exit_side):
+				placed.belt_exits[exit_side] = []
+			(placed.belt_exits[exit_side] as Array).append({"item": leaving_item,
+					"p": clampf(float(exit_entry.get("p", 1.0)), 0.0, 1.0),
+					"e": clampi(int(exit_entry.get("e", PortData.PortSide.SOUTH)), 0, 3), "w": 0.0, "o": 0.0})
 	return placed
 
 

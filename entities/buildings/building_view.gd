@@ -124,6 +124,10 @@ var island: IslandState
 ## no tiene; sesión 28).
 var _belt_forward: Vector3 = Vector3.ZERO
 var _belt_cubes: Array[MeshInstance3D] = []
+## Cintas que juntan: un ítem por boca (sesión 33, D-241). Como mucho tres bocas (la cuarta es la salida).
+var _mouth_cubes: Array[MeshInstance3D] = []
+## Cintas que dividen: los ítems de los brazos de salida (cola por salida, sesión 33). Se crean según hacen falta.
+var _exit_cubes: Array[MeshInstance3D] = []
 static var _item_box: BoxMesh = null
 ## Solo cintas con modelo: en cada extremo, la vuelta de banda (si está libre) o el tramo de unión
 ## (si está conectado). Índices de sus puertos de entrada (atrás) y salida (delante).
@@ -754,6 +758,11 @@ func _setup_belt() -> void:
 		cube.visible = false
 		add_child(cube)
 		_belt_cubes.append(cube)
+	for i: int in 3:
+		var mouth_cube := MeshInstance3D.new()
+		mouth_cube.visible = false
+		add_child(mouth_cube)
+		_mouth_cubes.append(mouth_cube)
 
 
 ## Caja plana alineada con la dirección de la cinta: `across` de ancho y `along` de largo.
@@ -796,21 +805,55 @@ func _update_belt_items() -> void:
 				exit_order = _belt_exit_order(placed.belt_items[0])
 			exit = exit_order[i % exit_order.size()]
 		var offset: Vector3 = _belt_item_offset(t, entry, exit)
-		var mesh: Mesh = ItemModels.mesh_for(item)
-		if mesh != null:
-			if cube.mesh != mesh:
-				cube.mesh = mesh
-				cube.material_override = null
-			# Mira hacia donde avanza: un poco más adelante en el mismo camino.
-			var ahead: Vector3 = _belt_item_offset(t + 0.05, entry, exit) - offset
-			var yaw: float = atan2(-ahead.z, ahead.x) if ahead.length_squared() > 0.000001 else 0.0
-			cube.transform = Transform3D(Basis(Vector3.UP, yaw), offset + Vector3(0.0, BELT_HEIGHT + ItemModels.lift_for(item), 0.0))
-		else:
-			if cube.mesh != _item_box:
-				cube.mesh = _item_box
-			cube.material_override = _material_for(item)
-			cube.transform = Transform3D(Basis.IDENTITY, offset + Vector3(0.0, BELT_HEIGHT + 0.125, 0.0))
-		cube.visible = true
+		# Mira hacia donde avanza: un poco más adelante en el mismo camino.
+		_show_belt_item(cube, item, offset, _belt_item_offset(t + 0.05, entry, exit) - offset)
+	# Cola por boca (D-241): el ítem que espera en cada boca, en su brazo, hacia el centro.
+	var mouths: Array[Dictionary] = placed.predict_belt_mouths(Simulation.time_since_step())
+	for i: int in _mouth_cubes.size():
+		var mouth_cube: MeshInstance3D = _mouth_cubes[i]
+		if i >= mouths.size():
+			mouth_cube.visible = false
+			continue
+		var waiting: ItemData = mouths[i]["item"]
+		var arm_t: float = float(mouths[i]["p"])
+		if not _belt_out_linked:
+			arm_t *= 1.0 - ItemModels.half_length_for(waiting)
+		var arm: Vector3 = _belt_side_dirs[int(mouths[i]["side"])]
+		_show_belt_item(mouth_cube, waiting, arm * (0.5 - arm_t), -arm)
+	# Cola por salida: los de cada brazo, del centro hacia su salida (los que aún no han pasado del centro, en el
+	# brazo por el que entraron).
+	var exits: Array[Dictionary] = placed.predict_belt_exits(Simulation.time_since_step(), true)
+	while _exit_cubes.size() < exits.size():
+		var extra := MeshInstance3D.new()
+		add_child(extra)
+		_exit_cubes.append(extra)
+	for i: int in _exit_cubes.size():
+		var exit_cube: MeshInstance3D = _exit_cubes[i]
+		if i >= exits.size():
+			exit_cube.visible = false
+			continue
+		var exit_t: float = float(exits[i]["p"])
+		var exit_entry: int = int(exits[i]["entry"])
+		var exit_side: int = int(exits[i]["exit"])
+		var exit_offset: Vector3 = _belt_item_offset(exit_t, exit_entry, exit_side)
+		_show_belt_item(exit_cube, exits[i]["item"], exit_offset, _belt_item_offset(exit_t + 0.05, exit_entry, exit_side) - exit_offset)
+
+
+## Pone el modelo de `item` (o un cubo de su color si no tiene) en `offset`, mirando hacia `ahead`.
+func _show_belt_item(cube: MeshInstance3D, item: ItemData, offset: Vector3, ahead: Vector3) -> void:
+	var mesh: Mesh = ItemModels.mesh_for(item)
+	if mesh != null:
+		if cube.mesh != mesh:
+			cube.mesh = mesh
+			cube.material_override = null
+		var yaw: float = atan2(-ahead.z, ahead.x) if ahead.length_squared() > 0.000001 else 0.0
+		cube.transform = Transform3D(Basis(Vector3.UP, yaw), offset + Vector3(0.0, BELT_HEIGHT + ItemModels.lift_for(item), 0.0))
+	else:
+		if cube.mesh != _item_box:
+			cube.mesh = _item_box
+		cube.material_override = _material_for(item)
+		cube.transform = Transform3D(Basis.IDENTITY, offset + Vector3(0.0, BELT_HEIGHT + 0.125, 0.0))
+	cube.visible = true
 
 
 ## Dónde va un ítem con avance `t`, según el lado SIN girar por el que entró y el de la salida.

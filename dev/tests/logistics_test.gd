@@ -12,6 +12,12 @@ extends Node
 ##   filas 14–15:      dos cintas paralelas al este: no se unen
 ##   filas 17–18: T que divide: t0 (0,18)→ sale recta a t1 (1,18)→ y por su costado norte a t2 (0,17)↑
 ##   filas 21–22: T que junta: u0 (0,22)→ por detrás y u1 (1,21)↓ por el costado norte de m (1,22)→ m2 → m3 → m4
+##   filas 40–42: X que divide con todo lleno (cola por salida, sesión 33): h0 (0,41)→ hd (1,41)→ sale a hf (2,41)→,
+##             por el norte a hn (1,40)↑ y por el sur a hs (1,42)↓
+##   filas 44–46: lo mismo con solo la salida de delante vaciada por una trituradora: k0 → kd → kf → kc (3,45);
+##             kn (1,44)↑ y ks (1,46)↓ se llenan
+##   filas 36–37: T que junta con la salida vaciada (caudal de la cola por boca, D-241): g0 (0,37)→ por detrás y
+##             g1 (1,36)↓ por el costado norte de gm (1,37)→ go (2,37)→
 ##   fila 26:  trituradora k (0,26) → costado oeste de v (1,26)↑; cinta w (5,26)↑ → por su costado este → trituradora z (6,26)
 ##   filas 29–30: T con el cruce mirando a un lado (captura de César): l0 (0,30)↑ entra por el costado de
 ##             j (0,29)→, que sale por delante a e (1,29)→ y por su trasera a la trasera de wb (−1,29)←
@@ -117,7 +123,61 @@ func _ready() -> void:
 			t1.accept(stone)
 		Simulation.advance(Simulation.TICK)
 	_feed(t0, stone, 1, conveyor.ports[0])
-	_check("T: con una rama llena, va a la otra", t2.belt_items.size() == 2 and t0.belt_items.is_empty())
+	_check("T: con una rama llena, va a la otra", t2.belt_items.size() == 2 and t0.belt_items.is_empty()
+			and t0.belt_exits.is_empty())
+
+	# 11b) Cola por salida (sesión 33, César): una X que divide con las tres salidas llenas guarda dos ítems en cada
+	#      brazo de salida, para que no se vean brazos vacíos.
+	var h0: PlacedBuilding = island.place(conveyor, Vector2i(0, 41), 1)
+	var hd: PlacedBuilding = island.place(conveyor, Vector2i(1, 41), 1)
+	var hf: PlacedBuilding = island.place(conveyor, Vector2i(2, 41), 1)
+	var hn: PlacedBuilding = island.place(conveyor, Vector2i(1, 40), 0)
+	var hs: PlacedBuilding = island.place(conveyor, Vector2i(1, 42), 2)
+	_check("salida: hd tiene tres salidas", island.get_links_from(hd.id).size() == 3 and hd.uses_exit_arms())
+	for _i: int in 400:
+		if h0.can_accept(stone, conveyor.ports[0]):
+			h0.accept(stone, h0.belt_entry_slack())
+		Simulation.advance(Simulation.TICK)
+	var arms_full: bool = hd.belt_exits.size() == 3
+	for side: int in hd.belt_exits:
+		arms_full = arms_full and (hd.belt_exits[side] as Array).size() == 2
+	_check("salida: dos en cada brazo", arms_full)
+	_check("salida: las tres ramas, llenas", hf.belt_items.size() == conveyor.belt_capacity
+			and hn.belt_items.size() == conveyor.belt_capacity and hs.belt_items.size() == conveyor.belt_capacity)
+	_check("salida: al desmontar devuelve también los brazos",
+			hd.get_contents().get(stone, 0) == hd.belt_items.size() + 6)
+	var with_exits := IslandState.new()
+	with_exits.load_data(JSON.parse_string(JSON.stringify(island.to_data())))
+	var reloaded_hd: PlacedBuilding = with_exits.get_at(Vector2i(1, 41))
+	_check("salida: los brazos se guardan y se cargan", reloaded_hd != null and reloaded_hd.belt_exits.size() == 3
+			and (reloaded_hd.belt_exits[PortData.PortSide.NORTH] as Array).size() == 2)
+
+	# 11c) Caudal de un cruce que divide con dos ramas llenas: la que queda da los 90/min enteros, sin ítems
+	#      demasiado juntos en la cola ni en los brazos.
+	var trial_crusher: BuildingData = Content.find_building(&"crusher")
+	var k0: PlacedBuilding = island.place(conveyor, Vector2i(0, 45), 1)
+	var kd: PlacedBuilding = island.place(conveyor, Vector2i(1, 45), 1)
+	var kf: PlacedBuilding = island.place(conveyor, Vector2i(2, 45), 1)
+	var kc: PlacedBuilding = island.place(trial_crusher, Vector2i(3, 45))
+	island.place(conveyor, Vector2i(1, 44), 0)
+	island.place(conveyor, Vector2i(1, 46), 2)
+	_check("caudal divide: kf da a la trituradora", _linked(island, kf, kc) and island.get_links_from(kd.id).size() == 3)
+	var split_count: int = 0
+	var split_spaced: bool = true
+	for tick: int in 600:
+		if k0.can_accept(stone, conveyor.ports[0]):
+			k0.accept(stone, k0.belt_entry_slack())
+		Simulation.advance(Simulation.TICK)
+		split_spaced = split_spaced and _belt_spaced(kd, conveyor.belt_capacity)
+		var arrived: int = kc.input.get_total(stone)
+		if arrived > 0:
+			kc.input.remove_item(stone, arrived)
+			if tick >= 400:
+				split_count += arrived
+	var split_expected: int = roundi(conveyor.belt_speed * conveyor.belt_capacity * 20.0)
+	_check("caudal divide: %d ítems en 20 s (esperados %d)" % [split_count, split_expected],
+			absi(split_count - split_expected) <= 1)
+	_check("caudal divide: separación mínima en la cola y en los brazos", split_spaced)
 
 	# 12) T que junta: piedra por detrás y grava por un costado entran por turnos.
 	var u0: PlacedBuilding = island.place(conveyor, Vector2i(0, 22), 1)
@@ -143,6 +203,56 @@ func _ready() -> void:
 				gravels += 1
 	# Las tres cintas de después, llenas (3 × belt_capacity), con piedra y grava alternadas: como mucho uno más.
 	_check("junta: por turnos (%d en total, alternados)" % full, stones + gravels == full and absi(stones - gravels) <= 1)
+	# 12b) Cola por boca (sesión 33, D-241): con todo lleno, m guarda su cola y un ítem en cada boca, en su brazo.
+	_check("boca: m lleva %d en la cola y uno en cada boca" % conveyor.belt_capacity,
+			m.belt_items.size() == conveyor.belt_capacity and m.belt_mouths.size() == 2
+			and m.belt_mouths.has(PortData.PortSide.SOUTH))
+	var waiting_ok: bool = true
+	for side: int in m.belt_mouths:
+		var waiting_p: float = float(m.belt_mouths[side]["p"])
+		waiting_ok = waiting_ok and waiting_p >= 0.0 and waiting_p <= m.belt_merge_point() + 0.0001
+	_check("boca: los que esperan, en su brazo sin pasar del punto de unión", waiting_ok)
+	var m_contents: Dictionary[ItemData, int] = m.get_contents()
+	_check("boca: al desmontar devuelve también las bocas",
+			m_contents.get(stone, 0) + m_contents.get(gravel, 0) == conveyor.belt_capacity + 2)
+	var reloaded_m: PlacedBuilding = null
+	var with_mouths := IslandState.new()
+	with_mouths.load_data(JSON.parse_string(JSON.stringify(island.to_data())))
+	reloaded_m = with_mouths.get_at(Vector2i(1, 22))
+	_check("boca: se guardan y se cargan", reloaded_m != null and reloaded_m.belt_mouths.size() == 2
+			and reloaded_m.belt_mouths[PortData.PortSide.SOUTH]["item"] == m.belt_mouths[PortData.PortSide.SOUTH]["item"])
+
+	# 12c) Caudal de un cruce que junta (D-241): dos entradas siempre llenas y la salida vaciada dan 90/min, por
+	#      turnos, y en ningún momento hay dos ítems demasiado juntos en la cola.
+	var g0: PlacedBuilding = island.place(conveyor, Vector2i(0, 37), 1)
+	var g1: PlacedBuilding = island.place(conveyor, Vector2i(1, 36), 2)
+	var gm: PlacedBuilding = island.place(conveyor, Vector2i(1, 37), 1)
+	var go: PlacedBuilding = island.place(conveyor, Vector2i(2, 37), 1)
+	# Las conexiones se recalculan al pedirlas: hasta entonces, `links_in` no está al día.
+	_check("caudal junta: gm tiene dos entradas", island.get_links_into(gm.id).size() == 2 and gm.uses_belt_mouths())
+	var merged: Dictionary[ItemData, int] = {}
+	var spaced: bool = true
+	for tick: int in 300:
+		if g0.can_accept(stone, conveyor.ports[0]):
+			g0.accept(stone, g0.belt_entry_slack())
+		if g1.can_accept(gravel, conveyor.ports[0]):
+			g1.accept(gravel, g1.belt_entry_slack())
+		Simulation.advance(Simulation.TICK)
+		for i: int in range(1, gm.belt_progress.size()):
+			if gm.belt_progress[i - 1] - gm.belt_progress[i] < 1.0 / conveyor.belt_capacity - 0.001:
+				spaced = false
+		var gone: ItemData = go.peek_output(conveyor.ports[1])
+		if gone != null:
+			go.take_output(gone)
+			if tick >= 100:
+				merged[gone] = merged.get(gone, 0) + 1
+	var merged_total: int = merged.get(stone, 0) + merged.get(gravel, 0)
+	var merged_expected: int = roundi(conveyor.belt_speed * conveyor.belt_capacity * 20.0)
+	_check("caudal junta: %d ítems en 20 s (esperados %d)" % [merged_total, merged_expected],
+			absi(merged_total - merged_expected) <= 1)
+	_check("caudal junta: mitad y mitad (%d piedra, %d grava)" % [merged.get(stone, 0), merged.get(gravel, 0)],
+			absi(merged.get(stone, 0) - merged.get(gravel, 0)) <= 1)
+	_check("caudal junta: separación mínima en la cola", spaced)
 
 	# 13) Máquina → costado de una cinta, y cinta → máquina por un costado.
 	var k: PlacedBuilding = island.place(crusher, Vector2i(0, 26))
@@ -207,6 +317,23 @@ func _linked(island: IslandState, from: PlacedBuilding, to: PlacedBuilding) -> b
 	return false
 
 
+## ¿Respetan la separación mínima la cola de `belt` y cada brazo de salida, y los de los brazos con los de la cola?
+func _belt_spaced(belt: PlacedBuilding, capacity: int) -> bool:
+	var gap: float = 1.0 / capacity - 0.001
+	for i: int in range(1, belt.belt_progress.size()):
+		if belt.belt_progress[i - 1] - belt.belt_progress[i] < gap:
+			return false
+	for side: int in belt.belt_exits:
+		var lane: Array = belt.belt_exits[side]
+		for i: int in lane.size():
+			if i > 0 and float(lane[i - 1]["p"]) - float(lane[i]["p"]) < gap:
+				return false
+			for queued: float in belt.belt_progress:
+				if float(lane[i]["p"]) - queued < gap:
+					return false
+	return true
+
+
 ## Mete `count` ítems en la cinta `belt`, uno cada vez que haya hueco, y espera a que se vacíe (máx. 20 s).
 func _feed(belt: PlacedBuilding, item: ItemData, count: int, back: PortData) -> void:
 	var fed: int = 0
@@ -215,7 +342,7 @@ func _feed(belt: PlacedBuilding, item: ItemData, count: int, back: PortData) -> 
 			belt.accept(item)
 			fed += 1
 		Simulation.advance(Simulation.TICK)
-		if fed == count and belt.belt_items.is_empty():
+		if fed == count and belt.belt_items.is_empty() and belt.belt_exits.is_empty() and belt.belt_mouths.is_empty():
 			return
 
 

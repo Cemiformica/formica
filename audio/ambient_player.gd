@@ -9,7 +9,7 @@ extends Node3D
 ##     repetir el último.
 ##   - Grillos: de vez en cuando un rato, con fundido, solo si Mira está sobre césped.
 ## Mientras suena un tema de música, el ambiente baja MUSIC_DUCK_DB poco a poco; en los silencios vuelve.
-## Los sonidos: assets/audio/ambient/ (agua: grabaciones CC0; viento, pájaros y grillos: Audio Studio, D-196).
+## Los sonidos: assets/audio/ambient/ (agua: grabaciones CC0, enlaces en los créditos; viento, pájaros y grillos: Audio Studio, D-196).
 ## Uso: `add_child(AmbientPlayer.new())`, `setup(player, island, music)`.
 ## Dónde tocar: los volúmenes (*_DB), las distancias (*_RANGE) y los tiempos de arriba.
 
@@ -25,6 +25,9 @@ const BIRDS: Array[AudioStream] = [
 	preload("res://assets/audio/ambient/bird_3.ogg"),
 	preload("res://assets/audio/ambient/bird_4.ogg"),
 	preload("res://assets/audio/ambient/bird_5.ogg"),
+	preload("res://assets/audio/ambient/bird_6.ogg"),   # jilguero
+	preload("res://assets/audio/ambient/bird_7.ogg"),   # tórtola
+	preload("res://assets/audio/ambient/bird_8.ogg"),   # chochín
 ]
 
 const WIND_DB: float = -10.0
