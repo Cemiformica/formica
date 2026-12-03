@@ -120,6 +120,16 @@ var _wave_mask: Dictionary[Vector2i, float] = {}
 var _body: StaticBody3D
 var _sea: MeshInstance3D
 var _collision: CollisionShape3D
+## Fondo del mar alrededor del plano (sesión 38, `Fondo-del-mar.md` §3): una franja de IslandLayout.SEA_FLOOR_MARGIN m
+## por cada lado, con el mismo shader que el terreno y su propio choque (se bucea encima).
+var _seabed: MeshInstance3D
+var _seabed_collision: CollisionShape3D
+## Vida del fondo del mar (sesión 38): hierba marina, conchas y estrellas (`SeabedView`).
+var _seabed_life: SeabedView
+## Bandadas de aves lejanas (sesión 38, `BirdFlocks`): solo en las islas con plano.
+var _birds: BirdFlocks = null
+## Mariposas sobre el césped y las flores (sesión 38, `ButterflyFlocks`): solo en las islas con plano.
+var _butterflies: ButterflyFlocks = null
 ## Plano de la isla (si la isla tiene), para saber dónde hay agua al pisar (`get_footstep_surface`).
 var _layout: IslandLayout = null
 ## Centros del refugio y del portal para `get_flower_boost_at` (se calculan la primera vez).
@@ -153,6 +163,13 @@ func _init() -> void:
 	add_child(_body)
 	_collision = CollisionShape3D.new()
 	_body.add_child(_collision)
+	_seabed = MeshInstance3D.new()
+	_seabed.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_seabed)
+	_seabed_collision = CollisionShape3D.new()
+	_body.add_child(_seabed_collision)
+	_seabed_life = SeabedView.new()
+	add_child(_seabed_life)
 
 
 ## Rehace el suelo, su colisión y el agua desde los datos de la isla. Sin `bounds`, no hay suelo.
@@ -164,10 +181,21 @@ func rebuild(island: IslandState) -> void:
 		_ground.mesh = null
 		_water.mesh = null
 		_collision.shape = null
+		_seabed.mesh = null
+		_seabed_collision.shape = null
+		_seabed_life.clear()
 		return
+	_seabed.mesh = null
+	_seabed_collision.shape = null
+	_seabed_life.clear()
 	if island.layout != null:
 		_build_layout_ground(island)
-		island.set_lawn(_compute_lawn(island.layout))
+		_build_seabed_skirt(island.layout)
+		_seabed_life.build(island.layout)
+		_start_birds(island.layout)
+		var lawn: PackedByteArray = _compute_lawn(island.layout)
+		island.set_lawn(lawn)
+		_start_butterflies(island.layout, lawn)
 		_build_sea(island.layout)
 		_build_debris(island.layout)
 		_build_rocks(island.layout)
@@ -680,6 +708,89 @@ func _build_layout_ground(island: IslandState) -> void:
 	_ground.mesh = mesh
 	_collision.shape = mesh.create_trimesh_shape()
 	_remove_steep_grass()
+
+
+## Bandadas de aves: una receta nueva cada vez que se rehace la isla, alrededor de su centro. La semilla cambia en cada
+## partida, así que no llegan siempre a la misma hora.
+func _start_birds(layout: IslandLayout) -> void:
+	if _birds != null:
+		_birds.queue_free()
+	_birds = BirdFlocks.new()
+	add_child(_birds)
+	_birds.setup(Vector2(layout.size) * 0.5)
+	_birds.start(randi())
+
+
+## Mariposas: una receta nueva cada vez que se rehace la isla, sobre su césped y con más cerca de las flores (el refugio y
+## el portal, los mismos sitios que `get_flower_boost_at`).
+func _start_butterflies(layout: IslandLayout, lawn: PackedByteArray) -> void:
+	if _butterflies != null:
+		_butterflies.queue_free()
+	var flowers: Array[Vector2] = []
+	for ch: String in ["R", "P"]:
+		var cells: Array[Vector2i] = layout.cells_of(ch)
+		if cells.is_empty():
+			continue
+		var sum := Vector2.ZERO
+		for cell: Vector2i in cells:
+			sum += Vector2(cell) + Vector2(0.5, 0.5)
+		flowers.append(sum / cells.size())
+	_butterflies = ButterflyFlocks.new()
+	_butterflies.setup(layout, lawn, flowers)
+	add_child(_butterflies)
+	_butterflies.start(randi())
+
+
+## Franja de fondo del mar alrededor del plano (sesión 38): la misma rejilla de medio metro que el terreno, de
+## -SEA_FLOOR_MARGIN a size + SEA_FLOOR_MARGIN, sin los trozos que ya dibuja `_build_layout_ground()`. En el borde del
+## plano usa la altura del terreno (para que no quede rendija) y fuera, `IslandLayout.sea_floor_height()`. Todo es
+## arena bajo el mar: el shader lo oscurece con la hondura, como el fondo de dentro.
+func _build_seabed_skirt(layout: IslandLayout) -> void:
+	var margin: int = IslandLayout.SEA_FLOOR_MARGIN
+	if margin <= 0 or _ground.mesh == null:
+		return
+	var step: float = 1.0 / GROUND_SUBDIVISIONS
+	var count_x: int = (layout.size.x + 2 * margin) * GROUND_SUBDIVISIONS + 1
+	var count_z: int = (layout.size.y + 2 * margin) * GROUND_SUBDIVISIONS + 1
+	# Trozos (por su esquina de arriba a la izquierda) que ya son del terreno del plano.
+	var inner_from: int = margin * GROUND_SUBDIVISIONS
+	var inner_to_x: int = inner_from + layout.size.x * GROUND_SUBDIVISIONS
+	var inner_to_z: int = inner_from + layout.size.y * GROUND_SUBDIVISIONS
+	# Número de vértice de cada punto de la rejilla, o -1 si aún no se ha puesto (solo se ponen los que se usan).
+	var vertex_of := PackedInt32Array()
+	vertex_of.resize(count_x * count_z)
+	vertex_of.fill(-1)
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var placed: int = 0
+	for b: int in count_z - 1:
+		for a: int in count_x - 1:
+			if a >= inner_from and a < inner_to_x and b >= inner_from and b < inner_to_z:
+				continue
+			var quad: PackedInt32Array = PackedInt32Array()
+			for point: Vector2i in [Vector2i(a, b), Vector2i(a + 1, b), Vector2i(a, b + 1), Vector2i(a + 1, b + 1)]:
+				var point_index: int = point.y * count_x + point.x
+				if vertex_of[point_index] == -1:
+					var x: float = point.x * step - margin
+					var z: float = point.y * step - margin
+					var on_plan: bool = x >= 0.0 and z >= 0.0 and x <= layout.size.x and z <= layout.size.y
+					var y: float = layout.terrain_height(x, z) if on_plan else layout.sea_floor_height(x, z)
+					# Como el mar del borde del terreno: arena, mojada, sin tierra pisada y con el agua del mar encima.
+					tool.set_color(Color(1.0, 1.0, 0.0, 0.0))
+					tool.set_uv2(Vector2(SEA_Y, 0.0))
+					tool.set_uv(Vector2.ZERO)
+					tool.add_vertex(Vector3(x, y, z))
+					vertex_of[point_index] = placed
+					placed += 1
+				quad.append(vertex_of[point_index])
+			# El mismo orden que el terreno: p0, p1, p3 y p0, p3, p2.
+			for corner: int in [0, 1, 3, 0, 3, 2]:
+				tool.add_index(quad[corner])
+	tool.generate_normals()
+	var mesh: ArrayMesh = tool.commit()
+	mesh.surface_set_material(0, _ground.mesh.surface_get_material(0))
+	_seabed.mesh = mesh
+	_seabed_collision.shape = mesh.create_trimesh_shape()
 
 
 ## Distancia (casillas, en diagonal también cuenta 1) de cada casilla al agua de la isla (lago, río, remanso), hasta

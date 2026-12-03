@@ -258,25 +258,68 @@ def point_at(pts, z):
 
 # Ramas que sostienen las bolas de cada terraza: (altura de salida bajo la bola, radio al salir, radio al final)
 TERRACE_BRANCH = [(2.3, 0.42, 0.16), (1.9, 0.3, 0.12), (1.4, 0.22, 0.09)]
+# Torceduras de las ramas (sesión 38, César: las de arriba y la larga eran demasiado rectas). Llevan su propia semilla, así
+# el resto del árbol (bolas, musgo, setas) sale igual que antes. Cuánto se aparta cada codo (fracción del largo).
+WIGGLE_SEED = SEED + 38
+LIMB_WIGGLE = (0.1, 0.2)
+LONG_WIGGLE = 0.45                    # m de lado y la mitad arriba o abajo, en cada tramo de la rama larga
+# Ramas que no se montan (sesión 38, César: dos se solapaban): si a media rama una queda a menos de LIMB_CLEARANCE veces la
+# suma de sus radios de otra que va casi en la misma dirección (menos de LIMB_CLASH_DEGREES), sale LIMB_RETRY_RISE m más
+# arriba de la guía y se vuelve a probar.
+LIMB_CLEARANCE = 1.8
+LIMB_CLASH_DEGREES = 35
+LIMB_RETRY_RISE = 0.55
+
+
+def wiggly(p0, p1, wiggle, rng, steps=4):
+    # Curva en S de p0 a p1: dos puntos de control apartados hacia lados distintos (uno más que otro) y algo hacia arriba.
+    p0, p1 = Vector(p0), Vector(p1)
+    d = p1 - p0
+    length = d.length
+    axis = Vector((rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-0.3, 0.3)))
+    perp = d.cross(axis)
+    if perp.length < 1e-4:
+        perp = d.cross(Vector((0, 0, 1)))
+    perp.normalize()
+    c1 = p0 + d * 0.33 + perp * length * rng.uniform(*wiggle) + Vector((0, 0, length * 0.06))
+    c2 = p0 + d * 0.66 - perp * length * rng.uniform(*wiggle) * 0.6 + Vector((0, 0, length * rng.uniform(-0.03, 0.08)))
+    return bezier(p0, c1, c2, p1, steps)
 
 
 def branches(root, mat, rng, blobs):
     # Guía central con horquilla en lo alto del tronco, y una rama por cada bola de fuera de la copa, que sale de la
-    # guía y acaba metida dentro de su bola: ninguna bola flota.
+    # guía, se tuerce en S y acaba metida dentro de su bola: ninguna bola flota.
+    wiggle = random.Random(WIGGLE_SEED)
     leader = leader_points()
     kinked(ROOT + "_leader", leader, 0.62, 0.2, BARK, root, mat)
+    made = []   # (mitad, dirección, radio) de las ramas ya hechas
     for k, (t, c, rr) in enumerate(blobs):
         drop, r0, r1 = TERRACE_BRANCH[t]
-        anchor = point_at(leader, c.z - drop + rng.uniform(-0.3, 0.3))
-        end = c - (c - anchor).normalized() * rr * 0.3 - Vector((0, 0, 0.15))
-        finish("%s_limb_%d_%d" % (ROOT, t, k), bar(anchor, end, r0, r1), BARK, root, mat)
+        base_z = c.z - drop + rng.uniform(-0.3, 0.3)
+        for attempt in range(5):
+            anchor = point_at(leader, base_z + attempt * LIMB_RETRY_RISE)
+            end = c - (c - anchor).normalized() * rr * 0.3 - Vector((0, 0, 0.15))
+            pts = wiggly(anchor, end, LIMB_WIGGLE, wiggle)
+            mid = pts[len(pts) // 2]
+            heading = (end - anchor).normalized()
+            if not any((mid - m).length < (r0 + mr) * LIMB_CLEARANCE and
+                       math.degrees(heading.angle(md)) < LIMB_CLASH_DEGREES for m, md, mr in made):
+                break
+        made.append((mid, heading, r0))
+        finish("%s_limb_%d_%d" % (ROOT, t, k), tube(pts, [r0 + (r1 - r0) * i / (len(pts) - 1) for i in range(len(pts))]),
+               BARK, root, mat)
     # Rama larga: sale más baja, por debajo de la copa, y asoma por debajo de la terraza de abajo con su penacho.
     start = Vector((0, 0, 4.2)) + lean_at(4.2)
     d = Vector((math.cos(LONG_BRANCH), math.sin(LONG_BRANCH), 0.0))
     side = Vector((-d.y, d.x, 0.0))
     pts = bezier(start, start + d * 3.2 + side * 0.6 + Vector((0, 0, 0.9)), start + d * 6.2 - side * 0.5 + Vector((0, 0, 0.9)),
-                 start + d * 8.4 + Vector((0, 0, 1.9)), 6)
-    finish(ROOT + "_long", tube(pts, [0.5 - 0.37 * i / 6 for i in range(7)]), BARK, root, mat)
+                 start + d * 8.4 + Vector((0, 0, 1.9)), 8)
+    # Torcida: cada punto de dentro se aparta de lado (alternando, con un poco de azar) y algo arriba o abajo; los extremos
+    # se quedan (sale del tronco y llega al penacho como antes).
+    for i in range(1, len(pts) - 1):
+        sway = (1 if i % 2 else -1) * wiggle.uniform(0.5, 1.0) * LONG_WIGGLE
+        pts[i] = pts[i] + side * sway + Vector((0, 0, wiggle.uniform(-0.5, 0.5) * LONG_WIGGLE))
+    finish(ROOT + "_long", tube(pts, [0.5 - 0.37 * i / (len(pts) - 1) for i in range(len(pts))]), BARK, root, mat)
     end = pts[-1]
     for k, (dx, dy, dz, r) in enumerate(((0.0, 0.0, 0.45, 1.55), (1.0, -0.5, -0.05, 1.15), (-0.9, 0.4, 0.15, 1.1),
                                          (0.1, 0.9, 0.3, 1.0))):

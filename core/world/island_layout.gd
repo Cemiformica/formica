@@ -53,6 +53,24 @@ const SEA_BED: float = -1.6
 ## islas no hay nada debajo): metros que baja por casilla de distancia a la tierra y hasta dónde.
 const SEA_DROP_PER_CELL: float = 0.7
 const SEA_DEEPEST: float = -14.0
+## Fondo del mar más suave frente a las playas (sesión 38, `Fondo-del-mar.md` §3): la primera casilla de mar queda a
+## SEA_BEACH_START (no a SEA_BED: la arena caía casi metro y medio al entrar en el agua, César), las
+## SEA_BEACH_SHELF_CELLS siguientes bajan SEA_BEACH_DROP_PER_CELL m cada una (plataforma de arena) y después, como el
+## resto. Dónde es «playa» se mezcla en SEA_BEACH_BLEND casillas a la redonda para que no haya escalones donde la playa
+## se junta con un acantilado.
+const SEA_BEACH_START: float = -0.55
+const SEA_BEACH_DROP_PER_CELL: float = 0.3
+const SEA_BEACH_SHELF_CELLS: int = 15
+const SEA_BEACH_BLEND: int = 3
+## Casillas de fondo que se calculan (y dibuja `TerrainView`) alrededor del plano, por cada lado: las playas están a pocas
+## casillas del borde y la plataforma no cabía. Con un mar más grande (más islas), subir este número.
+const SEA_FLOOR_MARGIN: int = 20
+## Fondo del mar de cada casilla de la rejilla ampliada ((size.x + 2·margen) × (size.y + 2·margen)); en tierra, 0.
+var _sea_floor: PackedFloat32Array = PackedFloat32Array()
+## En la misma rejilla: a cuántas casillas está la tierra (0 en tierra) y cuánto es «playa» (0 a 1, ya mezclado). Los
+## lee `SeabedView` para repartir la vida del fondo por zonas (sesión 38).
+var _sea_steps: PackedInt32Array = PackedInt32Array()
+var _sea_beach: PackedFloat32Array = PackedFloat32Array()
 ## Donde la tierra toca el agua, el suelo baja a esta altura bajo la superficie del agua, para que el agua llegue
 ## hasta la orilla (C5.3d: si no, la rueda quedaba sobre la hierba).
 const SHORE_BELOW_WATER: float = 0.3   # ya no se usa (C5.4d): se deja por si se vuelve atrás
@@ -310,7 +328,9 @@ static func level_height(p_level: int) -> float:
 ## entre las dos según lo cerca que estén de cada una; bajo el agua y el mar, su fondo. La usan el terreno y
 ## todo lo que se pone encima (árboles, rocas, construcciones).
 func height(cell: Vector2i) -> float:
-	return _heights[cell.y * size.x + cell.x] if has_cell(cell) else SEA_BED
+	if has_cell(cell):
+		return _heights[cell.y * size.x + cell.x]
+	return _outer_floor(cell.x, cell.y)
 
 
 ## Altura del terreno en la esquina (i, j) de la rejilla de casillas (la de arriba a la izquierda de la casilla
@@ -1403,7 +1423,7 @@ func _compute_heights() -> void:
 	var w: int = size.x
 	var h: int = size.y
 	_heights.resize(w * h)
-	var to_land: PackedInt32Array = _sea_distances()
+	_compute_sea_floor()
 	# Para la ladera y las rampas: la distancia a cada altura. Cada casilla sube entre las dos alturas más cercanas
 	# (la ladera del oeste, entre la baja y la alta; la rampa de la terraza, entre la baja y la media).
 	# El agua más alta que toca la cascada: su cauce va justo por debajo.
@@ -1425,8 +1445,7 @@ func _compute_heights() -> void:
 			var value: float = 0.0
 			match g:
 				Ground.SEA:
-					var far: float = float(maxi(to_land[y * w + x] - 1, 0))
-					value = maxf(SEA_BED - far * SEA_DROP_PER_CELL, SEA_DEEPEST)
+					value = _outer_floor(x, y)
 				Ground.WATER:
 					value = level_height(level(cell)) - WATER_DEPTH
 				Ground.FALL:
@@ -1523,6 +1542,151 @@ func _sea_distances() -> PackedInt32Array:
 				distances[other.y * size.x + other.x] = distances[cell.y * size.x + cell.x] + 1
 				queue.append(other)
 	return distances
+
+
+## Fondo del mar en la rejilla ampliada (sesión 38): para cada casilla de mar, a cuántas casillas está la tierra (por
+## la cuadrícula), si esa tierra es playa (o la boca del río, que también es de arena) y, con eso, su altura. Fuera del
+## plano todo es mar. Lo lee `_outer_floor()`.
+func _compute_sea_floor() -> void:
+	var margin: int = SEA_FLOOR_MARGIN
+	var row: int = size.x + 2 * margin
+	var rows: int = size.y + 2 * margin
+	var count: int = row * rows
+	var distances := PackedInt32Array()
+	distances.resize(count)
+	distances.fill(-1)
+	var beach_raw := PackedFloat32Array()
+	beach_raw.resize(count)
+	beach_raw.fill(0.0)
+	var queue: Array[Vector2i] = []
+	for y: int in size.y:
+		for x: int in size.x:
+			var g: Ground = ground(Vector2i(x, y))
+			if g == Ground.SEA:
+				continue
+			var land_index: int = (y + margin) * row + x + margin
+			distances[land_index] = 0
+			beach_raw[land_index] = 1.0 if g == Ground.BEACH or g == Ground.WATER else 0.0
+			queue.append(Vector2i(x + margin, y + margin))
+	# Búsqueda en anchura: cada casilla de mar hereda si es playa de la tierra que la alcanzó primero.
+	var head: int = 0
+	while head < queue.size():
+		var here: Vector2i = queue[head]
+		head += 1
+		var from_index: int = here.y * row + here.x
+		for offset: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+			var next: Vector2i = here + offset
+			if next.x < 0 or next.y < 0 or next.x >= row or next.y >= rows:
+				continue
+			var to_index: int = next.y * row + next.x
+			if distances[to_index] == -1:
+				distances[to_index] = distances[from_index] + 1
+				beach_raw[to_index] = beach_raw[from_index]
+				queue.append(next)
+	# Tablas de sumas acumuladas (solo casillas de mar) para mezclar «playa» en un cuadrado alrededor de cada casilla
+	# sin recorrerlo entero cada vez.
+	var stride: int = row + 1
+	var sums := PackedFloat32Array()
+	sums.resize(stride * (rows + 1))
+	sums.fill(0.0)
+	var counts := PackedInt32Array()
+	counts.resize(stride * (rows + 1))
+	counts.fill(0)
+	for y: int in rows:
+		var line_sum: float = 0.0
+		var line_count: int = 0
+		for x: int in row:
+			if distances[y * row + x] > 0:
+				line_sum += beach_raw[y * row + x]
+				line_count += 1
+			var at: int = (y + 1) * stride + x + 1
+			sums[at] = sums[at - stride] + line_sum
+			counts[at] = counts[at - stride] + line_count
+	_sea_floor.resize(count)
+	_sea_floor.fill(0.0)
+	_sea_steps = distances
+	_sea_beach.resize(count)
+	_sea_beach.fill(0.0)
+	for y: int in rows:
+		for x: int in row:
+			var cell_index: int = y * row + x
+			var steps: int = distances[cell_index]
+			if steps == 0:
+				continue   # tierra: su altura la da `_compute_heights()`
+			if steps < 0:
+				_sea_floor[cell_index] = SEA_DEEPEST   # isla sin tierra
+				continue
+			var x0: int = maxi(x - SEA_BEACH_BLEND, 0)
+			var x1: int = mini(x + SEA_BEACH_BLEND + 1, row)
+			var y0: int = maxi(y - SEA_BEACH_BLEND, 0)
+			var y1: int = mini(y + SEA_BEACH_BLEND + 1, rows)
+			var total: float = sums[y1 * stride + x1] - sums[y0 * stride + x1] - sums[y1 * stride + x0] + sums[y0 * stride + x0]
+			var many: int = counts[y1 * stride + x1] - counts[y0 * stride + x1] - counts[y1 * stride + x0] + counts[y0 * stride + x0]
+			var beach: float = 0.0
+			if many > 0:
+				beach = smoothstep(0.0, 1.0, total / float(many))
+			_sea_floor[cell_index] = _sea_floor_depth(steps, beach)
+			_sea_beach[cell_index] = beach
+
+
+## Altura del fondo a `steps` casillas de la tierra, con `beach` (0 a 1) de plataforma de playa: frente a un acantilado
+## baja SEA_DROP_PER_CELL por casilla; frente a una playa, primero la plataforma suave y después igual.
+func _sea_floor_depth(steps: int, beach: float) -> float:
+	var far: float = float(maxi(steps - 1, 0))
+	var steep: float = SEA_BED - far * SEA_DROP_PER_CELL
+	var shelf_cells: float = minf(far, float(SEA_BEACH_SHELF_CELLS))
+	var shelf: float = SEA_BEACH_START - shelf_cells * SEA_BEACH_DROP_PER_CELL - (far - shelf_cells) * SEA_DROP_PER_CELL
+	return maxf(lerpf(steep, shelf, beach), SEA_DEEPEST)
+
+
+## Fondo de la casilla (x, y) de mar, del plano o de alrededor (x e y pueden ser negativas). Más allá del margen, lo
+## más hondo.
+func _outer_floor(x: int, y: int) -> float:
+	var row: int = size.x + 2 * SEA_FLOOR_MARGIN
+	var gx: int = x + SEA_FLOOR_MARGIN
+	var gy: int = y + SEA_FLOOR_MARGIN
+	if _sea_floor.is_empty() or gx < 0 or gy < 0 or gx >= row or gy >= size.y + 2 * SEA_FLOOR_MARGIN:
+		return SEA_DEEPEST
+	return _sea_floor[gy * row + gx]
+
+
+## A cuántas casillas de la tierra está la casilla (x, y) de mar, del plano o de alrededor: 0 en tierra y -1 fuera de la
+## rejilla del fondo (sesión 38).
+func sea_steps(x: int, y: int) -> int:
+	var gx: int = x + SEA_FLOOR_MARGIN
+	var gy: int = y + SEA_FLOOR_MARGIN
+	var row: int = size.x + 2 * SEA_FLOOR_MARGIN
+	if _sea_steps.is_empty() or gx < 0 or gy < 0 or gx >= row or gy >= size.y + 2 * SEA_FLOOR_MARGIN:
+		return -1
+	return _sea_steps[gy * row + gx]
+
+
+## Cuánto es «playa» (0 a 1) la costa más cercana a la casilla (x, y) de mar (sesión 38). 0 fuera de la rejilla.
+func sea_beach(x: int, y: int) -> float:
+	var gx: int = x + SEA_FLOOR_MARGIN
+	var gy: int = y + SEA_FLOOR_MARGIN
+	var row: int = size.x + 2 * SEA_FLOOR_MARGIN
+	if _sea_beach.is_empty() or gx < 0 or gy < 0 or gx >= row or gy >= size.y + 2 * SEA_FLOOR_MARGIN:
+		return 0.0
+	return _sea_beach[gy * row + gx]
+
+
+## Fondo del mar en un punto cualquiera, también fuera del plano (sesión 38): las esquinas (media de sus cuatro
+## casillas) interpoladas. Lo usa `TerrainView` para la franja de fondo que rodea el plano.
+func sea_floor_height(x: float, z: float) -> float:
+	var i: int = floori(x)
+	var j: int = floori(z)
+	var fx: float = x - float(i)
+	var fz: float = z - float(j)
+	var top: float = lerpf(_outer_corner(i, j), _outer_corner(i + 1, j), fx)
+	var bottom: float = lerpf(_outer_corner(i, j + 1), _outer_corner(i + 1, j + 1), fx)
+	return lerpf(top, bottom, fz)
+
+
+## Altura de la esquina (i, j) como media de sus cuatro casillas, dentro o fuera del plano.
+func _outer_corner(i: int, j: int) -> float:
+	return (height(Vector2i(i - 1, j - 1)) + height(Vector2i(i, j - 1)) + height(Vector2i(i - 1, j)) \
+			+ height(Vector2i(i, j))) * 0.25
 
 
 ## Distancia en casillas, por la ladera, el rellano y la cascada, hasta la tierra de una altura.

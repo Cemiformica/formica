@@ -30,6 +30,21 @@ uniform float strata_line = 0.07;
 uniform vec3 bed_deep : source_color = vec3(0.10, 0.38, 0.50);
 // Fondo del mar lejos de la costa: se pierde en la oscuridad, del color del fondo del cielo (`isla_alba.tscn`).
 uniform vec3 abyss : source_color = vec3(0.04, 0.14, 0.22);
+// Fondo bajo el agua (sesión 38): cuánto del azul de lo hondo toma la arena (1 = todo, como antes) y entre qué honduras
+// (m); después, la oscuridad. Con la plataforma de las playas hay más fondo a la vista y se deja ver algo de arena.
+uniform float bed_tint : hint_range(0.0, 1.0) = 0.8;
+uniform float bed_from = 0.1;
+uniform float bed_to = 2.0;
+uniform float abyss_from = 2.5;
+uniform float abyss_to = 11.0;
+// Rizos de arena bajo el agua (sesión 38, `Fondo-del-mar.md` §6). Siguen las curvas de nivel del fondo, así quedan
+// paralelos a la costa sin datos nuevos en la malla, y solo salen donde el fondo es poco empinado (la plataforma de las
+// playas) y entre `ripple_from` y `ripple_to` m de hondura. Son fijos: lo que se mueve encima son las cáusticas.
+uniform float ripple_strength : hint_range(0.0, 0.5) = 0.16;   // contraste entre cresta y valle (0 = sin rizos)
+uniform float ripple_spacing = 0.13;   // hondura entre dos crestas (m); con la pendiente de la playa, ~0,5 m de suelo
+uniform float ripple_from = 0.25;
+uniform float ripple_to = 4.5;
+uniform float ripple_max_slope = 0.45;   // pendiente (alto / ancho) desde la que ya no hay rizos
 // Pendiente (componente vertical de la normal) en la que la hierba pasa a roca.
 uniform float rock_from = 0.55;
 uniform float rock_to = 0.75;
@@ -54,6 +69,9 @@ uniform float pebble_amount = 1.0;
 // mismos estratos y la misma hierba que los acantilados.
 uniform bool object_mode = false;
 uniform float object_level_height = 6.0;
+// Superficie del agua para los modelos sumergidos (sesión 38: las rocas del fondo del mar, `SeabedView`): bajo ella son
+// roca (sin hierba ni arena mojada) y se tiñen con la hondura como el fondo. Por debajo de -50, sin agua (como siempre).
+uniform float object_water_surface = -100.0;
 
 varying vec3 world_pos;
 varying vec3 world_normal;
@@ -67,7 +85,9 @@ void vertex() {
 
 void fragment() {
 	vec4 ground = object_mode ? vec4(0.0, 0.0, 0.0, clamp(world_pos.y / object_level_height, 0.0, 1.0)) : COLOR;
-	vec2 ground_uv2 = object_mode ? vec2(-100.0, 0.0) : UV2;   // sin agua cerca y sin explanada
+	vec2 ground_uv2 = object_mode ? vec2(object_water_surface, 0.0) : UV2;   // sin explanada; agua solo si se pide
+	// Un modelo sumergido es roca bajo el agua (en el terreno, 0: el fondo sigue siendo arena).
+	float submerged = object_mode ? smoothstep(0.0, 0.15, ground_uv2.x - world_pos.y) * step(-50.0, ground_uv2.x) : 0.0;
 	float lip_from = object_mode ? 0.0 : UV.x;                 // sin borde de hierba
 	// Coordenadas giradas 30°: así las manchas no siguen la cuadrícula de construcción.
 	vec2 p = mat2(vec2(0.866, 0.5), vec2(-0.5, 0.866)) * world_pos.xz;
@@ -96,6 +116,7 @@ void fragment() {
 	rock_mid = object_mode ? rock_mid : mix(slope_rock_up, wall_rock_up, wall_zone);
 	float cliff = 1.0 - smoothstep(rock_mid - rock_edge, rock_mid + rock_edge,
 			steepness + (mid - 0.5) * 0.22 + (fine - 0.5) * 0.05);
+	cliff = max(cliff, submerged);
 
 	// Tierra pisada: el sendero y sus extremos, más claros sueltos por las explanadas, con el borde irregular.
 	float worn = ground.b + (mid - 0.5) * 0.3 + (fine - 0.5) * 0.15;
@@ -148,12 +169,25 @@ void fragment() {
 	// tierra y arena por la pared (C5.6, captura de César junto a la futura barandilla). Ahí, roca hasta el filo.
 	// (Sin la pendiente: `path` y `beach` ya valen 0 en la pared.)
 	lip *= 1.0 - max(smoothstep(0.25, 0.5, worn), smoothstep(0.3, 0.6, ground.r + (mid - 0.5) * 0.35));
+	lip *= 1.0 - submerged;
 	color = mix(color, rock_color, cliff * (1.0 - lip));
 
+	// Rizos de arena (sesión 38): bandas por la hondura, torcidas y cortadas con el ruido para que no parezcan las
+	// curvas de un mapa, más marcadas a ratos y solo en lo poco empinado.
+	float bed_slope = length(world_normal.xz) / max(world_normal.y, 0.05);
+	float ripple_zone = smoothstep(ripple_from, ripple_from + 0.35, depth)
+			* (1.0 - smoothstep(ripple_to - 1.0, ripple_to, depth))
+			* (1.0 - smoothstep(ripple_max_slope * 0.6, ripple_max_slope, bed_slope)) * (1.0 - cliff);
+	float ripple_phase = depth / ripple_spacing + (big - 0.5) * 2.4 + (mid - 0.5) * 0.9;
+	float crest = pow(0.5 + 0.5 * sin(ripple_phase * TAU), 3.0);   // crestas estrechas y valles anchos
+	float ripple_patch = smoothstep(0.3, 0.6, fbm(p * 0.12 + 57.0));
+	float ripple = (crest - 0.35) * ripple_strength * ripple_zone * mix(0.4, 1.0, ripple_patch);
+
 	// Bajo el agua: arena mojada en la orilla y cada vez más oscuro con la hondura.
-	color = mix(color, wet_sand, smoothstep(0.0, 0.12, depth));
-	color = mix(color, bed_deep, smoothstep(0.1, 1.2, depth));
-	color = mix(color, abyss, smoothstep(2.0, 10.0, depth));
+	color = mix(color, wet_sand, smoothstep(0.0, 0.12, depth) * (1.0 - submerged));
+	color = mix(color, bed_deep, smoothstep(bed_from, bed_to, depth) * bed_tint);
+	color = mix(color, abyss, smoothstep(abyss_from, abyss_to, depth));
+	color *= 1.0 + ripple;
 
 	ALBEDO = color;
 	ROUGHNESS = 1.0;

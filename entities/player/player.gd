@@ -62,6 +62,7 @@ const GRASS_PLAYER_PARAM: StringName = &"player_position"
 @export var swim_water_drag: float = 3.0 ## Lo que tarda el agua en llevar a la velocidad vertical buscada (1/s).
 @export var swim_entry_drag: float = 7.0 ## Freno al caer al agua deprisa (1/s): así no se hunde mucho al saltar.
 @export var swim_max_dive: float = 5.0 ## Hondura máxima de buceo bajo la superficie (m), mientras no haya oxígeno.
+@export var eye_water_clearance: float = 0.0 ## Si es mayor que 0, la cámara no queda a menos de esto de la superficie (m) y salta al cruzarla. Desde la sesión 38, a 0: el salto parecía un tirón.
 @export var swim_jump_boost: float = 2.5 ## En la superficie, con el salto pulsado, sube a esta velocidad (m/s) para salir a la orilla.
 @export var swim_exit_reach: float = 0.9 ## Para salir con el salto, tiene que haber fondo a menos de esto bajo los pies (m).
 @export var swim_max_distance: float = 30.0 ## Hasta dónde se aleja nadando del borde del plano (m), mientras no haya estamina.
@@ -100,6 +101,9 @@ var _crouch_t: float = 0.0
 var _sprinting: bool = false
 var _last_fall_speed: float = 0.0
 var _landing_dip: float = 0.0
+## Si los ojos de Mira están bajo el agua (sesión 38): cambia al cruzar la superficie y decide hacia qué lado se aparta la
+## cámara cuando está cerca de ella.
+var _eyes_under: bool = false
 var _head_height: float = 1.6
 var _base_fov: float = 75.0
 ## Escala (C5.6b): por dónde se sube (puntos del mundo a la altura de los pies, de abajo arriba; vacío = no se está en
@@ -208,18 +212,33 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	_landing_dip = move_toward(_landing_dip, 0.0, landing_dip_max * 3.0 * delta)
 	var origin: Vector3 = head.get_global_transform_interpolated().origin - Vector3.UP * _landing_dip
+	# Bajo el agua (sesión 37): la altura del agua sobre los ojos.
+	var terrain: TerrainView = _terrain()
+	var level: float = TerrainView.NO_WATER_SURFACE
+	if terrain != null:
+		level = terrain.water_level_at(origin.x, origin.z)
+	origin.y = _clear_of_surface(origin.y, level)
 	camera.global_transform = Transform3D(head.global_transform.basis, origin)
 	var moving: bool = Vector2(velocity.x, velocity.z).length() > walk_speed + 0.5
 	var target_fov: float = _base_fov + (sprint_fov_boost if _sprinting and moving else 0.0)
 	camera.fov = lerpf(camera.fov, target_fov, 1.0 - exp(-8.0 * delta))
 	# Césped (C5.6): los pies de Mira, con la posición suavizada para que la hierba no dé tirones.
 	RenderingServer.global_shader_parameter_set(GRASS_PLAYER_PARAM, get_global_transform_interpolated().origin)
-	# Bajo el agua (sesión 37): la vista y el sonido cambian si la cámara está sumergida.
-	var terrain: TerrainView = _terrain()
-	var level: float = TerrainView.NO_WATER_SURFACE
-	if terrain != null:
-		level = terrain.water_level_at(camera.global_position.x, camera.global_position.z)
+	# La vista y el sonido cambian si la cámara está sumergida.
 	underwater.update(camera.global_position, level)
+
+
+## Altura de la cámara apartada de la superficie del agua (sesión 38, César: con los ojos a medias se veía la cara de
+## abajo del agua sin la niebla). Los ojos cambian de lado al cruzar la superficie; mientras estén a menos de
+## `eye_water_clearance` de ella, la cámara se queda a esa distancia por su lado y, al cruzar, salta al otro.
+func _clear_of_surface(eye_y: float, level: float) -> float:
+	if level <= TerrainView.NO_WATER_SURFACE + 1.0:
+		_eyes_under = false
+		return eye_y
+	_eyes_under = eye_y < level
+	if _eyes_under:
+		return minf(eye_y, level - eye_water_clearance)
+	return maxf(eye_y, level + eye_water_clearance)
 
 
 func _physics_process(delta: float) -> void:

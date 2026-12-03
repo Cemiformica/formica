@@ -9,6 +9,8 @@ render_mode unshaded, blend_mix, depth_draw_never, depth_test_disabled, cull_dis
 uniform sampler2D depth_texture : hint_depth_texture, filter_nearest;
 // Altura del agua sobre la cámara (la pone `UnderwaterView` cada fotograma).
 uniform float water_level = 0.0;
+// Cuánto se ve (0 a 1): el fundido al entrar y salir del agua (`UnderwaterView`, sesión 38).
+uniform float strength = 1.0;
 uniform vec3 shallow_fog : source_color = vec3(0.16, 0.58, 0.70);
 uniform vec3 deep_fog : source_color = vec3(0.02, 0.12, 0.26);
 uniform vec3 light_from_above : source_color = vec3(0.55, 0.88, 0.92);
@@ -38,5 +40,5 @@ void fragment() {
 	vec3 color = mix(shallow_fog, deep_fog, below);
 	color = mix(color, light_from_above, smoothstep(0.0, 1.0, dir.y) * 0.6 * (1.0 - below));
 	ALBEDO = color;
-	ALPHA = clamp(fog + min_fog, 0.0, 1.0);
+	ALPHA = clamp(fog + min_fog, 0.0, 1.0) * strength;
 }

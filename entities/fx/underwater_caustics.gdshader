@@ -7,6 +7,8 @@ render_mode unshaded, blend_add, depth_draw_never, depth_test_disabled, cull_dis
 
 uniform sampler2D depth_texture : hint_depth_texture, filter_nearest;
 uniform float water_level = 0.0;
+// Cuánto se ve (0 a 1): el fundido al entrar y salir del agua (`UnderwaterView`, sesión 38).
+uniform float strength = 1.0;
 uniform vec3 caustic_color : source_color = vec3(0.85, 1.0, 0.95);
 uniform float caustic_strength = 0.22;
 // Lo deprisa que se mueve la red (César: parecía pintada en el suelo) y cuánto la ondula el agua.
@@ -56,5 +58,5 @@ void fragment() {
 	float fade = smoothstep(0.0, 0.3, under) * (1.0 - smoothstep(1.0, caustic_depth, under))
 			* (1.0 - smoothstep(caustic_reach * 0.5, caustic_reach, dist));
 	ALBEDO = caustic_color;
-	ALPHA = clamp(c * caustic_strength * fade, 0.0, 1.0);
+	ALPHA = clamp(c * caustic_strength * fade, 0.0, 1.0) * strength;
 }
