@@ -83,7 +83,8 @@ HINT_PICK_UP,Recoger,Recollir,Pick up
 HINT_MINE,Picar,Picar,Mine
 PROP_STICKS,Palos,Branques seques,Sticks
 HINT_NEEDS_TOOL,Necesitas: %s,Necessites: %s,Needs: %s
-INPUT_MOUSE_LEFT,Clic,Clic,Click
+NOTICE_INVENTORY_FULL,Mochila llena,Motxilla plena,Backpack full
+INPUT_MOUSE_LEFT,Clic izq,Clic esq,Left click
 INPUT_MOUSE_RIGHT,Clic derecho,Clic dret,Right click
 INPUT_MOUSE_MIDDLE,Clic central,Clic central,Middle click
 BUILD_HINT_PLACE,Colocar,Col·locar,Place
@@ -155,9 +156,12 @@ BUILD_CABLES_LOST,Algún cable quedaba demasiado largo y se ha quitado,Algun cab
 ITEM_TIMBER,Madero,Fusta escairada,Timber
 ITEM_PLANK,Tablón,Tauló,Plank
 ITEM_STONE_TILE,Baldosa,Rajola,Stone tile
-ITEM_FIBER,Fibra de esparto,Fibra d'espart,Esparto fiber
+ITEM_FIBER,Esparto,Espart,Esparto
 ITEM_ROPE,Cuerda,Corda,Rope
 ITEM_ESPARTO_SEED,Semilla de esparto,Llavor d'espart,Esparto seed
+ITEM_RUSH,Juncos,Joncs,Rushes
+ITEM_RUSH_CUTTING,Esqueje de junco,Esqueix de jonc,Rush cutting
+ITEM_FABRIC,Tejido,Teixit,Woven mat
 REPAIR_TEST_RUIN,Ruina de prueba,Ruïna de prova,Test ruin
 REPAIR_SHELTER,Refugio,Refugi,Shelter
 REPAIR_PIECE_PILLAR,Pilar,Pilar,Pillar
@@ -198,6 +202,12 @@ TAB_TOOLS_ONE,Herramienta,Eina,Tool
 WINDOW_MAX,Máx,Màx,Max
 CRAFT_CAN_MAKE,Puedes hacer %d,En pots fer %d,You can make %d
 CRAFT_CANNOT_MAKE,No te llega para ninguna,No et n'arriba per a cap,Not enough for any
+RECIPE_BACKPACK_MODULE,Módulo de mochila,Mòdul de motxilla,Backpack module
+CRAFT_UPGRADE,Mejora,Millora,Upgrade
+CRAFT_MODULE_NEXT,Módulo %d de %d,Mòdul %d de %d,Module %d of %d
+CRAFT_MODULE_MAX,Mochila completa,Motxilla completa,Backpack complete
+CRAFT_MODULE_LOCKED,El módulo %d llegará más adelante,El mòdul %d arribarà més endavant,Module %d comes later
+CRAFT_MODULE_YIELD,+%d casillas en la mochila,+%d caselles a la motxilla,+%d backpack slots
 CRAFT_YIELD,Recibirás %d × %s,Rebràs %d × %s,You'll get %d × %s
 CATALOG_CATEGORIES,Categorías,Categories,Categories
 CATALOG_COUNT,%d construcciones,%d construccions,%d buildings
@@ -224,6 +234,8 @@ BUILDING_STORAGE_CHEST_DESC,Guarda 16 casillas.,Guarda 16 caselles.,Holds 16 slo
 WINDOW_STATUS,Estado,Estat,Status
 PROP_ESPARTO,Esparto,Espart,Esparto grass
 PROP_ESPARTO_SPROUT,Esparto rebrotando,Espart rebrotant,Regrowing esparto
+PROP_RUSH,Juncos,Joncs,Rushes
+PROP_RUSH_SPROUT,Juncos rebrotando,Joncs rebrotant,Regrowing rushes
 HINT_HARVEST,Cosechar,Collir,Harvest
 BUILDING_FARM_PLOT,Parcela de cultivo,Parcel·la de conreu,Farm plot
 WINDOW_HARVEST,Cosecha,Collita,Harvest

@@ -18,13 +18,15 @@ instance uniform float flock_scale = 1.0;
 
 // Tan lejos, un ave real no llega ni a un píxel: estas miden `bird_size` m de punta a punta para que se vean como motas.
 uniform float bird_size = 2.6;
-uniform vec3 bird_color : source_color = vec3(0.09, 0.09, 0.13);
+// Sesión 40 (César: demasiado oscuras): de casi negro (0,09) a un gris pizarra, que de lejos se funde mejor con el cielo.
+uniform vec3 bird_color : source_color = vec3(0.24, 0.26, 0.32);
 // Neblina propia (la de la escena las borraba): se aclaran hacia el color del horizonte con la distancia. Desde la
 // sesión 39, más suave: con el cielo de nubes blancas, si se aclaraban mucho se perdían (César).
 uniform vec3 haze_color : source_color = vec3(0.78, 0.85, 0.92);
-uniform float haze_start = 220.0;
-uniform float haze_end = 700.0;
-uniform float haze_max : hint_range(0.0, 1.0) = 0.3;
+// Sesión 40: empieza antes y aclara más (antes 220, 700 y 0,3) para que se vean lejanas y difuminadas.
+uniform float haze_start = 140.0;
+uniform float haze_end = 520.0;
+uniform float haze_max : hint_range(0.0, 1.0) = 0.5;
 uniform float flap_speed = 9.0;
 uniform float flap_amount = 0.7;
 // Nube: radio (m) y lo deprisa que cambia de forma.

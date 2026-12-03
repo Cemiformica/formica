@@ -120,6 +120,7 @@ func use(_by: Node) -> void:
 	var inventory: Inventory = WorldState.player_inventory
 	var one: Dictionary[ItemData, int] = {data.item: 1}
 	if not inventory.can_add_all(one):
+		InteractPrompt.warn_full()
 		return # inventario lleno: el golpe no cuenta, para no perder el mineral
 	_last_hit_ms = now
 	_hits += 1

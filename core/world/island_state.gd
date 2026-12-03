@@ -55,6 +55,11 @@ const MAX_STICKS: int = 10
 ## Mata de esparto (sesión 32, D-184): fibra que da al cosecharla (a mano también 1 semilla) y al arrancarla.
 const ESPARTO_FIBER: int = 2
 const ESPARTO_UPROOT_FIBER: int = 1
+## Mata de juncos (sesión 40, D-328): haces que da al cosecharla, esquejes (a mano) y lo que se aleja del agua dulce el
+## esqueje plantado (provisional hasta que haya riego: en una parcela de cultivo libre se puede en cualquier sitio).
+const RUSH_BUNDLES: int = 2
+const RUSH_UPROOT_BUNDLES: int = 1
+const RUSH_PLANT_WATER_REACH: int = 2
 
 ## Casillas de la isla donde pueden aparecer rocas. Vacío = no aparecen. Es parte de cómo es la isla
 ## (lo pone su escena), no de la partida, así que no se guarda.
@@ -298,7 +303,8 @@ func to_data() -> Dictionary:
 	for site_origin: Vector2i in repair_sites:
 		repair_list.append(repair_sites[site_origin].to_data())
 	return {"next_id": _next_id, "buildings": list, "cables": cable_list, "nature": nature_list, "veins": vein_list,
-			"water": water_list, "repair_sites": repair_list, "rock_timer": _rock_timer, "sticks_timer": _sticks_timer}
+			"water": water_list, "repair_sites": repair_list, "rock_timer": _rock_timer, "sticks_timer": _sticks_timer,
+			"rush_placed": true}
 
 
 ## Datos del guardado → estado. Ignora con aviso lo dañado, lo desconocido y lo que se solape.
@@ -387,6 +393,14 @@ func load_data(data: Dictionary) -> void:
 				else:
 					push_warning("IslandState: esparto en casilla ocupada ignorado: %s" % str(entry))
 				continue
+			if int(entry.get("k", NatureState.Kind.TREE)) == NatureState.Kind.RUSH:
+				var rush_stage: int = NatureState.Stage.MATURE if int(entry.get("s", NatureState.Stage.MATURE)) \
+						== NatureState.Stage.MATURE else NatureState.Stage.STUMP
+				if add_rush(cell, rush_stage as NatureState.Stage):
+					nature[cell].timer = clampf(float(entry.get("t", 0.0)), 0.0, NatureState.RUSH_GROW_TIME)
+				else:
+					push_warning("IslandState: junco en casilla ocupada ignorado: %s" % str(entry))
+				continue
 			var stage: int = clampi(int(entry.get("s", NatureState.Stage.MATURE)), 0, NatureState.Stage.MATURE)
 			# Especie (C1.9); las partidas de antes no la guardaban y salen con la regla de los salvajes.
 			var species := StringName(str(entry.get("sp", "")))
@@ -402,6 +416,9 @@ func load_data(data: Dictionary) -> void:
 			if not entry is Array or entry.size() < 2 or entry.size() > 3 \
 					or not add_cable(int(entry[0]), int(entry[1]), entry.size() == 3 and int(entry[2]) == 1):
 				push_warning("IslandState: cable no válido ignorado: %s" % str(entry))
+	# Las partidas de antes de los juncos (sesión 40) no traen matas: se ponen las del plano, una sola vez.
+	if not bool(data.get("rush_placed", false)):
+		place_layout_rush()
 
 
 ## Conexiones actuales (las recalcula si algo cambió).
@@ -856,6 +873,21 @@ func can_plant_seed(cell: Vector2i) -> bool:
 	return _is_free_plot(cell) or (_is_free_ground(cell) and is_lawn(cell))
 
 
+## ¿Se puede plantar aquí la semilla de la especie `species`? El esqueje de junco, junto al agua dulce o en una parcela
+## libre; lo demás, como siempre (césped o parcela). Sin especie, la regla general.
+func can_plant_species(cell: Vector2i, species: StringName) -> bool:
+	if species == NatureState.RUSH:
+		return can_plant_rush(cell)
+	return can_plant_seed(cell)
+
+
+## ¿Puede crecer aquí un esqueje de junco? Una parcela libre, o suelo libre a `RUSH_PLANT_WATER_REACH` casillas del agua dulce.
+func can_plant_rush(cell: Vector2i) -> bool:
+	if _is_free_plot(cell):
+		return true
+	return _is_free_ground(cell) and layout != null and layout.is_near_fresh_water(cell, RUSH_PLANT_WATER_REACH)
+
+
 ## Planta un árbol en la fase indicada. `species` vacía = árbol salvaje (la especie la decide su casilla).
 ## Devuelve false si la casilla tiene una construcción o ya hay algo.
 func add_tree(cell: Vector2i, stage: NatureState.Stage = NatureState.Stage.MATURE, species: StringName = &"") -> bool:
@@ -944,6 +976,62 @@ func add_esparto(cell: Vector2i, stage: NatureState.Stage = NatureState.Stage.MA
 	nature[cell] = NatureState.new(NatureState.Kind.ESPARTO, stage)
 	nature_changed.emit(cell)
 	return true
+
+
+## Pone una mata de juncos (madura o rebrote, sesión 40). Devuelve false si la casilla no está libre.
+func add_rush(cell: Vector2i, stage: NatureState.Stage = NatureState.Stage.MATURE) -> bool:
+	if not can_plant(cell):
+		return false
+	nature[cell] = NatureState.new(NatureState.Kind.RUSH, stage)
+	nature_changed.emit(cell)
+	return true
+
+
+## Cosecha una mata de juncos madura: da `RUSH_BUNDLES` haces y, a mano, 1 esqueje. Queda el rebrote, que madura solo.
+## Vacío si ahí no hay una mata madura.
+func harvest_rush(cell: Vector2i, with_cutting: bool = true) -> Dictionary[ItemData, int]:
+	var result: Dictionary[ItemData, int] = {}
+	if not nature.has(cell) or not nature[cell].is_ripe_rush():
+		return result
+	nature[cell].stage = NatureState.Stage.STUMP
+	nature[cell].timer = 0.0
+	result[Content.find_item(&"rush")] = RUSH_BUNDLES
+	if with_cutting:
+		result[Content.find_item(&"rush_cutting")] = 1
+	nature_changed.emit(cell)
+	return result
+
+
+## Arranca una mata de juncos (madura o rebrote) con la barrena: da `RUSH_UPROOT_BUNDLES` haz y libera la casilla.
+func uproot_rush(cell: Vector2i) -> Dictionary[ItemData, int]:
+	var result: Dictionary[ItemData, int] = {}
+	if not nature.has(cell) or not nature[cell].is_rush():
+		return result
+	nature.erase(cell)
+	result[Content.find_item(&"rush")] = RUSH_UPROOT_BUNDLES
+	nature_changed.emit(cell)
+	return result
+
+
+## Matas de juncos que hay ahora en la isla (maduras y rebrotes).
+func rush_count() -> int:
+	var count: int = 0
+	for state: NatureState in nature.values():
+		if state.is_rush():
+			count += 1
+	return count
+
+
+## Pone las matas de juncos que dice el plano (las casillas junto al agua dulce, `IslandLayout.reed_cells`), todas
+## maduras. Devuelve cuántas puso. En partida nueva y al cargar una partida de antes de los juncos.
+func place_layout_rush() -> int:
+	if layout == null:
+		return 0
+	var count: int = 0
+	for reed_cell: Vector2i in layout.reed_cells:
+		if add_rush(reed_cell):
+			count += 1
+	return count
 
 
 ## Cosecha una mata madura: da `ESPARTO_FIBER` de fibra y, a mano, 1 semilla de esparto (el talador no da semilla, como
@@ -1358,6 +1446,7 @@ func populate_from_layout() -> int:
 			if add_tree(cell):
 				trees += 1
 	_wild_esparto_pending = true   # las matas de esparto, cuando el terreno diga dónde hay césped (`set_lawn`)
+	place_layout_rush()
 	return trees
 
 

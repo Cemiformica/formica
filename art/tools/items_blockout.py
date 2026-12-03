@@ -38,9 +38,12 @@ PLANK, PLANK_GRAIN = (0, 2), (0, 4)   # madera labrada del madero (C4.2)
 STRAW, STRAW_LIGHT, STRAW_DARK = (0, 1), (0, 0), (0, 3)   # esparto seco (C5.5): fibra y cuerda
 ROPE_STRAND = (0, 2)                                     # franjas del trenzado
 ESPARTO_GREEN = (2, 4)
+RUSH_GREEN, RUSH_LIGHT, RUSH_DARK = (2, 5), (2, 4), (2, 6)   # junco (sesión 40): tallos verdes, más oscuros que el esparto
+RUSH_FLOWER, RUSH_ROOT = (0, 5), (0, 6)                      # espiguillas pardas y raíces
+RHIZOME, RHIZOME_NODE = (0, 4), (0, 5)                       # rizoma del esqueje
 
 ITEMS = ["wood", "stone", "acorn", "copper_ore", "charcoal", "copper_ingot", "slag", "copper_coil",
-        "iron_ingot", "solar_cell", "gravel", "pine_cone", "timber", "stone_tile", "fiber", "rope", "esparto_seed", "plank"]
+        "iron_ingot", "solar_cell", "gravel", "pine_cone", "timber", "stone_tile", "fiber", "rope", "esparto_seed", "plank", "rush", "rush_cutting", "fabric"]
 
 
 def swatch_uv(row: int, col: int) -> Vector:
@@ -527,6 +530,105 @@ def esparto_seed(root, mat, rng):
     for k, angle in enumerate((-35, 30)):
         leaf = place(prism(3, 0.006, 0.001, 0.0, 0.09), (0.0, 0.0, -0.085), Matrix.Rotation(math.radians(angle), 4, "Y"))
         finish("seed_leaf_%d" % k, leaf, ESPARTO_GREEN, root, mat)
+
+
+def rush(root, mat, rng):
+    # Haz de junco (sesión 40, César: «2 juncos + 1 cuerda = tejido»): siete tallos redondos y verdes en un manojo
+    # apretado por el medio con una atadura de cuerda y algo abiertos por las puntas; en tres de ellos, un racimo
+    # pardo de espiguillas cerca de la punta (lo que distingue al junco de una brizna). Tumbado a lo largo de X.
+    half = 0.115
+    ring = [(0.0, 0.0)] + [(0.0108 * math.cos(2.0 * math.pi * k / 6.0), 0.0108 * math.sin(2.0 * math.pi * k / 6.0))
+                           for k in range(6)]
+    flower_on = {1, 2, 4, 5}
+    for n, (dy, dz) in enumerate(ring):
+        length = 2.0 * half * rng.uniform(0.93, 1.0)
+        splay = 1.7                                   # cuánto se abren los extremos respecto al medio
+        base = Vector((-half, dy * splay, dz * splay))
+        mid = Vector((0.0, dy, dz))
+        end = Vector((length - half, dy * splay * 1.15, dz * splay * 1.15))
+        pts = [base.lerp(mid, k / 2.0) for k in range(3)] + [mid.lerp(end, k / 2.0) for k in range(1, 3)]
+        radius = 0.0062
+        def radius_at(k, count=len(pts)):
+            t = k / (count - 1.0)
+            return radius * (1.0 if t < 0.66 else max(0.25, (1.0 - t) / 0.34))
+        bm, where = tube(pts, radius, 5, radius_at)
+        color = (RUSH_GREEN, RUSH_LIGHT, RUSH_DARK)[n % 3]
+        finish_colored("rush_stem_%d" % n, bm, [color] * len(bm.faces), root, mat)
+        if n in flower_on:
+            # Racimo de espiguillas: tres conitos que salen del tallo hacia fuera, a un 70 % de su largo.
+            anchor = mid.lerp(end, 0.64)
+            out = Vector((0.0, dy, dz)).normalized() if (dy or dz) else Vector((0.0, 0.0, 1.0))
+            for j, ang in enumerate((-45.0, -15.0, 15.0, 45.0)):
+                spike = prism(5, 0.0068, 0.0028, 0.0, 0.026)
+                aim = (out * 0.5 + Vector((1.0, 0.0, 0.0))).normalized()
+                rot = Vector((0.0, 0.0, 1.0)).rotation_difference(aim).to_matrix().to_4x4()
+                place(spike, anchor + out * 0.004, rot @ Matrix.Rotation(math.radians(ang), 4, "Z"))
+                finish("rush_flower_%d_%d" % (n, j), spike, RUSH_FLOWER, root, mat)
+    # Atadura: dos vueltas de cuerda alrededor del medio.
+    bind_r = 0.0108 + 0.0055 + 0.002
+    pts = []
+    turns, per_turn = 2, 10
+    for k in range(turns * per_turn + 1):
+        a = 2.0 * math.pi * k / per_turn
+        x = -0.012 + 0.024 * k / (turns * per_turn)
+        pts.append(Vector((x, bind_r * math.cos(a), bind_r * math.sin(a))))
+    bm, where = tube(pts, 0.0048, 5)
+    finish_colored("rush_tie", bm, twisted(where, STRAW_DARK, ROPE_STRAND, 2), root, mat)
+
+
+def rush_cutting(root, mat, rng):
+    # Esqueje de junco (sesión 40): un trozo de rizoma pardo con sus nudos, unas raicillas colgando y tres tallos
+    # jóvenes con la punta fina que salen de él; para plantar en la orilla o en una parcela regada.
+    rz_r = 0.011
+    pts = [Vector((-0.06 + 0.12 * k / 8.0, 0.006 * math.sin(k * 0.8), -0.022 + 0.004 * math.sin(k * 0.5 + 1.0)))
+           for k in range(9)]
+    bm, where = tube(pts, rz_r, 6, lambda k: rz_r * (0.82 if k in (0, 8) else (1.0 if k % 2 else 0.9)))
+    finish_colored("rush_rhizome", bm, [RHIZOME_NODE if (k % 2 == 0) else RHIZOME for k, j in where], root, mat)
+    # Raicillas: una melena de raíces gruesas que cuelgan y se abren hacia los lados.
+    for n in range(10):
+        x = -0.052 + 0.104 * n / 9.0
+        a = math.radians(rng.uniform(-80.0, 80.0)) + (math.pi if n % 2 else 0.0)
+        reach = rng.uniform(0.9, 1.3)
+        start = Vector((x, 0.0, -0.03))
+        pts = [start + Vector((0.004 * k * math.cos(a) * 0.5, 0.012 * k * math.sin(a) * reach, -0.011 * k + 0.0012 * k * k))
+               for k in range(5)]
+        bm, where = tube(pts, 0.0036, 4, lambda k: 0.0036 * (1.0 - 0.2 * k))
+        finish_colored("rush_root_%d" % n, bm, [RUSH_ROOT] * len(bm.faces), root, mat)
+    # Tallos jóvenes: tres, de distinto largo, algo inclinados.
+    for n, (x, length, lean, color) in enumerate(((-0.032, 0.115, -6.0, RUSH_GREEN), (0.004, 0.14, 2.0, RUSH_LIGHT),
+                                                   (0.038, 0.095, 9.0, RUSH_DARK))):
+        direction = Vector((math.sin(math.radians(lean)), 0.0, math.cos(math.radians(lean))))
+        base = Vector((x, 0.0, -0.014))
+        pts = [base + direction * (length * k / 5.0) for k in range(6)]
+        bm, where = tube(pts, 0.0068, 5, lambda k: 0.0068 * (1.0 if k < 4 else 0.55 if k == 4 else 0.25))
+        finish_colored("rush_shoot_%d" % n, bm, [color] * len(bm.faces), root, mat)
+
+
+def fabric(root, mat, rng):
+    # Tejido (sesión 40, D-340: 2 juncos + 1 cuerda en el banco): una estera plana de junco en tejido liso, seis columnas
+    # por cinco filas, con las tiras de un sentido crema y las del otro verdes (así se lee como tejido y no como una
+    # tabla); un dobladillo de cuerda trenzada en un canto y flecos de junco sueltos en el opuesto. Tumbada en el plano XY.
+    cols, rows = 6, 5
+    cx, cy = 0.034, 0.036
+    x0, y0 = -cols * cx / 2.0, -rows * cy / 2.0
+    finish("fabric_base", box((cols * cx, rows * cy, 0.004), (0.0, 0.0, -0.004)), RUSH_DARK, root, mat)
+    for i in range(cols):
+        for j in range(rows):
+            x, y = x0 + (i + 0.5) * cx, y0 + (j + 0.5) * cy
+            if (i + j) % 2 == 0:   # tira que va por encima, a lo largo de X
+                finish("fabric_x_%d_%d" % (i, j), box((cx * 1.02, cy * 0.86, 0.008), (x, y, 0.0015)), STRAW_LIGHT, root, mat)
+            else:                  # tira que va por encima, a lo largo de Y
+                finish("fabric_y_%d_%d" % (i, j), box((cx * 0.86, cy * 1.02, 0.008), (x, y, 0.0015)), RUSH_LIGHT, root, mat)
+    # Dobladillo de cuerda en el canto de atrás (−X), de punta a punta.
+    hem = [Vector((x0 - 0.002 + 0.0015 * math.sin(k * 1.3), y0 - 0.004 + (rows * cy + 0.008) * k / 14.0, 0.0)) for k in range(15)]
+    bm, where = tube(hem, 0.0058, 6)
+    finish_colored("fabric_hem", bm, twisted(where, STRAW, STRAW_DARK), root, mat)
+    # Flecos: puntas de junco que sobresalen por el canto de delante (+X), una por fila y alguna más.
+    for k in range(rows * 2 - 1):
+        y = y0 + (k + 0.5) * rows * cy / (rows * 2 - 1)
+        length = rng.uniform(0.018, 0.03)
+        fringe = place(prism(5, 0.0032, 0.0018, 0.0, length), (-x0 - 0.002, y, 0.0), Matrix.Rotation(math.radians(90), 4, "Y"))
+        finish("fabric_fringe_%d" % k, fringe, RUSH_GREEN if k % 2 else RUSH_LIGHT, root, mat)
 
 
 def clear_previous():

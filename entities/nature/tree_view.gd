@@ -55,6 +55,17 @@ const ESPARTO_STIFFNESS: float = 0.25        # hojas finas: se doblan bastante (
 const ESPARTO_REACH: float = 1.0             # se ve el doble de lejos que el césped: es algo que se recoge
 const ESPARTO_SINK: float = 0.03             # algo hundida, para que no flote en las cuestas suaves
 const FIBER_COLOR: Color = Color(0.72, 0.68, 0.38)   # las briznas que saltan al cortarla
+## Mata de juncos (sesión 40): las mismas piezas `reeds_*` que eran decorativas, ahora cosechables; el rebrote es la
+## misma pieza, más baja. Sin choque con el jugador: solo los toca el rayo de interactuar (capa propia).
+const RUSH_PIECES: Array[String] = ["reeds_0", "reeds_1"]
+const RUSH_STIFFNESS: float = 0.05
+const RUSH_REACH: float = 1.0                # como el esparto: es algo que se recoge, se ve de más lejos
+const RUSH_SPROUT_SCALE: float = 0.35
+const RUSH_SCALE_MIN: float = 0.8
+const RUSH_SCALE_MAX: float = 1.2
+const RUSH_COLOR: Color = Color(0.42, 0.62, 0.3)     # las hebras que saltan al cortarlos
+## Capa de física (la 5) de los juncos: el jugador no choca con ellos, pero su rayo de interactuar sí (`Player._ready`).
+const RUSH_LAYER: int = 1 << 4
 const STICKS_VARIANTS: int = 3   # palos caídos (C3)
 ## Golpes de barrena para arrancar un tocón (C3).
 const UPROOT_HITS: int = 2
@@ -154,6 +165,18 @@ func refresh() -> void:
 		_shape.height = 0.15
 		(get_child(0) as CollisionShape3D).position.y = 0.075
 		return
+	collision_layer = RUSH_LAYER if state.is_rush() else 1
+	if state.is_rush():
+		var rush_ripe: bool = state.is_ripe_rush()
+		display_name_key = "PROP_RUSH" if rush_ripe else "PROP_RUSH_SPROUT"
+		_add_rush(RUSH_PIECES[(seed_value >> 5) % RUSH_PIECES.size()], seed_value)
+		var rush_scale: float = lerpf(RUSH_SCALE_MIN, RUSH_SCALE_MAX, float((seed_value >> 7) % 101) / 100.0)
+		_visual.scale = Vector3.ONE * rush_scale * (1.0 if rush_ripe else RUSH_SPROUT_SCALE)
+		_visual.position.y = -ESPARTO_SINK
+		_shape.radius = 0.28
+		_shape.height = 0.9 if rush_ripe else 0.3
+		(get_child(0) as CollisionShape3D).position.y = _shape.height * 0.5
+		return
 	if state.is_esparto():
 		var ripe: bool = state.is_ripe_esparto()
 		display_name_key = "PROP_ESPARTO" if ripe else "PROP_ESPARTO_SPROUT"
@@ -196,6 +219,9 @@ func use(_by: Node) -> void:
 	if state.is_esparto():
 		_use_esparto(state, _by)
 		return
+	if state.is_rush():
+		_use_rush(state, _by)
+		return
 	var inventory: Inventory = WorldState.player_inventory
 	var preview: Dictionary[ItemData, int] = {}
 	if state.is_mature_tree():
@@ -203,7 +229,10 @@ func use(_by: Node) -> void:
 				Content.find_item(NatureState.SEED_ITEMS[state.species]): 1}
 	elif state.is_stump():
 		preview = {Content.find_item(&"wood"): IslandState.STUMP_WOOD}
-	if preview.is_empty() or not inventory.can_add_all(preview):
+	if preview.is_empty():
+		return
+	if not inventory.can_add_all(preview):
+		InteractPrompt.warn_full()   # sin el aviso parecía que la herramienta no funcionaba (sesión 40)
 		return
 	if state.is_stump():
 		# Con la barrena, unos golpes para soltar las raíces (C3, César).
@@ -265,7 +294,7 @@ func _use_esparto(state: NatureState, by: Node) -> void:
 	if ripe:
 		return
 	var preview: Dictionary[ItemData, int] = {Content.find_item(&"fiber"): IslandState.ESPARTO_UPROOT_FIBER}
-	if not WorldState.player_inventory.can_add_all(preview):
+	if not _fits(preview):
 		return
 	var now: int = Time.get_ticks_msec()
 	var at: Vector3 = by.work_point() if by.has_method("work_point") else global_position + Vector3(0.0, 0.3, 0.0)
@@ -284,6 +313,30 @@ func _use_esparto(state: NatureState, by: Node) -> void:
 	_give(island.uproot_esparto(cell), by)
 
 
+## Clic sobre una mata de juncos (sesión 40): como el esparto, solo el rebrote, con la barrena. La madura, con la E.
+func _use_rush(state: NatureState, by: Node) -> void:
+	if state.is_ripe_rush():
+		return
+	var preview: Dictionary[ItemData, int] = {Content.find_item(&"rush"): IslandState.RUSH_UPROOT_BUNDLES}
+	if not _fits(preview):
+		return
+	var now: int = Time.get_ticks_msec()
+	var at: Vector3 = by.work_point() if by.has_method("work_point") else global_position + Vector3(0.0, 0.3, 0.0)
+	_tremble = 1.0
+	if now - _fx_ms >= TOOL_FX_MS:
+		_fx_ms = now
+		DustPuff.spawn(self, at, BuildingView.CHIPS_COLOR, true)
+	if now - _last_hit_ms < int(NatureState.HIT_COOLDOWN * 1000.0):
+		return
+	_last_hit_ms = now
+	_hits += 1
+	_shake = 0.5
+	if _hits < UPROOT_HITS:
+		return
+	_hits = 0
+	_give(island.uproot_rush(cell), by)
+
+
 ## E sobre una roca o unos palos: recogerlos de una vez (si cabe en el inventario). Sobre una mata de esparto madura,
 ## cosecharla a mano (sesión 32).
 func interact(by: Node) -> void:
@@ -292,19 +345,34 @@ func interact(by: Node) -> void:
 		return
 	if state.is_rock():
 		var stone: Dictionary[ItemData, int] = {Content.find_item(&"stone"): IslandState.ROCK_STONE}
-		if WorldState.player_inventory.can_add_all(stone):
+		if _fits(stone):
 			_give(island.mine_rock(cell), by)
 	elif state.is_sticks():
 		var wood: Dictionary[ItemData, int] = {Content.find_item(&"wood"): IslandState.STICKS_WOOD}
-		if WorldState.player_inventory.can_add_all(wood):
+		if _fits(wood):
 			_give(island.pick_sticks(cell), by)
+	elif state.is_ripe_rush():
+		var rush_crop: Dictionary[ItemData, int] = {Content.find_item(&"rush"): IslandState.RUSH_BUNDLES,
+				Content.find_item(&"rush_cutting"): 1}
+		if _fits(rush_crop):
+			_shake = 0.6
+			DustPuff.spawn(self, global_position + Vector3(0.0, 0.35, 0.0), RUSH_COLOR, true)
+			_give(island.harvest_rush(cell, true), by)
 	elif state.is_ripe_esparto():
 		var crop: Dictionary[ItemData, int] = {Content.find_item(&"fiber"): IslandState.ESPARTO_FIBER,
 				Content.find_item(&"esparto_seed"): 1}
-		if WorldState.player_inventory.can_add_all(crop):
+		if _fits(crop):
 			_shake = 0.6
 			DustPuff.spawn(self, global_position + Vector3(0.0, 0.35, 0.0), FIBER_COLOR, true)
 			_give(island.harvest_esparto(cell, true), by)
+
+
+## ¿Cabe `items` en la mochila? Si no, avisa de que está llena.
+func _fits(items: Dictionary[ItemData, int]) -> bool:
+	if WorldState.player_inventory.can_add_all(items):
+		return true
+	InteractPrompt.warn_full()
+	return false
 
 
 ## Mete lo obtenido en el inventario, con el icono que vuela a la barra y el aviso de arriba.
@@ -328,7 +396,7 @@ func get_required_tool() -> StringName:
 		return TOOL_CHOP
 	if state.is_stump():
 		return TOOL_UPROOT
-	if state.is_esparto() and not state.is_ripe_esparto():
+	if (state.is_esparto() and not state.is_ripe_esparto()) or (state.is_rush() and not state.is_ripe_rush()):
 		return TOOL_UPROOT   # la madura no pide herramienta: se cosecha con la E
 	return &""
 
@@ -340,7 +408,7 @@ func get_progress_text() -> String:
 		return ""
 	if state.is_mature_tree():
 		return "%d/%d" % [_hits, NatureState.CHOP_HITS]
-	if state.is_stump() or (state.is_esparto() and not state.is_ripe_esparto()):
+	if state.is_stump() or ((state.is_esparto() or state.is_rush()) and not state.is_ripe_mat()):
 		return "%d/%d" % [_hits, UPROOT_HITS]
 	return ""
 
@@ -354,15 +422,15 @@ func get_use_hint_key() -> String:
 		return "HINT_CHOP"
 	if state.is_stump():
 		return "HINT_UPROOT"
-	if state.is_esparto():
-		return "" if state.is_ripe_esparto() else "HINT_UPROOT"   # la madura, solo con la E
+	if state.is_mat():
+		return "" if state.is_ripe_mat() else "HINT_UPROOT"   # la madura, solo con la E
 	return ""
 
 
 ## Qué hace la E aquí: recoger las rocas (C3).
 func get_interact_hint_key() -> String:
 	var state: NatureState = island.nature.get(cell, null) if island != null else null
-	if state != null and state.is_ripe_esparto():
+	if state != null and state.is_ripe_mat():
 		return "HINT_HARVEST"
 	return "HINT_PICK_UP" if state != null and (state.is_rock() or state.is_sticks()) else ""
 
@@ -408,6 +476,26 @@ func _add_esparto(piece: String, seed_value: int) -> void:
 	multi.instance_count = 1
 	multi.set_instance_transform(0, Transform3D.IDENTITY)
 	multi.set_instance_custom_data(0, Color(float((seed_value >> 11) % 101) / 100.0, ESPARTO_STIFFNESS, ESPARTO_REACH, 0.0))
+	var instance := MultiMeshInstance3D.new()
+	instance.multimesh = multi
+	instance.material_override = PLANTS_MATERIAL
+	instance.extra_cull_margin = 1.0
+	_visual.add_child(instance)
+
+
+## Pone la mata de juncos `piece` de `plants.glb` (como `_add_esparto`, con la rigidez y el alcance de los juncos).
+func _add_rush(piece: String, seed_value: int) -> void:
+	var mesh: Mesh = esparto_mesh(piece)
+	if mesh == null:
+		push_warning("TreeView: no hay modelo «%s» en plants.glb" % piece)
+		return
+	var multi := MultiMesh.new()
+	multi.transform_format = MultiMesh.TRANSFORM_3D
+	multi.use_custom_data = true
+	multi.mesh = mesh
+	multi.instance_count = 1
+	multi.set_instance_transform(0, Transform3D.IDENTITY)
+	multi.set_instance_custom_data(0, Color(float((seed_value >> 11) % 101) / 100.0, RUSH_STIFFNESS, RUSH_REACH, 0.0))
 	var instance := MultiMeshInstance3D.new()
 	instance.multimesh = multi
 	instance.material_override = PLANTS_MATERIAL

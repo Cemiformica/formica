@@ -7,6 +7,8 @@ extends CanvasLayer
 ## En el modo construcción, encima de la barra, una línea de ayuda con las teclas útiles según lo que se
 ## lleva (C1.8): "[Clic] Colocar · [R] Girar · [F] Reflejar · [B] Salir"…
 ## En el modo desmontar la barra se desvanece y solo queda la ayuda de teclas (sesión 28, César).
+## A los lados de la fila, dos recordatorios de teclas (sesión 40, César): la mochila con Tab a la izquierda y
+## el plano de construir con B a la derecha (`UiKeyHint`); el de B se enciende en ámbar mientras se construye y el de Tab con el inventario abierto.
 
 ## Se emite al elegir otra casilla de la barra normal.
 signal selection_changed(index: int)
@@ -14,6 +16,7 @@ signal selection_changed(index: int)
 const COLOR_CELL: Color = Color(0.08, 0.08, 0.08, 0.55)
 const COLOR_SELECTED: Color = Color(1.0, 0.72, 0.23)
 const HIDE_FADE_TIME: float = 0.15   # fundido de la barra al entrar o salir del modo desmontar
+const HINT_GAP: float = 4.0          # hueco extra entre los recordatorios de teclas y las casillas
 
 ## Casilla elegida de la barra normal.
 var selected_slot: int = 0
@@ -34,6 +37,9 @@ var _hint_label: Label
 var _row: HBoxContainer
 var _row_hidden: bool = false
 var _row_tween: Tween
+## Recordatorios de las teclas de la mochila (Tab) y del modo construcción (B), a los lados de la fila.
+var _inventory_hint: UiKeyHint
+var _build_hint_icon: UiKeyHint
 
 ## La barra en pantalla, para que el icono de lo recogido (`ItemPop`) sepa adónde volar.
 static var _instance: HotbarUI = null
@@ -126,6 +132,10 @@ func _ready() -> void:
 	_bar_label.add_theme_constant_override("outline_size", 4)
 	_bar_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(_bar_label)
+	# Recordatorio de la mochila pegado a las casillas, con su tecla hacia fuera.
+	_inventory_hint = UiKeyHint.new(UiKeyHint.Icon.BACKPACK, &"toggle_inventory", -1.0)
+	row.add_child(_inventory_hint)
+	row.add_child(_make_spacer(HINT_GAP))
 	for i: int in WorldState.HOTBAR_SLOTS:
 		var cell := PanelContainer.new()
 		row.add_child(cell)
@@ -162,9 +172,23 @@ func _ready() -> void:
 		_cells.append(cell)
 		_slots.append(slot)
 		_build_labels.append(build_label)
+	# Recordatorio del modo construcción, igual de pegado al otro lado.
+	row.add_child(_make_spacer(HINT_GAP))
+	_build_hint_icon = UiKeyHint.new(UiKeyHint.Icon.BLUEPRINT, &"toggle_build", 1.0)
+	row.add_child(_build_hint_icon)
 	var next_button := _make_bar_button(">", 1)
 	row.add_child(next_button)
+	# Hueco del ancho de «2/5» a la derecha, para que las casillas sigan en el centro de la pantalla.
+	row.add_child(_make_spacer(_bar_label.custom_minimum_size.x))
 	_refresh()
+
+
+## Hueco vacío de `width` píxeles en la fila.
+func _make_spacer(width: float) -> Control:
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(width, 0)
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return spacer
 
 
 func _make_bar_button(text: String, step: int) -> Button:
@@ -236,6 +260,7 @@ func _process(_delta: float) -> void:
 	var dismantling: bool = _dismantler != null and _dismantler.active and not WindowManager.is_open()
 	_hint_label.visible = building or dismantling
 	_set_row_hidden(_dismantler != null and _dismantler.active)
+	_inventory_hint.active = InventoryWindow.is_shown()
 	if building:
 		_hint_label.text = _build_hint()
 	elif dismantling:
@@ -330,6 +355,7 @@ func _set_row_hidden(hidden: bool) -> void:
 func _refresh() -> void:
 	var building: bool = _builder != null and (_builder.active or show_build_bar)
 	var highlight: int = _builder.selected_slot if building else selected_slot
+	_build_hint_icon.active = _builder != null and _builder.active
 	# Se ocultan sin quitarlos del sitio, para que la barra no se desplace al entrar en el modo.
 	_bar_label.text = "%d/%d" % [_builder.bar_index + 1, BuildController.BAR_COUNT] if building else ""
 	for button: Button in _bar_buttons:

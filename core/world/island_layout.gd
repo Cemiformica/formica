@@ -77,7 +77,11 @@ const SHORE_BELOW_WATER: float = 0.3   # ya no se usa (C5.4d): se deja por si se
 ## La orilla (esquina entre agua y tierra) queda justo por encima del agua dibujada (C5.4d): así el canto de la lámina
 ## de agua siempre queda tapado y la forma de la orilla la da el fondo, que sí se deforma.
 const SHORE_ABOVE_WATER: float = 0.06
-## Lo que el cauce de la cascada queda por debajo del agua de arriba (m): justo debajo de la cortina, que va recta.
+## Lo que el cauce de la cascada quedaba por debajo del agua de arriba (m). Ya no se usa: desde la sesión 40 (César: la
+## orilla del lago se veía como una raya blanca al empezar la cascada), el cauce es parte del lago, con su fondo a la
+## profundidad del lago (`WATER_DEPTH`) hasta el filo y **orillas** a los lados como las del río. El agua del lago se
+## dibuja encima y, en el filo, se dobla hacia abajo bajo la cortina (`TerrainView`). (Un filo que subía hasta el agua,
+## como un rebosadero, se veía como una rampa clara a través del agua, César.)
 const FALL_CHANNEL_DEPTH: float = 0.04
 ## Suavidad de las puntas de las rampas: 0 = recta (cambia de golpe arriba y abajo); 1 = curva en S entera.
 const RAMP_EASE: float = 0.6
@@ -114,6 +118,8 @@ var _ground: PackedByteArray = PackedByteArray()
 var _chars: PackedStringArray = PackedStringArray()
 ## Altura del suelo de cada casilla (m), calculada al leer el plano.
 var _heights: PackedFloat32Array = PackedFloat32Array()
+## Altura del agua de arriba de la cascada (el lago); -INF si no hay cascada. La calcula `_compute_heights`.
+var _fall_top: float = -INF
 ## Alturas de las esquinas ((ancho + 1) × (alto + 1)) y casillas empinadas, calculadas una vez al leer el plano:
 ## preguntarlas a cada momento daba tirones (C5.3d).
 var _corners: PackedFloat32Array = PackedFloat32Array()
@@ -333,6 +339,11 @@ func height(cell: Vector2i) -> float:
 	return _outer_floor(cell.x, cell.y)
 
 
+## Altura del agua del cauce de la cascada (la del lago de arriba), o -INF si no hay cascada (sesión 40).
+func fall_water_height() -> float:
+	return _fall_top
+
+
 ## Altura del terreno en la esquina (i, j) de la rejilla de casillas (la de arriba a la izquierda de la casilla
 ## (i, j)). Si alguna de sus cuatro casillas es de explanada, la de la explanada, para que su borde siga plano;
 ## si no, la media de las cuatro. Es la regla con la que se dibuja el terreno.
@@ -345,7 +356,7 @@ func corner_height(i: int, j: int) -> float:
 ## ¿Toca agua esta esquina? (el terreno la pinta de arena: es la orilla)
 func corner_touches_water(i: int, j: int) -> bool:
 	for cell: Vector2i in [Vector2i(i - 1, j - 1), Vector2i(i, j - 1), Vector2i(i - 1, j), Vector2i(i, j)]:
-		if ground(cell) == Ground.WATER:
+		if ground(cell) == Ground.WATER or ground(cell) == Ground.FALL:   # el cauce de la cascada, también (sesión 40)
 			return true
 	return false
 
@@ -367,15 +378,21 @@ func _corner_from_cells(i: int, j: int) -> float:
 			ramp_count += 1
 	if ramp_count > 0:
 		return ramp_sum / ramp_count
-	# Cauce de la cascada: plano hasta el borde, también junto al lago y en el filo de la caída (con la regla de la
-	# orilla, una esquina quedaba a la altura del agua: escalón al empezar y pliegue en el filo, César).
+	# Cauce de la cascada (sesión 40): como el lago. Junto a la tierra de los lados, orilla justo por encima del agua;
+	# en lo demás (también en el filo de la caída), el fondo.
 	var fall_sum: float = 0.0
 	var fall_count: int = 0
+	var fall_bank: bool = false
 	for cell: Vector2i in cells:
-		if ground(cell) == Ground.FALL:
+		var cg: Ground = ground(cell)
+		if cg == Ground.FALL:
 			fall_sum += height(cell)
 			fall_count += 1
+		elif cg != Ground.WATER and cg != Ground.SEA:
+			fall_bank = true
 	if fall_count > 0:
+		if fall_bank and _fall_top > -INF:
+			return _fall_top + SHORE_ABOVE_WATER
 		return fall_sum / fall_count
 	# Orilla de la tierra donde no se construye: si la esquina toca agua y tierra, queda justo por encima del agua
 	# (la más baja, si hay dos).
@@ -1205,6 +1222,7 @@ func _compute_rocks() -> void:
 						Vector2(cell) + Vector2(0.85, 0.85))
 				_add_rock(MEDIUM_ROCKS[(int(_cell_random(cell, 34) * 4.0) + 2) % 4], small_spot,
 						lerpf(0.45, 0.65, _cell_random(cell, 57)), _cell_random(cell, 58) * TAU, true, 0.3)
+	_add_cascade_rocks()
 	# Guijarros: al pie de las rocas (las del plano, el emblema, las medianas y las caídas) y de lo empinado.
 	for y: int in range(1, size.y - 1):
 		for x: int in range(1, size.x - 1):
@@ -1227,6 +1245,74 @@ func _compute_rocks() -> void:
 					_cell_random(cell, 46) * TAU, false, 0.3)
 
 
+## Rocas a los lados del filo de la cascada (sesión 40, César): enmarcan la caída y tapan las esquinas donde el agua se
+## separa de la pared. En cada lado, una grande justo en la esquina del filo y una más pequeña algo más arriba, sobre la
+## orilla del cauce y un poco hundidas.
+const CASCADE_ROCK_SCALE: Vector2 = Vector2(1.35, 0.8)   # la de la esquina y la de arriba
+const CASCADE_ROCK_OUT: float = 0.3                      # lo que se apartan del cauce hacia el lado (m)
+const CASCADE_ROCK_SINK: float = 0.15
+## Y bajando por la pared a cada lado de la caída hasta el río (César: entre la cortina y la roca se veía el hueco
+## oscuro): una roca cada `CASCADE_WALL_ROCK_STEP` m de altura, metida en la esquina, alternando tamaños.
+const CASCADE_WALL_ROCKS: bool = false   # quitadas (César: una quedaba flotando; los lados los resuelve la cascada nueva)
+const CASCADE_WALL_ROCK_STEP: float = 0.85
+const CASCADE_WALL_ROCK_SCALE: Vector2 = Vector2(1.0, 1.3)
+const CASCADE_WALL_ROCK_IN: Vector2 = Vector2(0.05, 0.2)   # lo que se meten hacia el centro del cauce (oeste/menor, este/mayor)
+
+
+func _add_cascade_rocks() -> void:
+	if _fall_top == -INF:
+		return
+	var cells: Array[Vector2i] = []
+	var low_step := Vector2i.ZERO
+	var low_level: float = INF
+	for y: int in size.y:
+		for x: int in size.x:
+			var cell := Vector2i(x, y)
+			if ground(cell) != Ground.FALL:
+				continue
+			cells.append(cell)
+			for step: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+				if ground(cell + step) == Ground.WATER and level_height(level(cell + step)) < _fall_top - 0.01:
+					low_step = step
+					low_level = minf(low_level, level_height(level(cell + step)))
+	if cells.is_empty() or low_step == Vector2i.ZERO:
+		return
+	var along_z: bool = low_step.y != 0
+	var forward: float = float(low_step.y if along_z else low_step.x)
+	var across0: float = INF
+	var across1: float = -INF
+	var edge: float = -INF if forward > 0.0 else INF
+	for cell: Vector2i in cells:
+		var a: float = float(cell.x if along_z else cell.y)
+		var b: float = float(cell.y if along_z else cell.x)
+		across0 = minf(across0, a)
+		across1 = maxf(across1, a + 1.0)
+		edge = maxf(edge, b + 1.0) if forward > 0.0 else minf(edge, b)
+	var k: int = 0
+	for side: float in [-1.0, 1.0]:
+		var across: float = (across0 - CASCADE_ROCK_OUT) if side < 0.0 else (across1 + CASCADE_ROCK_OUT)
+		for which: int in 2:
+			var back: float = 0.25 if which == 0 else 1.2
+			var along: float = edge - forward * back
+			var spot := Vector2(across, along) if along_z else Vector2(along, across)
+			var seed_cell := Vector2i(floori(spot.x), floori(spot.y))
+			var mesh: String = MEDIUM_ROCKS[(int(_cell_random(seed_cell, 23 + k) * 4.0) + k) % 4]
+			rocks.append({"mesh": mesh, "position": Vector3(spot.x, _fall_top + SHORE_ABOVE_WATER - CASCADE_ROCK_SINK, spot.y),
+					"yaw": _cell_random(seed_cell, 24 + k) * TAU, "scale": CASCADE_ROCK_SCALE[which], "solid": true})
+			k += 1
+		# Columna de rocas por la pared, en la esquina entre la cortina y la roca, hasta el agua del río.
+		var wall_across: float = (across0 + CASCADE_WALL_ROCK_IN.x) if side < 0.0 else (across1 - CASCADE_WALL_ROCK_IN.y)
+		var y_at: float = _fall_top - 0.6
+		var n: int = 0
+		while CASCADE_WALL_ROCKS and y_at > low_level - 0.4:
+			var wall_spot := Vector2(wall_across, edge + forward * 0.05) if along_z else Vector2(edge + forward * 0.05, wall_across)
+			var wall_cell := Vector2i(floori(wall_spot.x), floori(wall_spot.y)) + Vector2i(n, k)
+			rocks.append({"mesh": MEDIUM_ROCKS[(n + k) % 4], "position": Vector3(wall_spot.x, y_at, wall_spot.y),
+					"yaw": _cell_random(wall_cell, 31) * TAU, "scale": CASCADE_WALL_ROCK_SCALE[n % 2], "solid": false})
+			y_at -= CASCADE_WALL_ROCK_STEP
+			n += 1
+
+
 ## ¿Toca (también en diagonal) el agua de la isla: el río, el lago o el remanso? El mar no cuenta (ahí hay arena).
 func _near_inland_water(cell: Vector2i) -> bool:
 	for dy: int in range(-1, 2):
@@ -1236,7 +1322,7 @@ func _near_inland_water(cell: Vector2i) -> bool:
 	return false
 
 
-## Helechos, arbustos y juncos (C5.6, sesión 31), decorativos: no dan nada ni chocan. Cada uno: pieza de `plants.glb`
+## Helechos, arbustos y (hasta la sesión 40) juncos, decorativos: no dan nada ni chocan. Cada uno: pieza de `plants.glb`
 ## (`mesh`), `position` (x, z del mundo de la isla; la altura la pone `TerrainView` con la malla dibujada), `yaw`,
 ## `scale`, `stiffness` (0 = se dobla mucho con el viento, 1 = firme) y `reach` (lo lejos que se sigue viendo).
 ## Reglas: juncos tocando el río y el lago; helechos a la sombra, junto a árboles y rocas; arbustos en las lomas, al
@@ -1244,8 +1330,10 @@ func _near_inland_water(cell: Vector2i) -> bool:
 ## natural casi plano quedan libres; ahí ya hay césped, flores y tréboles), ni en el sendero, rampas, arena, junto al
 ## refugio, el portal, la valla o la escala.
 var plants: Array[Dictionary] = []
+## Casillas con una mata de juncos (sesión 40): las que antes eran juncos decorativos. Ya no van en `plants`: son matas de
+## verdad (`NatureState.Kind.RUSH`) que se cosechan y vuelven a crecer; `IslandState.place_layout_rush` las pone.
+var reed_cells: Array[Vector2i] = []
 const REED_CHANCE: float = 0.85
-const REED_PAIR_CHANCE: float = 0.55
 const FERN_CHANCE: float = 0.3
 const BUSH_CHANCE: float = 0.1
 const FERNS: Array[String] = ["fern_0", "fern_1"]
@@ -1294,6 +1382,7 @@ func _add_plant(mesh: String, cell: Vector2i, salt: int, scale: float, stiffness
 
 func _compute_plants() -> void:
 	plants.clear()
+	reed_cells.clear()
 	for y: int in range(1, size.y - 1):
 		for x: int in range(1, size.x - 1):
 			var cell := Vector2i(x, y)
@@ -1301,10 +1390,7 @@ func _compute_plants() -> void:
 				continue
 			if _near_inland_water(cell):
 				if _cell_random(cell, 71) < REED_CHANCE:
-					var scale: float = lerpf(0.8, 1.2, _cell_random(cell, 72))
-					_add_plant(REEDS[int(_cell_random(cell, 73) * 2.0) % 2], cell, 74, scale, 0.05, 0.6)
-					if _cell_random(cell, 77) < REED_PAIR_CHANCE:
-						_add_plant(REEDS[int(_cell_random(cell, 78) * 2.0) % 2], cell, 79, scale * 0.85, 0.05, 0.6)
+					reed_cells.append(cell)   # una mata de juncos de verdad (sesión 40), no decoración
 				continue
 			if _near_any(cell, "tTX", 1, true) and _cell_random(cell, 81) < FERN_CHANCE:
 				_add_plant(FERNS[int(_cell_random(cell, 82) * 2.0) % 2], cell, 83,
@@ -1313,6 +1399,15 @@ func _compute_plants() -> void:
 			if (_near_steep(cell) or _near_any(cell, "TX", 2, true)) and _cell_random(cell, 91) < BUSH_CHANCE:
 				_add_plant(BUSHES[int(_cell_random(cell, 92) * BUSHES.size()) % BUSHES.size()], cell, 93,
 						lerpf(0.85, 1.15, _cell_random(cell, 96)), 0.8, 1.0)
+
+
+## ¿Hay agua dulce (río, lago o remanso; el mar no) a `reach` casillas o menos, en cuadrado?
+func is_near_fresh_water(cell: Vector2i, reach: int) -> bool:
+	for dy: int in range(-reach, reach + 1):
+		for dx: int in range(-reach, reach + 1):
+			if ground(cell + Vector2i(dx, dy)) == Ground.WATER:
+				return true
+	return false
 
 
 ## ¿Hay algo empinado (pared, borde de loma) a una casilla?
@@ -1435,6 +1530,7 @@ func _compute_heights() -> void:
 			for offset: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
 				if ground(Vector2i(x, y) + offset) == Ground.WATER:
 					fall_top = maxf(fall_top, level_height(level(Vector2i(x, y) + offset)))
+	_fall_top = fall_top
 	var to_level: Dictionary[int, Dictionary] = {}
 	for l: int in [LOW_LEVEL, MID_LEVEL, HIGH_LEVEL, TOP_LEVEL]:
 		to_level[l] = _slope_distances(l)
@@ -1449,9 +1545,9 @@ func _compute_heights() -> void:
 				Ground.WATER:
 					value = level_height(level(cell)) - WATER_DEPTH
 				Ground.FALL:
-					# Cauce de la cascada (C5.4e): un poco por debajo del agua de arriba hasta el borde, donde cae de
-					# golpe al río (si no, su suelo quedaba a ras del lago y se veía un escalón, César).
-					value = fall_top - FALL_CHANNEL_DEPTH if fall_top > -INF else _slope_height(cell, to_level)
+					# Cauce de la cascada (sesión 40): a la profundidad del lago, que llega hasta el filo (antes, 4 cm bajo
+					# el agua: la orilla del lago se veía como una raya blanca al empezar la cascada, César).
+					value = fall_top - WATER_DEPTH if fall_top > -INF else _slope_height(cell, to_level)
 				Ground.SLOPE:
 					value = _slope_height(cell, to_level)
 				Ground.RAMP:

@@ -79,6 +79,36 @@ func _ready() -> void:
 	var mat_root: Dictionary[ItemData, int] = island.uproot_esparto(mat_cell)
 	_check("arrancar el rebrote: 1 fibra y casilla libre", _only(mat_root, fiber, 1) and island.can_place(crusher, mat_cell)
 			and island.esparto_count() == 0)
+
+	# 2c) Mata de juncos (sesión 40): 2 haces + 1 esqueje a mano, rebrote que madura solo, arrancar da 1 haz.
+	var rush_item: ItemData = Content.find_item(&"rush")
+	var rush_cutting: ItemData = Content.find_item(&"rush_cutting")
+	var rush_grow: float = NatureState.RUSH_GROW_TIME
+	var rush_cell := Vector2i(24, 8)
+	_check("contenido: el esqueje planta juncos", rush_item != null and rush_cutting != null and rush_cutting.plants_tree == NatureState.RUSH)
+	_check("junco: se pone en casilla libre y bloquea", island.add_rush(rush_cell) and not island.can_place(crusher, rush_cell)
+			and not island.add_rush(rush_cell) and not island.can_plant(rush_cell))
+	_check("junco: ni árbol, ni esparto, ni tocón", island.nature[rush_cell].is_rush() and not island.nature[rush_cell].is_esparto()
+			and not island.nature[rush_cell].is_mature_tree() and not island.nature[rush_cell].is_stump()
+			and island.harvest_esparto(rush_cell, true).is_empty() and island.chop_tree(rush_cell, true).is_empty())
+	var rush_gain: Dictionary[ItemData, int] = island.harvest_rush(rush_cell, true)
+	_check("junco a mano: 2 haces y 1 esqueje", rush_gain.get(rush_item, 0) == 2 and rush_gain.get(rush_cutting, 0) == 1 and rush_gain.size() == 2)
+	_check("queda el rebrote, que no se cosecha", island.nature[rush_cell].is_rush() and not island.nature[rush_cell].is_ripe_rush()
+			and island.harvest_rush(rush_cell, true).is_empty())
+	Simulation.advance(rush_grow - 1.0)
+	_check("un segundo antes: aún rebrote", not island.nature[rush_cell].is_ripe_rush())
+	Simulation.advance(1.0)
+	_check("%d s: maduro otra vez" % int(rush_grow), island.nature[rush_cell].is_ripe_rush())
+	_check("sin esqueje: solo 2 haces", _only(island.harvest_rush(rush_cell, false), rush_item, 2))
+	_check("arrancar el rebrote: 1 haz y casilla libre", _only(island.uproot_rush(rush_cell), rush_item, 1)
+			and island.can_place(crusher, rush_cell) and island.rush_count() == 0)
+	_check("sin plano, el esqueje no se planta en cualquier suelo", not island.can_plant_species(Vector2i(28, 8), NatureState.RUSH)
+			and island.can_plant_species(Vector2i(28, 8), NatureState.ESPARTO))
+	island.add_rush(Vector2i(26, 8))
+	island.add_rush(Vector2i(28, 8), NatureState.Stage.STUMP)
+	Simulation.advance(20.0)   # rebrote a medio crecer, para el guardado
+	_check("junco: dos matas", island.rush_count() == 2)
+	# Las matas de esparto para el guardado van las últimas: las esperas de arriba las habrían madurado.
 	island.add_esparto(Vector2i(18, 8))
 	island.add_esparto(Vector2i(20, 8), NatureState.Stage.STUMP)
 	Simulation.advance(30.0)   # rebrote a medio crecer, para el guardado
@@ -150,6 +180,11 @@ func _ready() -> void:
 	_check("cargada: el esparto maduro y el rebrote con su tiempo", ripe_copy != null and ripe_copy.is_ripe_esparto()
 			and sprout_copy != null and sprout_copy.is_esparto() and not sprout_copy.is_ripe_esparto()
 			and is_equal_approx(sprout_copy.timer, island.nature[Vector2i(20, 8)].timer) and sprout_copy.timer > 0.0)
+	var rush_ripe_copy: NatureState = restored.nature.get(Vector2i(26, 8), null)
+	var rush_sprout_copy: NatureState = restored.nature.get(Vector2i(28, 8), null)
+	_check("cargada: el junco maduro y el rebrote con su tiempo", rush_ripe_copy != null and rush_ripe_copy.is_ripe_rush()
+			and rush_sprout_copy != null and rush_sprout_copy.is_rush() and not rush_sprout_copy.is_ripe_rush()
+			and is_equal_approx(rush_sprout_copy.timer, island.nature[Vector2i(28, 8)].timer) and rush_sprout_copy.timer > 0.0)
 	# Partida de antes de C1.9 (sin especie): sale con la regla de los salvajes.
 	var old_data: Dictionary = JSON.parse_string(JSON.stringify(island.to_data()))
 	for entry: Dictionary in old_data["nature"]:

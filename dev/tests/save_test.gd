@@ -49,6 +49,32 @@ func _ready() -> void:
 	_check("versión futura → LOAD_TOO_NEW", SaveSystem.load_game(TEST_PATH) == "LOAD_TOO_NEW")
 	_check("estado intacto", WorldState.player_inventory.get_total(wood) == 30)
 
+	# 6) Módulos de la mochila (sesión 40): se guardan con las casillas y una partida nueva vuelve a 1.
+	WorldState.reset()
+	var levels: Array[RecipeData] = Content.find_recipe(&"make_backpack_module").upgrade_levels
+	var fabric: ItemData = Content.find_item(&"fabric")
+	var iron: ItemData = Content.find_item(&"iron_ingot")
+	_check("contenido: 3 niveles de módulo", levels.size() == 3)
+	_check("empieza con 1 módulo; el 2.º pide tejido", WorldState.backpack_modules() == 1
+			and WorldState.backpack_module_cost(levels).get(fabric, 0) == 4)
+	_check("mejora: 2 módulos y 8 casillas más; el 3.º pide más tejido", WorldState.add_backpack_module()
+			and WorldState.backpack_modules() == 2 and inventory_ref.get_slot_count() == WorldState.HOTBAR_SLOTS + 16
+			and WorldState.backpack_module_cost(levels).get(fabric, 0) == 8)
+	inventory_ref.slots[WorldState.HOTBAR_SLOTS + 12] = ItemStack.new(wood, 7)   # algo en el módulo nuevo
+	_check("guardar con 2 módulos", SaveSystem.save_game(TEST_PATH) == "SAVE_DONE")
+	WorldState.reset()
+	_check("partida nueva: 1 módulo", WorldState.backpack_modules() == 1)
+	_check("cargar: 2 módulos y lo del nuevo", SaveSystem.load_game(TEST_PATH) == "LOAD_DONE"
+			and WorldState.backpack_modules() == 2 and WorldState.player_inventory.get_total(wood) == 7)
+	WorldState.add_backpack_module()
+	_check("el 4.º pide hierro", WorldState.backpack_module_cost(levels).get(iron, 0) == 6)
+	WorldState.add_backpack_module()
+	_check("el 5.º aún no tiene coste", WorldState.backpack_module_cost(levels).is_empty())
+	for i: int in 2:
+		WorldState.add_backpack_module()
+	_check("como mucho 6 módulos", WorldState.backpack_modules() == WorldState.MAX_BACKPACK_MODULES
+			and not WorldState.add_backpack_module())
+
 	_delete_test_files()
 	WorldState.reset()
 	if _failures == 0:

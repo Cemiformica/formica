@@ -10,3 +10,13 @@ extends Resource
 @export var outputs: Dictionary[ItemData, int] = {}
 ## Duración de un ciclo, en segundos.
 @export var duration: float = 3.0
+## Mejora en lugar de producto (sesión 40, D-117, D-204): `&"backpack_module"` añade un módulo a la mochila del jugador al
+## fabricarla en el banco. Vacío = receta normal.
+@export var upgrade: StringName = &""
+## Coste de cada nivel de la mejora (sesión 40, César: «cada nivel más caro» y con componentes más difíciles): el primero
+## es el del 2.º módulo, el segundo el del 3.º… Solo se usan sus `inputs`. Un nivel sin coste aún no se puede hacer
+## (llegará con los componentes de las islas siguientes).
+@export var upgrade_levels: Array[RecipeData] = []
+## Nombre e icono de la tarjeta del banco cuando la receta no da ningún ítem (las mejoras).
+@export var name_key: String = ""
+@export var icon: Texture2D

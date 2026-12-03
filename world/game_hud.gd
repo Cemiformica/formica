@@ -48,6 +48,9 @@ func _ready() -> void:
 	add_child(ambient)
 	ambient.setup(player, WorldState.get_island(player.build_controller.island_id), music)
 	add_child(PickupFeed.new())
+	var flare := SunFlare.new()   # destellos de lente al mirar el sol (sesión 40)
+	flare.player = player
+	add_child(flare)
 	add_child(BlueprintToast.new())   # «Plano aprendido» al reparar (sesión 30)
 	_add_crosshair_and_toast()
 	SaveSystem.notification_requested.connect(_show_toast)

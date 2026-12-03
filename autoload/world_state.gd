@@ -16,6 +16,8 @@ signal blueprint_learned(building_id: StringName)
 const HOTBAR_SLOTS: int = 10
 const BACKPACK_MODULE_SLOTS: int = 8
 const START_BACKPACK_MODULES: int = 1
+## Módulos que caben en el panal de la mochila (D-146): los 6 de alrededor del emblema.
+const MAX_BACKPACK_MODULES: int = 6
 
 ## Inventario del jugador: casillas 0–9, la barra; desde la 10, la mochila. Al cargar se rellena el MISMO
 ## objeto, así que las referencias siguen valiendo.
@@ -99,8 +101,38 @@ func _learn_from_repaired_sites() -> void:
 					learn_blueprint(building_id, true)
 
 
+## Módulos que tiene ahora la mochila del jugador.
+func backpack_modules() -> int:
+	@warning_ignore("integer_division")
+	return (player_inventory.get_slot_count() - HOTBAR_SLOTS) / BACKPACK_MODULE_SLOTS
+
+
+## Casillas del inventario del jugador con `modules` módulos (más la barra).
+static func slots_for_modules(modules: int) -> int:
+	return HOTBAR_SLOTS + clampi(modules, START_BACKPACK_MODULES, MAX_BACKPACK_MODULES) * BACKPACK_MODULE_SLOTS
+
+
+## Coste del siguiente módulo (sesión 40, César: cada nivel más caro y con componentes de una etapa más avanzada): el
+## nivel que toca de `levels` (`RecipeData.upgrade_levels`; el primero es el del 2.º módulo). Vacío si ese nivel aún no
+## tiene coste o la mochila está completa. Cantidades provisionales hasta C10.
+func backpack_module_cost(levels: Array[RecipeData]) -> Dictionary[ItemData, int]:
+	var index: int = backpack_modules() - START_BACKPACK_MODULES
+	if backpack_modules() >= MAX_BACKPACK_MODULES or index < 0 or index >= levels.size() or levels[index] == null:
+		return {}
+	return levels[index].inputs
+
+
+## Añade un módulo (8 casillas) a la mochila. Devuelve false si ya está completa.
+func add_backpack_module() -> bool:
+	if backpack_modules() >= MAX_BACKPACK_MODULES:
+		return false
+	player_inventory.resize_slots(slots_for_modules(backpack_modules() + 1))
+	return true
+
+
 ## Partida nueva: todo vacío.
 func reset() -> void:
+	player_inventory.resize_slots(slots_for_modules(START_BACKPACK_MODULES))
 	player_inventory.load_data([])
 	current_island = &""
 	player_position = Vector3.ZERO
@@ -147,6 +179,10 @@ func load_data(data: Dictionary) -> void:
 		player_position = Vector3.ZERO
 	player_rotation_y = float(player.get("rot_y", 0.0))
 	var inventory_data: Variant = player.get("inventory", [])
+	# Los módulos de la mochila no se guardan aparte: salen del número de casillas guardadas (sesión 40).
+	var saved_slots: int = (inventory_data as Array).size() if inventory_data is Array else 0
+	var saved_modules: int = ceili(float(saved_slots - HOTBAR_SLOTS) / float(BACKPACK_MODULE_SLOTS))
+	player_inventory.resize_slots(slots_for_modules(saved_modules))
 	player_inventory.load_data(inventory_data if inventory_data is Array else [])
 	build_bars_ids.clear()
 	var bars_data: Variant = player.get("build_bars", [])

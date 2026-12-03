@@ -14,6 +14,8 @@ var _inventory: Inventory
 var _section: UiSection
 var _rows: VBoxContainer
 var _compact: bool = false
+## Módulos con los que se hicieron las filas: si cambian (mejora del banco, sesión 40), se rehacen.
+var _built_modules: int = 0
 
 
 func _init(p_compact: bool = false) -> void:
@@ -29,6 +31,12 @@ func _ready() -> void:
 	_rows.add_theme_constant_override("separation", 9)
 	add_child(_rows)
 	rebuild()
+	_inventory.changed.connect(_on_inventory_changed)
+
+
+func _on_inventory_changed() -> void:
+	if module_count() != _built_modules:
+		rebuild()
 
 
 ## Módulos de la mochila que se tienen ahora.
@@ -42,6 +50,7 @@ func rebuild() -> void:
 	for child: Node in _rows.get_children():
 		child.queue_free()
 	var modules: int = module_count()
+	_built_modules = modules
 	_section.set_text(tr("INVENTORY_BACKPACK_ONE") if modules == 1 else tr("INVENTORY_BACKPACK_MANY") % modules)
 	for m: int in modules:
 		var row := HBoxContainer.new()

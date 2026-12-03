@@ -11,13 +11,18 @@ extends RefCounted
 ## Mata de esparto (sesión 32, D-184): dos fases, REBROTE (`Stage.STUMP`) y MADURA (`Stage.MATURE`, con espigas).
 ## El rebrote madura en `ESPARTO_GROW_TIME`. Cosecharla (E o mordedora a mano, o el talador) deja el rebrote; arrancarla
 ## con la barrena libera la casilla. La semilla de esparto planta un rebrote.
+##
+## Mata de juncos (sesión 40, D-328): igual que el esparto (rebrote y madura, `RUSH_GROW_TIME`), pero crece junto al agua
+## dulce y da haces de junco y esquejes. Los juncos del río y del lago del plano son estas matas.
 
-enum Kind { TREE, ROCK, STICKS, ESPARTO }   # siempre al final, para que las partidas guardadas sigan valiendo
+enum Kind { TREE, ROCK, STICKS, ESPARTO, RUSH }   # siempre al final, para que las partidas guardadas sigan valiendo
 ## Especies de árbol (C1.9, César): cada una da su semilla y se dibuja con su modelo.
 const OAK: StringName = &"oak"
 const PINE: StringName = &"pine"
 ## Lo que planta la semilla de esparto (`ItemData.plants_tree`); no es una especie de árbol.
 const ESPARTO: StringName = &"esparto"
+## Lo que planta el esqueje de junco (`ItemData.plants_tree`); tampoco es una especie de árbol.
+const RUSH: StringName = &"rush"
 ## Semilla que da cada especie al talarla a mano (y que la planta).
 const SEED_ITEMS: Dictionary[StringName, StringName] = {OAK: &"acorn", PINE: &"pine_cone"}
 ## Árboles salvajes: uno de cada PINE_EVERY es pino, según su casilla (la misma regla que antes, así las
@@ -30,6 +35,8 @@ enum Stage { STUMP, SPROUT, YOUNG, MATURE }
 const STAGE_TIME: float = 60.0
 ## Segundos que tarda el rebrote de esparto en madurar (César, sesión 32: 120 s para probar).
 const ESPARTO_GROW_TIME: float = 120.0
+## Segundos que tarda el rebrote de junco en madurar (como el esparto, para probar; D-328).
+const RUSH_GROW_TIME: float = 120.0
 ## Talar a mano (D-090, César): golpes de E que hacen falta y segundos mínimos entre golpe y golpe.
 ## La herramienta necesaria llegará con las herramientas (fase C).
 const CHOP_HITS: int = 4
@@ -87,9 +94,34 @@ func is_ripe_esparto() -> bool:
 	return kind == Kind.ESPARTO and stage == Stage.MATURE
 
 
-## Segundos que dura la fase actual hasta la siguiente (los árboles y el esparto crecen a ritmos distintos).
+## ¿Es una mata de juncos (madura o rebrote)?
+func is_rush() -> bool:
+	return kind == Kind.RUSH
+
+
+## ¿Es una mata de juncos madura (se puede cosechar)?
+func is_ripe_rush() -> bool:
+	return kind == Kind.RUSH and stage == Stage.MATURE
+
+
+## ¿Es una mata (esparto o junco), que solo tiene rebrote y madura?
+func is_mat() -> bool:
+	return kind == Kind.ESPARTO or kind == Kind.RUSH
+
+
+## ¿Es una mata madura (esparto o junco)?
+func is_ripe_mat() -> bool:
+	return is_mat() and stage == Stage.MATURE
+
+
+## Segundos que dura la fase actual hasta la siguiente (los árboles, el esparto y el junco crecen a ritmos distintos).
 func stage_time() -> float:
-	return ESPARTO_GROW_TIME if kind == Kind.ESPARTO else STAGE_TIME
+	match kind:
+		Kind.ESPARTO:
+			return ESPARTO_GROW_TIME
+		Kind.RUSH:
+			return RUSH_GROW_TIME
+	return STAGE_TIME
 
 
 ## ¿Es un tocón (se puede arrancar)?
@@ -99,14 +131,14 @@ func is_stump() -> bool:
 
 ## Avanza `dt` segundos. Devuelve true si ha cambiado de fase (la vista se redibuja).
 func grow(dt: float) -> bool:
-	if (kind != Kind.TREE and kind != Kind.ESPARTO) or stage == Stage.MATURE:
+	if (kind != Kind.TREE and not is_mat()) or stage == Stage.MATURE:
 		return false
 	timer += dt
 	if timer + 0.0001 < stage_time():
 		return false
 	timer = 0.0
-	# El esparto pasa del rebrote a madura de una vez; el árbol, fase a fase.
-	stage = Stage.MATURE if kind == Kind.ESPARTO else (stage + 1) as Stage
+	# Las matas pasan del rebrote a madura de una vez; el árbol, fase a fase.
+	stage = Stage.MATURE if is_mat() else (stage + 1) as Stage
 	return true
 
 

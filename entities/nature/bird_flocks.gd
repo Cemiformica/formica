@@ -19,8 +19,10 @@ var spawn_interval: Vector2 = Vector2(30.0, 90.0)
 var first_spawn: Vector2 = Vector2(6.0, 15.0)
 ## Cuántas a la vez como mucho.
 var max_flocks: int = 2
-var distance: Vector2 = Vector2(130.0, 240.0)
-var altitude: Vector2 = Vector2(30.0, 70.0)
+## Sesión 40 (César: la nube de estorninos se veía demasiado cerca y oscura): más lejos y más alto (antes 130–240 m y
+## 30–70 m); el color, más claro y con más neblina en el shader.
+var distance: Vector2 = Vector2(210.0, 340.0)
+var altitude: Vector2 = Vector2(45.0, 90.0)
 ## Trozo del horizonte que recorren (grados vistos desde la isla) y cuánto tardan (s).
 var sweep_degrees: Vector2 = Vector2(50.0, 110.0)
 var duration: Vector2 = Vector2(55.0, 95.0)

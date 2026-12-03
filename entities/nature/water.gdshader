@@ -5,6 +5,15 @@
 // se desliza, ondas suaves y, en el río, líneas de corriente.
 // UV = velocidad de la corriente en ese punto (m/s, x y z del mundo), que pasa suave de una casilla a otra
 // (ver `TerrainView._build_water()`). Todo lo demás se dibuja en coordenadas del mundo: sin cortes entre casillas.
+// UV2.x (sesión 40): **rápidos** del cauce de la cascada, de 0 (agua del lago) a 1 (el filo). El agua se enturbia, se
+// vuelve opaca y se llena de espuma que corre hacia la caída: así no se ve lo de debajo ni el dorso de la cortina
+// (César: el cauce, muy claro, dejaba ver la cara interior de la cascada).
+// UV2.y (sesión 40): **la caída de la cascada**, metros recorridos desde el filo (0 en el agua normal). La lámina que cae
+// es parte de esta misma malla (`TerrainView._add_fall_sheet`): sin hondura ni orilla, con franjas que bajan deprisa,
+// cada vez más blanca y opaca, y la normal de la curva para la luz. Así el lago y la cascada no tienen costura.
+// `impact_zone` (sesión 40): **espuma del pie de la cascada** dibujada en esta agua (xy: centro de la línea de caída en el
+// mundo, x y z; z: media anchura; w: alcance; 0 = no hay), que nace densa donde cae y se rompe en manchas al alejarse, y
+// el agua de debajo del chorro hierve. Lo pone `TerrainView` al construir la cascada.
 // Dónde tocar: los colores y los valores de abajo.
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled, specular_schlick_ggx;
@@ -55,6 +64,22 @@ uniform float foam_breath = 0.05;
 uniform float foam_reach = 0.35;
 // Cuánto se nota la corriente en las líneas (más es más rápido) y cada cuánto se reinicia el dibujo (s).
 uniform float flow_visual = 1.6;
+// Rápidos (UV2.x): color del agua revuelta, cuánto tapa en el filo y cuánta espuma llega a tener.
+uniform vec3 rapids_color : source_color = vec3(0.6, 0.84, 0.82);
+uniform float rapids_opacity : hint_range(0.0, 1.0) = 0.96;
+uniform float rapids_foam : hint_range(0.0, 1.0) = 0.85;
+// Caída (UV2.y): velocidad de las franjas (m/s), cuánto tarda en pasar de rápidos a caída (m) y su opacidad.
+uniform float fall_speed = 3.2;
+// Pie de la cascada: zona (ver arriba), sentido de la caída (x, z) y lo que hierve el agua debajo del chorro (m).
+uniform vec4 impact_zone = vec4(0.0);
+uniform vec2 impact_dir = vec2(0.0, 1.0);
+uniform float impact_boil = 0.07;
+uniform float fall_blend = 0.6;
+// Segunda versión (César: desde el lago parecía un panel de cristal): opaca enseguida y más blanca al caer, y los lados
+// deshilachados (COLOR.r: distancia al lado / 2 m), que se abren más cuanto más cae.
+uniform float fall_alpha : hint_range(0.0, 1.0) = 1.0;
+uniform vec3 fall_color : source_color = vec3(0.62, 0.88, 0.88);
+uniform float fall_side_fray = 0.45;
 uniform float flow_cycle = 3.0;
 // Ondas: cuánto mueven la luz.
 uniform float wave_strength = 0.18;
@@ -158,6 +183,20 @@ float waves(vec2 p, float scale, float seed) {
 	return value_noise(p * scale + vec2(TIME * 0.2, TIME * 0.17) * (seed > 0.0 ? vec2(0.0, 1.0) : vec2(1.0, 0.0)) + seed);
 }
 
+// Lo cerca que está `p` (x, z del mundo) de la línea de caída de la cascada: 1 justo debajo, 0 a `impact_zone.w` (detrás
+// del chorro llega menos). 0 si no hay cascada.
+float impact_amount(vec2 p) {
+	if (impact_zone.w <= 0.0) {
+		return 0.0;
+	}
+	vec2 side = vec2(-impact_dir.y, impact_dir.x);
+	vec2 rel = p - impact_zone.xy;
+	float across = max(abs(dot(rel, side)) - impact_zone.z, 0.0);
+	float ahead = dot(rel, impact_dir);
+	float dist = length(vec2(across, ahead > 0.0 ? ahead : -ahead * 2.5));
+	return 1.0 - smoothstep(0.0, impact_zone.w, dist);
+}
+
 void vertex() {
 	vec3 start = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	rest_pos = start;
@@ -168,10 +207,17 @@ void vertex() {
 	waves_at(start.xz, water_time, disp, unused_normal);
 	// La malla del agua no se gira ni se escala: el desplazamiento del mundo vale en su espacio.
 	VERTEX += disp * wave_amount;
+	// Debajo del chorro de la cascada, el agua hierve: olas pequeñas y rápidas.
+	float boil = impact_amount(start.xz);
+	if (boil > 0.0) {
+		VERTEX.y += (value_noise(start.xz * 2.2 + vec2(TIME * 3.1, -TIME * 2.3)) - 0.5) * 2.0 * impact_boil * boil * boil;
+	}
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
+	vec3 mesh_normal = NORMAL;   // la de la malla: en la caída, la de la curva
+	float falling = smoothstep(0.0, fall_blend, UV2.y);
 	vec2 p = world_pos.xz;
 	vec2 flow = UV * flow_visual;
 	float speed = length(flow);
@@ -198,6 +244,9 @@ void fragment() {
 		thickness = foam_width * 3.0;
 	}
 	float deep = smoothstep(0.0, deep_distance, thickness);
+	if (falling > 0.0) {
+		thickness = mix(thickness, 3.0, falling);   // cayendo no hay fondo ni orilla debajo
+	}
 	if (COLOR.g > 0.5 && thickness > shore_max_depth) {
 		discard;
 	}
@@ -237,6 +286,38 @@ void fragment() {
 		color = mix(color, foam_color, s * (natural ? 0.25 : 0.4) * smoothstep(0.0, 0.4, speed) * near);
 	}
 
+	// Rápidos del cauce de la cascada (UV2.x): el agua se enturbia y se llena de espuma que corre a la velocidad de la
+	// corriente, cada vez más hacia el filo. Rayas alargadas en el sentido de la corriente y grumos que hierven.
+	float rapids = UV2.x;
+	if (rapids > 0.001) {
+		vec2 side = vec2(-dir.y, dir.x);
+		vec2 ra = vec2(dot(pa, side) * 2.2, dot(pa, dir) * 0.6);
+		vec2 rb = vec2(dot(pb, side) * 2.2, dot(pb, dir) * 0.6);
+		float stripes = mix(value_noise(ra * 2.0), value_noise(rb * 2.0), blend);
+		float boil = value_noise(p * 3.5 + vec2(TIME * 0.9, -TIME * 0.7)) * 0.5 + value_noise(p * 7.0 - vec2(TIME * 1.4, TIME * 0.5)) * 0.5;
+		float white = max(stripes, boil * 0.9);
+		float churn = smoothstep(0.72 - 0.4 * rapids, 0.95 - 0.3 * rapids, white) * rapids_foam * smoothstep(0.0, 0.5, rapids);
+		color = mix(color, rapids_color, smoothstep(0.0, 0.6, rapids) * 0.7);
+		color = mix(color, foam_color, churn);
+		alpha = mix(alpha, rapids_opacity, smoothstep(0.0, 0.7, rapids));
+		alpha = mix(alpha, 0.98, churn);
+	}
+
+	// Espuma del pie de la cascada: densa donde cae y, al alejarse, manchas que se rompen y se van con el agua.
+	float impact = impact_amount(p);
+	if (impact > 0.0) {
+		vec2 side = vec2(-impact_dir.y, impact_dir.x);
+		vec2 rel = p - impact_zone.xy;
+		float out_dist = (1.0 - impact) * impact_zone.w;
+		float n1 = value_noise(vec2(dot(rel, side) * 1.8, out_dist * 2.4 - TIME * 1.7));
+		float n2 = value_noise(p * 3.2 + vec2(TIME * 0.6, -TIME * 0.9) + 13.0);
+		float n = n1 * 0.6 + n2 * 0.4;
+		float impact_foam = smoothstep(0.78 - 0.7 * impact, 0.95 - 0.55 * impact, n);
+		impact_foam = max(impact_foam, smoothstep(0.82, 0.97, impact));   // justo debajo, toda blanca
+		color = mix(color, foam_color, impact_foam);
+		alpha = mix(alpha, 0.97, impact_foam);
+	}
+
 	// Espuma de la orilla: una franja que respira, con el borde roto.
 	// Hondura máxima de la espuma: la de siempre desde arriba; con la vista rasante, la que da `foam_reach` en horizontal
 	// (hondura = alcance × tangente de la elevación de la mirada), para que no se estire en rayas.
@@ -252,6 +333,25 @@ void fragment() {
 	float foam = natural ? smoothstep(0.35, 0.6, foam_shape) * 0.85 : step(0.45, foam_shape);
 	color = mix(color, foam_color, foam);
 	alpha = mix(alpha, 0.95, foam);
+
+	// La caída: franjas alargadas que bajan (dos capas a distinta velocidad), más blanca y opaca cuanto más cae.
+	if (falling > 0.0) {
+		vec2 side = vec2(-dir.y, dir.x);
+		float across = dot(p, side);
+		float drop = UV2.y;
+		float a = value_noise(vec2(across * 3.0, (drop - TIME * fall_speed) * 0.5));
+		float b = value_noise(vec2(across * 5.0 + 11.0, (drop - TIME * fall_speed * 1.35) * 0.8));
+		float stripe = smoothstep(0.45, 0.7, max(a, b));
+		vec3 fall_tint = mix(fall_color, foam_color, stripe * 0.8);
+		fall_tint = mix(fall_tint, foam_color, smoothstep(0.5, 3.0, drop) * 0.7);
+		color = mix(color, fall_tint, falling);
+		// Lados: se deshilachan con un ruido que baja con el agua, más abiertos cuanto más cae.
+		float side_m = COLOR.r * 2.0;
+		float fray = value_noise(vec2(across * 4.0, (drop - TIME * fall_speed) * 0.7) + 31.0);
+		float edge_keep = smoothstep(0.0, 0.05 + fray * fall_side_fray * smoothstep(0.0, 2.0, drop) + 0.08, side_m);
+		alpha = mix(alpha, fall_alpha * edge_keep, falling);
+		NORMAL = normalize(mix(NORMAL, mesh_normal, falling));
+	}
 
 	// Refracción (C9): lo que hay detrás se ve torcido por dos capas de ondas que se mueven en sentidos opuestos, y se
 	// tiñe con el color del agua según la hondura. Antes esto lo hacía la transparencia; ahora se mezcla a mano para
@@ -305,7 +405,7 @@ void fragment() {
 	ALBEDO = color * alpha;
 	EMISSION = behind * (1.0 - alpha);
 	// Vista desde abajo (sesión 37, al bucear): la superficie deja ver el cielo, ondulado y teñido de agua, sin espuma.
-	if (!FRONT_FACING) {
+	if (!FRONT_FACING && falling < 0.5) {
 		ALBEDO = vec3(0.0);
 		EMISSION = mix(behind, vec3(0.45, 0.82, 0.86), 0.35);
 	}

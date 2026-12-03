@@ -8,8 +8,22 @@ var _window: UiWindow
 var _backpack: PlayerInventoryPanel
 var _honeycomb: UiModuleHoneycomb
 
+## La ventana en pantalla, para que la barra sepa si el inventario está abierto (sesión 40).
+static var _instance: InventoryWindow = null
+
+
+## El inventario (Tab) está abierto: la barra enciende en ámbar su recordatorio de Tab.
+static func is_shown() -> bool:
+	return _instance != null and is_instance_valid(_instance) and WindowManager.is_showing(_instance._window)
+
+
+func _exit_tree() -> void:
+	if _instance == self:
+		_instance = null
+
 
 func _ready() -> void:
+	_instance = self
 	layer = 5
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)

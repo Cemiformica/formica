@@ -1,0 +1,54 @@
+[gd_resource type="Resource" script_class="RecipeData" format=3]
+
+[ext_resource type="Script" path="res://core/content/recipe_data.gd" id="1_recipe"]
+[ext_resource type="Script" path="res://core/content/item_data.gd" id="2_itemscript"]
+[ext_resource type="Resource" path="res://content/items/fabric.tres" id="3_fabric"]
+[ext_resource type="Resource" path="res://content/items/rope.tres" id="4_rope"]
+[ext_resource type="Resource" path="res://content/items/plank.tres" id="5_plank"]
+[ext_resource type="Texture2D" path="res://assets/textures/icons/backpack_module.png" id="6_icon"]
+[ext_resource type="Resource" path="res://content/items/copper_coil.tres" id="7_coil"]
+[ext_resource type="Resource" path="res://content/items/copper_ingot.tres" id="8_copper"]
+[ext_resource type="Resource" path="res://content/items/iron_ingot.tres" id="9_iron"]
+[ext_resource type="Resource" path="res://content/items/solar_cell.tres" id="10_cell"]
+
+[sub_resource type="Resource" id="Resource_module_2"]
+script = ExtResource("1_recipe")
+id = &"backpack_module_2"
+inputs = Dictionary[ExtResource("2_itemscript"), int]({
+ExtResource("3_fabric"): 4,
+ExtResource("4_rope"): 4,
+ExtResource("5_plank"): 4
+})
+
+[sub_resource type="Resource" id="Resource_module_3"]
+script = ExtResource("1_recipe")
+id = &"backpack_module_3"
+inputs = Dictionary[ExtResource("2_itemscript"), int]({
+ExtResource("3_fabric"): 8,
+ExtResource("7_coil"): 4,
+ExtResource("8_copper"): 6
+})
+
+[sub_resource type="Resource" id="Resource_module_4"]
+script = ExtResource("1_recipe")
+id = &"backpack_module_4"
+inputs = Dictionary[ExtResource("2_itemscript"), int]({
+ExtResource("3_fabric"): 12,
+ExtResource("9_iron"): 6,
+ExtResource("10_cell"): 4
+})
+
+[resource]
+script = ExtResource("1_recipe")
+id = &"make_backpack_module"
+inputs = Dictionary[ExtResource("2_itemscript"), int]({
+ExtResource("3_fabric"): 4,
+ExtResource("4_rope"): 4,
+ExtResource("5_plank"): 4
+})
+outputs = Dictionary[ExtResource("2_itemscript"), int]({})
+duration = 3.0
+upgrade = &"backpack_module"
+upgrade_levels = Array[ExtResource("1_recipe")]([SubResource("Resource_module_2"), SubResource("Resource_module_3"), SubResource("Resource_module_4")])
+name_key = "RECIPE_BACKPACK_MODULE"
+icon = ExtResource("6_icon")

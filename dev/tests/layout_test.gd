@@ -258,8 +258,31 @@ func _ready() -> void:
 			plant_kinds[kind] = plant_kinds.get(kind, 0) + 1
 			plants_ok = plants_ok and alba.is_land(cell) and not alba.can_build(cell) and not alba.is_path(cell) \
 					and alba.ground(cell) != IslandLayout.Ground.BEACH and not alba.has_debris(cell)
-		_check("Isla Alba: helechos, arbustos y juncos fuera de lo construible (%d)" % alba.plants.size(),
-				plants_ok and plant_kinds.has("fern") and plant_kinds.has("bush") and plant_kinds.has("reeds"))
+		_check("Isla Alba: helechos y arbustos fuera de lo construible (%d)" % alba.plants.size(),
+				plants_ok and plant_kinds.has("fern") and plant_kinds.has("bush") and not plant_kinds.has("reeds"))
+		# Juncos (sesión 40): matas de verdad junto al agua dulce, también fuera de lo construible.
+		var reeds_ok: bool = alba.reed_cells.size() > 20
+		for reed_cell: Vector2i in alba.reed_cells:
+			reeds_ok = reeds_ok and alba.is_land(reed_cell) and not alba.can_build(reed_cell) and not alba.is_path(reed_cell) \
+					and alba.is_near_fresh_water(reed_cell, 1) and not alba.has_debris(reed_cell)
+		_check("Isla Alba: matas de juncos junto al agua dulce, fuera de lo construible (%d)" % alba.reed_cells.size(), reeds_ok)
+		# Cauce de la cascada (sesión 40): hondo como el lago, con orillas a los lados justo sobre el agua.
+		var fall_top: float = alba.fall_water_height()
+		var fall_deep: bool = false
+		var fall_banks: int = 0
+		var fall_cells: Array[Vector2i] = []
+		for fy: int in alba.size.y:
+			for fx: int in alba.size.x:
+				if alba.ground(Vector2i(fx, fy)) == IslandLayout.Ground.FALL:
+					fall_cells.append(Vector2i(fx, fy))
+		for fall_cell: Vector2i in fall_cells:
+			for corner: Vector2i in [fall_cell, fall_cell + Vector2i(1, 0), fall_cell + Vector2i(0, 1), fall_cell + Vector2i(1, 1)]:
+				var corner_y: float = alba.corner_height(corner.x, corner.y)
+				fall_deep = fall_deep or corner_y < fall_top - 0.5
+				if is_equal_approx(corner_y, fall_top + IslandLayout.SHORE_ABOVE_WATER):
+					fall_banks += 1
+		_check("Isla Alba: el cauce de la cascada, hondo y con orillas (%d esquinas de orilla)" % fall_banks,
+				fall_top > -INF and fall_deep and fall_banks >= 4)
 		_check("Isla Alba: un solo peñasco del emblema, en sus 4 casillas K", carved == 1
 				and alba.cells_of(IslandLayout.CARVED_CHAR).size() == 4)
 		_check("Isla Alba: rocas repartidas (%d peñascos, %d medianas sueltas, %d grupitos de guijarros)" % [big, mediums, pebbles],
@@ -300,7 +323,8 @@ func _ready() -> void:
 		for cell: Vector2i in alba.cells_of("T") + alba.cells_of("t"):
 			if not alba.is_steep(cell):
 				expected += 1
-		_check("Isla Alba: un árbol por cada T y cada t que no sea empinada", planted == expected and isle.nature.size() == expected)
+		_check("Isla Alba: un árbol por cada T y cada t que no sea empinada", planted == expected
+				and isle.nature.size() - isle.rush_count() == expected)   # más las matas de juncos (sesión 40)
 		_check("Isla Alba: las arboledas, enteras (están en llano)", alba.cells_of("T").all(func(c: Vector2i) -> bool: return not alba.is_steep(c)))
 		var m_corner: Vector2i = alba.cells_of("M")[0]
 		_check("Isla Alba: una sola veta de malaquita, en su sitio", isle.veins.size() == 1 and isle.veins.has(m_corner)

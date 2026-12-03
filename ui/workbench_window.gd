@@ -12,6 +12,9 @@ extends CanvasLayer
 ## Herramienta = el producto se coge en puño (`ItemData.HeldGrip.FIST`); lo demás, componente.
 ## Cada pulsación de Fabricar suena una vez (sesión 28, César): un golpe corto que se puede solapar si se pulsa
 ## muy deprisa, con un poco de variación de tono para que no canse.
+## Mejoras (sesión 40): una receta con `upgrade` (el módulo de mochila) no da ítems; su tarjeta usa el nombre y el icono
+## de la receta, se hace de una en una, cada módulo tiene su coste (`RecipeData.upgrade_levels`) y al fabricarla añade
+## 8 casillas a la mochila. Un nivel sin coste sale bloqueado.
 
 const CARD_SIZE: Vector2 = Vector2(132, 124)
 const CARD_ICON: float = 64.0
@@ -213,7 +216,7 @@ func _show_tab(tab: Tab) -> void:
 	_cards.clear()
 	for recipe: RecipeData in _shown:
 		var card := UiCard.new(CARD_SIZE, CARD_ICON)
-		card.set_content(_product(recipe).icon if _product(recipe) != null else null, _recipe_name(recipe))
+		card.set_content(_recipe_icon(recipe), _recipe_name(recipe))
 		card.pressed.connect(_select.bind(recipe))
 		_grid.add_child(card)
 		_cards.append(card)
@@ -231,14 +234,14 @@ func _select(recipe: RecipeData) -> void:
 
 
 func _change_amount(step: int) -> void:
-	_amount = clampi(_amount + step, 1, MAX_AMOUNT)
+	_amount = clampi(_amount + step, 1, 1 if _is_upgrade(_selected) else MAX_AMOUNT)
 	_refresh()
 
 
 ## Máx: todas las que se pueden hacer con lo que llevas (al menos 1).
 func _set_max_amount() -> void:
 	if _selected != null:
-		_amount = clampi(_craftable(_selected), 1, MAX_AMOUNT)
+		_amount = clampi(_craftable(_selected), 1, 1 if _is_upgrade(_selected) else MAX_AMOUNT)
 	_refresh()
 
 
@@ -249,6 +252,35 @@ func _product(recipe: RecipeData) -> ItemData:
 	return null
 
 
+## ¿Es una mejora (sin producto)?
+func _is_upgrade(recipe: RecipeData) -> bool:
+	return recipe != null and recipe.upgrade != &""
+
+
+## Lo que pide la receta ahora: el módulo de mochila, el coste de su nivel.
+func _inputs(recipe: RecipeData) -> Dictionary[ItemData, int]:
+	if recipe.upgrade == &"backpack_module":
+		return WorldState.backpack_module_cost(recipe.upgrade_levels)
+	return recipe.inputs
+
+
+## ¿Cabe otro módulo? (la mochila tiene sitio para 6)
+func _upgrade_open(recipe: RecipeData) -> bool:
+	return recipe.upgrade != &"backpack_module" or WorldState.backpack_modules() < WorldState.MAX_BACKPACK_MODULES
+
+
+## ¿Cabe otro módulo pero su nivel aún no tiene coste? (llegará con los componentes de otras islas)
+func _upgrade_locked(recipe: RecipeData) -> bool:
+	return _upgrade_open(recipe) and _inputs(recipe).is_empty()
+
+
+func _recipe_icon(recipe: RecipeData) -> Texture2D:
+	if _is_upgrade(recipe):
+		return recipe.icon
+	var product: ItemData = _product(recipe)
+	return product.icon if product != null else null
+
+
 func _is_tool(recipe: RecipeData) -> bool:
 	var item: ItemData = _product(recipe)
 	return item != null and item.held_grip == ItemData.HeldGrip.FIST
@@ -256,6 +288,8 @@ func _is_tool(recipe: RecipeData) -> bool:
 
 ## "Bobina de cobre" (o "Bobina de cobre ×2" si la receta da más de una).
 func _recipe_name(recipe: RecipeData) -> String:
+	if _is_upgrade(recipe):
+		return tr(recipe.name_key)
 	for item: ItemData in recipe.outputs:
 		var amount: int = recipe.outputs[item]
 		return tr(item.name_key) if amount == 1 else "%s ×%d" % [tr(item.name_key), amount]
@@ -265,11 +299,14 @@ func _recipe_name(recipe: RecipeData) -> String:
 ## Cuántas veces se puede fabricar la receta con lo que lleva el jugador.
 func _craftable(recipe: RecipeData) -> int:
 	var inventory: Inventory = WorldState.player_inventory
+	if _is_upgrade(recipe) and (not _upgrade_open(recipe) or _upgrade_locked(recipe)):
+		return 0
+	var inputs: Dictionary[ItemData, int] = _inputs(recipe)
 	var times: int = 999
-	for item: ItemData in recipe.inputs:
+	for item: ItemData in inputs:
 		@warning_ignore("integer_division")
-		times = mini(times, inventory.get_total(item) / recipe.inputs[item])
-	return times
+		times = mini(times, inventory.get_total(item) / inputs[item])
+	return mini(times, 1) if _is_upgrade(recipe) else times
 
 
 ## Tarjetas (cuántas se pueden hacer), detalle de la elegida, cantidad y botón.
@@ -278,7 +315,13 @@ func _refresh() -> void:
 		return
 	for i: int in _cards.size():
 		var can: int = _craftable(_shown[i])
-		_cards[i].set_badge("×%d" % can, UiStyle.GREEN if can > 0 else UiStyle.RED)
+		if _is_upgrade(_shown[i]):
+			# El módulo que se haría («2/6»), o «6/6» en gris cuando la mochila ya está completa.
+			var open: bool = _upgrade_open(_shown[i])
+			_cards[i].set_badge("%d/%d" % [WorldState.backpack_modules() + (1 if open else 0), WorldState.MAX_BACKPACK_MODULES],
+					UiStyle.GREEN if can > 0 else (UiStyle.RED if open and not _upgrade_locked(_shown[i]) else UiStyle.SUBTLE))
+		else:
+			_cards[i].set_badge("×%d" % can, UiStyle.GREEN if can > 0 else UiStyle.RED)
 		_cards[i].set_dimmed(can == 0)
 		_cards[i].set_selected(_shown[i] == _selected)
 	var recipe: RecipeData = _selected
@@ -290,6 +333,9 @@ func _refresh() -> void:
 		_costs.show_costs({}, null)
 		_craft.disabled = true
 		_yield_label.text = ""
+		return
+	if _is_upgrade(recipe):
+		_refresh_upgrade(recipe)
 		return
 	var product: ItemData = _product(recipe)
 	var can_make: int = _craftable(recipe)
@@ -308,12 +354,42 @@ func _refresh() -> void:
 		_yield_label.text = tr("CRAFT_YIELD") % [recipe.outputs[product] * _amount, tr(product.name_key)]
 
 
+## Detalle de una mejora: el módulo que se hará («Módulo 2 de 6»), su coste de ahora y las casillas que da.
+func _refresh_upgrade(recipe: RecipeData) -> void:
+	_amount = 1
+	var open: bool = _upgrade_open(recipe)
+	var can_make: int = _craftable(recipe)
+	_detail_icon.texture = recipe.icon
+	_detail_name.text = tr(recipe.name_key)
+	_detail_kind.text = tr("CRAFT_UPGRADE")
+	var locked: bool = _upgrade_locked(recipe)
+	if not open or locked:
+		_detail_can.text = tr("CRAFT_MODULE_MAX") if not open else tr("CRAFT_MODULE_LOCKED") % (WorldState.backpack_modules() + 1)
+		_detail_can.add_theme_color_override("font_color", UiStyle.SUBTLE)
+	else:
+		_detail_can.text = tr("CRAFT_MODULE_NEXT") % [WorldState.backpack_modules() + 1, WorldState.MAX_BACKPACK_MODULES]
+		_detail_can.add_theme_color_override("font_color", UiStyle.GREEN if can_make > 0 else UiStyle.RED)
+	_costs.show_costs(_inputs(recipe) if open else {}, WorldState.player_inventory, 1)
+	_amount_label.text = "1"
+	_craft.disabled = can_make < 1
+	_yield_label.text = tr("CRAFT_MODULE_YIELD") % WorldState.BACKPACK_MODULE_SLOTS if open and not locked else ""
+
+
 ## Fabrica al instante: quita los ingredientes y da los productos, tantas veces como diga la cantidad.
 func _on_craft() -> void:
 	var recipe: RecipeData = _selected
 	if recipe == null or _craftable(recipe) < _amount:
 		return
 	var inventory: Inventory = WorldState.player_inventory
+	if _is_upgrade(recipe):
+		var cost: Dictionary[ItemData, int] = _inputs(recipe)
+		if recipe.upgrade == &"backpack_module" and not cost.is_empty() and WorldState.add_backpack_module():
+			for item: ItemData in cost:
+				inventory.remove_item(item, cost[item])
+			_craft_player.pitch_scale = randf_range(1.0 - CRAFT_PITCH_JITTER, 1.0 + CRAFT_PITCH_JITTER)
+			_craft_player.play()
+		_refresh()
+		return
 	for item: ItemData in recipe.inputs:
 		inventory.remove_item(item, recipe.inputs[item] * _amount)
 	for item: ItemData in recipe.outputs:

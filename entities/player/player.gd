@@ -144,6 +144,8 @@ func _ready() -> void:
 	# Zonas de trabajo (capa 4): la losa de las vetas, para picar en cualquiera de sus 9 casillas (C3).
 	interact_ray.collide_with_areas = true
 	interact_ray.collision_mask |= VeinView.WORK_AREA_LAYER
+	# Los juncos (capa 5, sesión 40): no frenan a Mira al andar por la orilla, pero se pueden mirar y cosechar.
+	interact_ray.collision_mask |= TreeView.RUSH_LAYER
 	add_to_group(&"player")
 	# Pegada al suelo al bajar una pendiente (sin esto, bota ladera abajo, C5.3d).
 	floor_snap_length = maxf(floor_snap_length, step_height)

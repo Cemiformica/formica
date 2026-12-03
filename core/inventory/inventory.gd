@@ -32,6 +32,16 @@ func get_slot_count() -> int:
 	return slots.size()
 
 
+## Cambia el número de casillas (los módulos de la mochila, sesión 40). Las nuevas quedan vacías; si encoge, lo de las
+## casillas que sobran se pierde, así que solo se encoge al empezar o cargar una partida.
+func resize_slots(slot_count: int) -> void:
+	slot_count = maxi(slot_count, 1)
+	if slot_count == slots.size():
+		return
+	slots.resize(slot_count)
+	changed.emit()
+
+
 ## Añade `amount` unidades de `item`. Devuelve las que NO cupieron (0 si cupo todo).
 func add_item(item: ItemData, amount: int) -> int:
 	var remaining: int = amount

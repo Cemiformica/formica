@@ -5,6 +5,7 @@ extends CanvasLayer
 ## («E Cosechar», «Clic Talar 2/4»). Si falta la herramienta, no se enseña nada al mirarlo; solo al hacer clic sale
 ## «Necesitas: barrena» en rojo: se queda NEEDS_TIME aunque se deje de mirar y luego se desvanece en NEEDS_FADE (César).
 ## Las filas aparecen con un fundido y un pequeño salto al mirar algo nuevo. Se oculta en el modo construcción y con una ventana abierta, como el letrero.
+## «Mochila llena» (sesión 40, César): igual, en rojo bajo la mira, cuando lo que se recoge no cabe (`warn_full()`).
 ## Uso: `add_child(InteractPrompt.new())` y `set_player(player)`.
 ## Dónde tocar: GAP (distancia a la mira), los tamaños de letra y FADE_SPEED / POP.
 
@@ -29,12 +30,31 @@ var _rows_key: String = ""
 var _needs_label: Label
 var _needs_until: int = 0
 
+static var _instance: InteractPrompt = null
+
+
+## Avisa bajo la mira de que la mochila está llena (lo llaman talar, picar y recoger cuando algo no cabe).
+static func warn_full() -> void:
+	if _instance != null and is_instance_valid(_instance):
+		_instance._warn(_instance.tr("NOTICE_INVENTORY_FULL"))
+
+
+func _warn(text: String) -> void:
+	_needs_label.text = text
+	_needs_until = Time.get_ticks_msec() + int(NEEDS_TIME * 1000.0)
+
+
+func _exit_tree() -> void:
+	if _instance == self:
+		_instance = null
+
 
 func set_player(player: Player) -> void:
 	_player = player
 
 
 func _ready() -> void:
+	_instance = self
 	layer = 4
 	_box = VBoxContainer.new()
 	_box.add_theme_constant_override("separation", 4)
