@@ -40,6 +40,9 @@ const CHUNK_META: StringName = &"grass_chunk"
 @export var ray_length: float = 80.0
 ## Sin césped en cuestas más empinadas que esto (solo con RAYCAST).
 @export_range(0.0, 89.0) var max_slope_deg: float = 35.0
+## Con rayos: no se pone césped por debajo de esta altura (local). Para el refugio (sesión 37): así no crece en su suelo
+## de dentro, que se ve desde arriba por el hueco de la trampilla.
+@export var min_height: float = -INF
 
 @export_group("Matas")
 ## Frecuencia del ruido que agrupa las matas (0,2 ≈ manchas de 5 m).
@@ -362,7 +365,10 @@ func _sample_ground(local: Vector3, space: PhysicsDirectSpaceState3D, max_slope_
 			var normal: Vector3 = hit["normal"]
 			if normal.y < max_slope_cos:
 				return null
-			return to_local(hit["position"])
+			var at: Vector3 = to_local(hit["position"])
+			if at.y < min_height:
+				return null
+			return at
 
 
 func _provider_has(method: StringName) -> bool:

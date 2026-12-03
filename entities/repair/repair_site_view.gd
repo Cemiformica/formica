@@ -59,13 +59,26 @@ var _ropes_until_ms: int = 0
 const ROPE_THICKNESS: float = 0.05   # como la cuerda fija del modelo (ROPE_R de shelter_blockout.py)
 const ROPE_COLOR: Color = Color(0.36, 0.25, 0.15)
 ## Haz de luz (C5.5, D-180): si el modelo trae «light_shaft_top» y «light_shaft_bottom», se ve mientras la pieza que
-## los contiene (la trampilla) esté abierta.
+## los contiene (la trampilla) esté abierta o aún sin reparar (el agujero queda destapado, como abandonado).
 var _shaft: LightShaft = null
 var _shaft_piece: int = -1
 ## Luces que se encienden y apagan con E (C5.5, D-191): el candil y el fogón. Una por `RepairLightData`, en el mismo
 ## orden (null si el modelo no trae su vacío). Lo que cuelga de «lantern» y las llamas y brasas no chocan.
 var _glows: Array[LanternGlow] = []
 var _light_targets: Array[RepairLightTarget] = []
+
+
+## Estructuras con césped 3D encima (sesión 37, César: opción B, que el refugio se funda con el entorno). Su choque de
+## la base va también en GRASS_TOP_LAYER, y un `GrassField` propio lanza rayos solo contra esa capa: así las matas
+## salen sobre el modelo y no sobre el terreno de alrededor (ese ya tiene su césped).
+const GRASS_TOP_SITES: Array[StringName] = [&"shelter"]
+const GRASS_TOP_LAYER: int = 1 << 9   # capa 10
+const GRASS_MATERIAL_PATH: String = "res://assets/materials/grass.tres"
+## Pendiente máxima con césped: hasta donde el terreno del modelo (`terrain.gdshader` en object_mode) pinta hierba.
+const GRASS_TOP_MAX_SLOPE: float = 48.0
+## Altura mínima (m sobre la base del modelo) del césped de encima: por debajo está el suelo de dentro (César: salía
+## césped dentro del refugio, por el hueco de la trampilla).
+const GRASS_TOP_MIN_HEIGHT: float = 0.4
 
 
 ## Prepara la vista. Se llama ANTES de añadirla al árbol.
@@ -90,6 +103,8 @@ func setup(p_site: RepairSite, p_island: IslandState) -> void:
 		if node != null:
 			piece_nodes.append(node)
 	_add_base_collision(piece_nodes)
+	if GRASS_TOP_SITES.has(site.data.id):
+		_add_grass_top()
 	for i: int in site.data.pieces.size():
 		var material := StandardMaterial3D.new()
 		material.albedo_color = GHOST_COLOR
@@ -146,6 +161,7 @@ func on_piece_changed(index: int) -> void:
 	_apply(index)
 	if now_done and not was_done:
 		_play_complete(index)
+		_update_shaft(index)
 	else:
 		_play_flash(index)
 
@@ -162,8 +178,7 @@ func on_piece_toggled(index: int) -> void:
 		var goal: Vector3 = _toggle_closed[index][k] + (_toggle_angle(piece_data, k) if open else Vector3.ZERO)
 		tween.tween_property(node, "rotation", goal, TOGGLE_TIME).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	_animate_ropes(TOGGLE_TIME + 0.1)
-	if _shaft != null and index == _shaft_piece:
-		_shaft.set_on(open)
+	_update_shaft(index)
 	var sound := AudioStreamPlayer3D.new()
 	sound.stream = OPEN_SOUND if open else CLOSE_SOUND
 	sound.bus = &"SFX"
@@ -268,6 +283,16 @@ func on_light_switched(index: int) -> void:
 		_glows[index].set_lit(site.is_lit(index))
 
 
+## Enciende o apaga el haz si `index` es su pieza: luz con la trampilla abierta o sin reparar, apagada si está cerrada.
+func _update_shaft(index: int, animated: bool = true) -> void:
+	if _shaft != null and index == _shaft_piece:
+		_shaft.set_on(_shaft_wanted(), animated)
+
+
+func _shaft_wanted() -> bool:
+	return _shaft_piece >= 0 and (not site.is_piece_done(_shaft_piece) or site.is_open(_shaft_piece))
+
+
 ## Haz de luz entre «light_shaft_top» y «light_shaft_bottom», encendido si su pieza ya está abierta.
 func _add_light_shaft() -> void:
 	if _model == null:
@@ -282,7 +307,7 @@ func _add_light_shaft() -> void:
 	_shaft = LightShaft.new()
 	_shaft.setup(_relative_transform(top).origin, _relative_transform(bottom).origin)
 	add_child(_shaft)
-	_shaft.set_on(_shaft_piece >= 0 and site.is_open(_shaft_piece), false)
+	_shaft.set_on(_shaft_wanted(), false)
 
 
 ## Una luz por `RepairLightData`: su llama (candil u hoguera) en su vacío y su objetivo para la E, encendida o
@@ -437,7 +462,8 @@ func _add_base_collision(piece_nodes: Array[Node]) -> void:
 	for mesh: MeshInstance3D in _meshes_of(_model):
 		var inside_piece: bool = false
 		for piece: Node in piece_nodes:
-			if piece.is_ancestor_of(mesh):
+			# La pieza puede ser la propia malla (la pasarela: tablero y caballetes), no solo un nodo que la contiene.
+			if piece == mesh or piece.is_ancestor_of(mesh):
 				inside_piece = true
 				break
 		if inside_piece:
@@ -468,7 +494,8 @@ func _add_exact_collision(piece_nodes: Array[Node]) -> void:
 		var inside_piece: bool = lantern != null and (lantern == mesh or lantern.is_ancestor_of(mesh)) \
 				or "flame" in String(mesh.name) or "ember" in String(mesh.name) or _is_broken(mesh)
 		for piece: Node in piece_nodes:
-			if piece.is_ancestor_of(mesh):
+			# La pieza puede ser la propia malla (la pasarela: tablero y caballetes), no solo un nodo que la contiene.
+			if piece == mesh or piece.is_ancestor_of(mesh):
 				inside_piece = true
 				break
 		if inside_piece or mesh.mesh == null:
@@ -478,6 +505,42 @@ func _add_exact_collision(piece_nodes: Array[Node]) -> void:
 		collision.transform = _relative_transform(mesh)
 		body.add_child(collision)
 	add_child(body)
+
+
+## Césped 3D sobre el modelo (ver GRASS_TOP_SITES): un `GrassField` que cubre su caja y mira solo GRASS_TOP_LAYER.
+func _add_grass_top() -> void:
+	var base := find_child("BaseCollision", false, false) as StaticBody3D
+	if base == null or _model == null:
+		return
+	base.collision_layer |= GRASS_TOP_LAYER
+	var box := AABB()
+	var first: bool = true
+	for mesh: MeshInstance3D in _meshes_of(_model):
+		var part: AABB = _relative_transform(mesh) * mesh.get_aabb()
+		box = part if first else box.merge(part)
+		first = false
+	if first:
+		return
+	var material := (load(GRASS_MATERIAL_PATH) as ShaderMaterial).duplicate() as ShaderMaterial
+	material.set_shader_parameter(&"block_rect", Vector4.ZERO)   # sin la máscara de construcciones: aquí sí crece
+	var grass := GrassField.new()
+	grass.name = "GrassTop"
+	grass.height_source = GrassField.HeightSource.RAYCAST
+	grass.height_provider = self
+	grass.ray_mask = GRASS_TOP_LAYER
+	grass.ray_top = box.end.y + 2.0
+	grass.ray_length = box.size.y + 4.0
+	grass.max_slope_deg = GRASS_TOP_MAX_SLOPE
+	grass.min_height = GRASS_TOP_MIN_HEIGHT
+	grass.material = material
+	grass.area_size = Vector2(box.size.x, box.size.z) + Vector2.ONE
+	grass.position = Vector3(box.get_center().x, 0.0, box.get_center().z)
+	add_child(grass)
+
+
+## Para el césped de encima (`GrassField`): sin claros de tierra sobre el modelo.
+func get_flat_at(_x: float, _z: float) -> float:
+	return 0.0
 
 
 ## Lo que solo está mientras la estructura no esté completa (C5.6b, sesión 27): los nodos «broken_…» del modelo, como

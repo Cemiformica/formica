@@ -123,8 +123,10 @@ void fragment() {
 	color = mix(color, sand * (0.95 + 0.1 * mid), beach);
 	// La marca la altura sobre el agua (antes caía casi toda bajo el mar y no se veía). Solo donde hay agua cerca.
 	// Y solo en la casilla pegada al agua (si no, en las explanadas a ras del río se mojaba una franja ancha).
-	float near_water = step(-50.0, ground_uv2.x) * smoothstep(0.05, 0.4, ground.g);
-	float above = -depth + (fine - 0.5) * 0.06;   // altura sobre el agua, con el borde algo irregular
+	// El borde de la zona húmeda, roto con ruido (sesión 37, César: salía recto, siguiendo las casillas).
+	float near_water = step(-50.0, ground_uv2.x)
+			* smoothstep(0.05, 0.45, ground.g + (mid - 0.5) * 0.55 + (fine - 0.5) * 0.2);
+	float above = -depth + (fine - 0.5) * 0.08 + (mid - 0.5) * 0.08;   // altura sobre el agua, con el borde irregular
 	float t = fract(TIME / swash_period + mid * 1.7 + big * 0.9);
 	float reach = wet_height * (t < 0.2 ? smoothstep(0.0, 0.2, t) : 1.0 - smoothstep(0.2, 1.0, t));
 	float front = 1.0 - smoothstep(reach - 0.03, reach + 0.02, above);        // donde llega el agua ahora

@@ -14,6 +14,9 @@ uniform float fall_speed = 3.2;
 // Cuánta parte de la cortina es franja blanca (más bajo = más blanco).
 uniform float streak_threshold = 0.55;
 uniform float alpha_fall = 0.82;
+// Sesión 37, como el agua «natural»: franjas de borde más suave (menos pintadas), espuma del pie con borde suave y la
+// cortina más brillante, que recoge la luz del sol.
+uniform float streak_softness = 0.22;
 
 float hash(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -37,7 +40,7 @@ void fragment() {
 		// La caída: franjas alargadas que bajan; dos capas a distinta velocidad para que no se vea un dibujo fijo.
 		float a = value_noise(vec2(p.x * 3.0, (p.y - TIME * fall_speed) * 0.5));
 		float b = value_noise(vec2(p.x * 5.0 + 11.0, (p.y - TIME * fall_speed * 1.35) * 0.8));
-		float streak = smoothstep(streak_threshold, streak_threshold + 0.12, max(a, b));
+		float streak = smoothstep(streak_threshold, streak_threshold + streak_softness, max(a, b));
 		color = mix(water_color, foam_color, streak);
 		// Arriba, donde el agua se asoma, más clara; abajo, la espuma del golpe.
 		float lip = smoothstep(-0.6, 0.0, p.y) * (1.0 - smoothstep(0.0, 0.6, p.y));
@@ -59,12 +62,12 @@ void fragment() {
 		float churn = value_noise(p * 3.0 + vec2(TIME * 0.8, -TIME * 1.1));
 		churn = max(churn, value_noise(p * 5.5 - vec2(TIME * 1.3, TIME * 0.6) + 7.0));
 		float fade = 1.0 - smoothstep(0.1, 1.0, UV2.y);
-		float foam = smoothstep(0.45 - fade * 0.35, 0.6 - fade * 0.3, churn) * fade;
+		float foam = smoothstep(0.4 - fade * 0.35, 0.68 - fade * 0.3, churn) * fade;
 		color = foam_color;
 		alpha = foam * 0.95;
 	}
 	ALBEDO = color;
 	ALPHA = alpha;
-	ROUGHNESS = 0.2;
-	SPECULAR = 0.5;
+	ROUGHNESS = 0.08;
+	SPECULAR = 0.7;
 }

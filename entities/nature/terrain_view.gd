@@ -29,6 +29,15 @@ const RIVER_PACE_MAX: float = 1.8
 ## bruma ya lo tapa todo, para que no se vea dónde acaba (César).
 const SEA_Y: float = -0.25
 const SEA_MARGIN: float = 1500.0
+## Olas (C9, sesión 37). La lámina de agua se divide en WATER_SUBDIV × WATER_SUBDIV trozos por casilla para que las
+## olas la muevan. Las olas se apagan en las WAVE_SHORE_CELLS casillas junto a la orilla (el borde de la lámina queda
+## justo bajo la orilla y no debe asomar). El mar lleva una rejilla de 1 m en los SEA_WAVE_MARGIN m alrededor de la
+## isla, con las olas apagándose entre SEA_WAVE_FADE_FROM y SEA_WAVE_FADE_TO m de la costa; más lejos es plano.
+const WATER_SUBDIV: int = 2
+const WAVE_SHORE_CELLS: int = 3
+const SEA_WAVE_MARGIN: int = 32
+const SEA_WAVE_FADE_FROM: float = 4.0
+const SEA_WAVE_FADE_TO: float = 30.0
 ## Shader del suelo de las islas con plano (C5.4a): mezcla hierba, arena, arena mojada, tierra del sendero, roca
 ## y fondo según lo que cada esquina lleva apuntado, con ruido para que no se vea plano. Los colores, en el shader.
 const TERRAIN_SHADER: Shader = preload("res://entities/nature/terrain.gdshader")
@@ -77,16 +86,24 @@ const FLOWER_BOOST_FAR: float = 16.0
 ## césped la tomaba por sumergida. Con 0,01 llega hasta el borde del agua y sigue sin crecer bajo ella.
 const GRASS_ABOVE_WATER: float = 0.01
 const GRASS_SLOPE_ROCK_UP: float = 0.58
+## Pendientes (componente vertical de la normal) entre las que el terreno deja de pintar tierra pisada: las mismas que
+## `rock_to` y `rock_to + 0,1` de `terrain.gdshader`.
+const GRASS_PATH_SLOPE_FROM: float = 0.75
+const GRASS_PATH_SLOPE_TO: float = 0.85
 const GRASS_WALL_ROCK_UP: float = 0.64
 const GRASS_ROCK_FADE: float = 0.04
 const GRASS_WALL_FROM: float = 0.15
 ## Objetos del plano bajo los que no crece: todos menos las arboledas y los árboles sueltos.
-const GRASS_FREE_FEATURES: String = "Tt"
+## La veta de piedra («S») aún no tiene modelo (C5.7): mientras, ahí crece césped (sesión 37, César: una cuesta verde
+## sin matas junto al sendero). Al hacer la veta, quitar la «S» de aquí.
+const GRASS_FREE_FEATURES: String = "TtS"
 var _grass: GrassField = null
 var _grid_count: Vector2i = Vector2i.ZERO
 var _grid_step: float = 0.5
 var _grid_heights: PackedFloat32Array = PackedFloat32Array()
 var _grid_grass: PackedFloat32Array = PackedFloat32Array()
+## Tierra pisada de cada punto de la rejilla (sesión 37): el césped la mira junto con la pendiente, como el terreno.
+var _grid_path: PackedFloat32Array = PackedFloat32Array()
 var _grid_flat: PackedFloat32Array = PackedFloat32Array()
 var _grid_wall: PackedFloat32Array = PackedFloat32Array()
 var _grid_up: PackedFloat32Array = PackedFloat32Array()
@@ -96,6 +113,10 @@ const WATER_SHADER: Shader = preload("res://entities/nature/water.gdshader")
 var _water_material: ShaderMaterial
 var _ground: MeshInstance3D
 var _water: MeshInstance3D
+## Altura de la lámina de agua de cada casilla y cuánto se mueven con las olas sus esquinas (los guarda `_build_water`),
+## para que el jugador sepa dónde está el agua (`water_level_at`, paso 4 del agua de C9).
+var _water_surfaces: Dictionary[Vector2i, float] = {}
+var _wave_mask: Dictionary[Vector2i, float] = {}
 var _body: StaticBody3D
 var _sea: MeshInstance3D
 var _collision: CollisionShape3D
@@ -107,6 +128,15 @@ var _flower_spots: Array[Vector2] = []
 ## `terrain.gdshader` (`slope_rock_up`); en las paredes del plano, desde `FOOTSTEP_WALL_UP` (`wall_rock_up`).
 const FOOTSTEP_ROCK_UP: float = 0.74
 const FOOTSTEP_WALL_UP: float = 0.8
+
+
+## El reloj de las olas: el shader del agua y `WaterWaves` leen la misma hora.
+func _process(_delta: float) -> void:
+	RenderingServer.global_shader_parameter_set(&"water_time", WaterWaves.clock())
+
+
+func _ready() -> void:
+	add_to_group(&"terrain_view")   # el jugador lo busca para saber dónde hay agua
 
 
 func _init() -> void:
@@ -222,6 +252,8 @@ func _touching_columns(start: int, index: int) -> Array[int]:
 
 ## El agua de los ríos, lagos y canales: una lámina por casilla de agua. Cada esquina lleva la corriente en sus UV.
 func _build_water(island: IslandState) -> void:
+	_water_surfaces.clear()
+	_wave_mask.clear()
 	if island.water.is_empty():
 		_water.mesh = null
 		return
@@ -256,6 +288,10 @@ func _build_water(island: IslandState) -> void:
 		for corner: Vector2i in [cell, cell + Vector2i(1, 0), cell + Vector2i(0, 1), cell + Vector2i(1, 1)]:
 			corner_flow[corner] = corner_flow.get(corner, Vector2.ZERO) + velocity
 			corner_count[corner] = corner_count.get(corner, 0) + 1
+	var wave_mask: Dictionary[Vector2i, float] = _water_wave_mask(island)
+	_water_surfaces = surfaces
+	_wave_mask = wave_mask
+	var mouth_fade: Dictionary[Vector2i, float] = _water_mouth_fade(island, mouth)
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for cells: Dictionary[Vector2i, float] in [surfaces, shore]:
@@ -263,18 +299,144 @@ func _build_water(island: IslandState) -> void:
 		for cell: Vector2i in cells:
 			var y: float = cells[cell]
 			var corners: Array[Vector2i] = [cell, cell + Vector2i(1, 0), cell + Vector2i(1, 1), cell + Vector2i(0, 1)]
-			for index: int in [0, 1, 2, 0, 2, 3]:
-				var corner: Vector2i = corners[index]
-				var velocity: Vector2 = corner_flow.get(corner, Vector2.ZERO) / float(maxi(corner_count.get(corner, 1), 1))
+			var heights: Array[float] = []
+			var velocities: Array[Vector2] = []
+			var amounts: Array[float] = []
+			var fades: Array[float] = []
+			for corner: Vector2i in corners:
 				# En la desembocadura, cada esquina a la altura media de lo que toca (así la bajada al mar es continua).
-				var corner_y: float = _mouth_corner_height(island, surfaces, mouth, cell, corner) if smooth.has(cell) else y
-				tool.set_normal(Vector3.UP)
-				tool.set_color(Color(1.0, on_shore, 0.0))
-				tool.set_uv(velocity)
-				tool.add_vertex(Vector3(corner.x, corner_y, corner.y))
+				heights.append(_mouth_corner_height(island, surfaces, mouth, cell, corner) if smooth.has(cell) else y)
+				var velocity: Vector2 = corner_flow.get(corner, Vector2.ZERO) / float(maxi(corner_count.get(corner, 1), 1))
+				velocities.append(velocity)
+				var amount: float = wave_mask.get(corner, 0.0)
+				amounts.append(amount)
+				fades.append(mouth_fade.get(corner, 1.0))
+			# La casilla se divide en WATER_SUBDIV × WATER_SUBDIV trozos, con los datos de las esquinas repartidos entre ellos.
+			for j: int in WATER_SUBDIV:
+				for i: int in WATER_SUBDIV:
+					for index: int in [0, 1, 2, 0, 2, 3]:
+						var u: float = float(i + (1 if index == 1 or index == 2 else 0)) / float(WATER_SUBDIV)
+						var v: float = float(j + (1 if index == 2 or index == 3 else 0)) / float(WATER_SUBDIV)
+						tool.set_normal(Vector3.UP)
+						# b: cuánto se mueve con las olas; a: cuánto se ve (el río se funde con el mar en la desembocadura)
+						tool.set_color(Color(1.0, on_shore, _blend_float(amounts, u, v), _blend_float(fades, u, v)))
+						tool.set_uv(_blend_vec2(velocities, u, v))
+						tool.add_vertex(Vector3(cell.x + u, _blend_float(heights, u, v), cell.y + v))
 	var mesh: ArrayMesh = tool.commit()
 	mesh.surface_set_material(0, _water_material)
 	_water.mesh = mesh
+
+
+## Altura del agua (con sus olas) en el punto (x, z) del mundo, o NO_WATER_SURFACE si ahí no hay agua: casillas de río,
+## lago o canal y el mar (dentro del plano o fuera de él). Una casilla de tierra, aunque tenga mar debajo, no cuenta.
+## El jugador la usa para vadear y nadar (paso 4 del agua, C9). `waves` (0 a 1): cuánto de la ola se suma (con menos,
+## el que nada no sube y baja como una boya).
+func water_level_at(x: float, z: float, waves: float = 1.0) -> float:
+	var local: Vector3 = to_local(Vector3(x, 0.0, z))
+	var cell := Vector2i(floori(local.x), floori(local.z))
+	var level: float = NO_WATER_SURFACE
+	var amount: float = 1.0
+	if _water_surfaces.has(cell):
+		level = _water_surfaces[cell]
+		amount = _wave_amount_at(local.x, local.z)
+	elif _layout != null and (not _layout.has_cell(cell) or _layout.ground(cell) == IslandLayout.Ground.SEA):
+		level = SEA_Y
+		amount = _sea_wave_amount(local.x, local.z, Vector2(_layout.size))
+	if level <= NO_WATER_SURFACE:
+		return NO_WATER_SURFACE
+	return level + WaterWaves.height_at(Vector2(x, z), WaterWaves.clock(), amount) * waves
+
+
+## Cuánto se aleja (x, z) del rectángulo de la isla, en el plano (0 dentro). Sin plano, siempre 0. Sirve para limitar
+## hasta dónde se puede nadar (de momento, mientras no haya estamina).
+func outside_island_at(x: float, z: float) -> Vector2:
+	if _layout == null:
+		return Vector2.ZERO
+	var local: Vector3 = to_local(Vector3(x, 0.0, z))
+	var size := Vector2(_layout.size)
+	return Vector2(minf(local.x, 0.0) + maxf(local.x - size.x, 0.0), minf(local.z, 0.0) + maxf(local.z - size.y, 0.0))
+
+
+## Cuánto se mueve con las olas el punto (x, z) de la lámina de agua (de 0 a 1): la mezcla de sus cuatro esquinas.
+func _wave_amount_at(x: float, z: float) -> float:
+	var cx: int = floori(x)
+	var cz: int = floori(z)
+	var u: float = x - float(cx)
+	var v: float = z - float(cz)
+	var m00: float = _wave_mask.get(Vector2i(cx, cz), 0.0)
+	var m10: float = _wave_mask.get(Vector2i(cx + 1, cz), 0.0)
+	var m01: float = _wave_mask.get(Vector2i(cx, cz + 1), 0.0)
+	var m11: float = _wave_mask.get(Vector2i(cx + 1, cz + 1), 0.0)
+	return lerpf(lerpf(m00, m10, u), lerpf(m01, m11, u), v)
+
+
+## Mezcla los valores de las cuatro esquinas de una casilla (en el orden [x, z], [x+1, z], [x+1, z+1], [x, z+1]) en el
+## punto (u, v) de la casilla, de 0 a 1.
+func _blend_float(values: Array[float], u: float, v: float) -> float:
+	return lerpf(lerpf(values[0], values[1], u), lerpf(values[3], values[2], u), v)
+
+
+func _blend_vec2(values: Array[Vector2], u: float, v: float) -> Vector2:
+	return values[0].lerp(values[1], u).lerp(values[3].lerp(values[2], u), v)
+
+
+## Cuánto se mueve con las olas cada esquina de la lámina de agua, de 0 (junto a la orilla) a 1 (a WAVE_SHORE_CELLS
+## casillas de ella o más). Así el borde de la lámina, que queda justo bajo la orilla, no asoma ni se hunde.
+func _water_wave_mask(island: IslandState) -> Dictionary[Vector2i, float]:
+	var corners: Dictionary[Vector2i, bool] = {}
+	for cell: Vector2i in island.water:
+		for corner: Vector2i in [cell, cell + Vector2i(1, 0), cell + Vector2i(0, 1), cell + Vector2i(1, 1)]:
+			corners[corner] = true
+	var steps: Dictionary[Vector2i, int] = {}
+	var frontier: Array[Vector2i] = []
+	for corner: Vector2i in corners:
+		if _corner_touches_land(island, corner):
+			steps[corner] = 0
+			frontier.append(corner)
+	var distance: int = 0
+	while not frontier.is_empty() and distance < WAVE_SHORE_CELLS:
+		distance += 1
+		var next: Array[Vector2i] = []
+		for corner: Vector2i in frontier:
+			for offset: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var other: Vector2i = corner + offset
+				if corners.has(other) and not steps.has(other):
+					steps[other] = distance
+					next.append(other)
+		frontier = next
+	var mask: Dictionary[Vector2i, float] = {}
+	for corner: Vector2i in corners:
+		mask[corner] = smoothstep(0.0, float(WAVE_SHORE_CELLS), float(steps.get(corner, WAVE_SHORE_CELLS)))
+	return mask
+
+
+## Cuánto se ve la lámina de agua en cada esquina (de 0 a 1): 1 en el río y el lago, y en la desembocadura baja hasta 0
+## en la casilla que toca el mar, para que el río se funda con el mar en lugar de acabar en un borde. Lo que hay debajo
+## es el propio mar, con el mismo shader.
+func _water_mouth_fade(island: IslandState, mouth: Dictionary[Vector2i, int]) -> Dictionary[Vector2i, float]:
+	var sums: Dictionary[Vector2i, float] = {}
+	var counts: Dictionary[Vector2i, int] = {}
+	for cell: Vector2i in island.water:
+		var fade: float = float(mouth.get(cell, MOUTH_CELLS)) / float(MOUTH_CELLS)
+		for corner: Vector2i in [cell, cell + Vector2i(1, 0), cell + Vector2i(0, 1), cell + Vector2i(1, 1)]:
+			sums[corner] = sums.get(corner, 0.0) + fade
+			counts[corner] = counts.get(corner, 0) + 1
+	var result: Dictionary[Vector2i, float] = {}
+	for corner: Vector2i in sums:
+		result[corner] = sums[corner] / float(counts[corner])
+	return result
+
+
+## ¿Alguna de las cuatro casillas que rodean a la esquina es tierra? El mar y lo que cae fuera del plano cuentan como agua.
+func _corner_touches_land(island: IslandState, corner: Vector2i) -> bool:
+	for offset: Vector2i in [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 0)]:
+		var cell: Vector2i = corner + offset
+		if island.water.has(cell):
+			continue
+		if island.layout != null and (not island.layout.has_cell(cell) or island.layout.ground(cell) == IslandLayout.Ground.SEA):
+			continue
+		return true
+	return false
 
 
 ## Casillas de agua a menos de MOUTH_CELLS pasos de una casilla de mar (0 = la que lo toca), por el agua.
@@ -476,7 +638,7 @@ func _build_layout_ground(island: IslandState) -> void:
 	var count_z: int = h * GROUND_SUBDIVISIONS + 1
 	_grid_count = Vector2i(count_x, count_z)
 	_grid_step = step
-	for values: PackedFloat32Array in [_grid_heights, _grid_grass, _grid_flat, _grid_wall, _grid_up]:
+	for values: PackedFloat32Array in [_grid_heights, _grid_grass, _grid_flat, _grid_wall, _grid_up, _grid_path]:
 		values.resize(count_x * count_z)
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -494,7 +656,9 @@ func _build_layout_ground(island: IslandState) -> void:
 			_grid_heights[grid_index] = y
 			_grid_flat[grid_index] = flat
 			_grid_wall[grid_index] = wall
-			_grid_grass[grid_index] = _grass_amount(layout, x, z, y, sand, path, water_surface)
+			# La tierra pisada se quita después, con la pendiente (`_remove_steep_grass`).
+			_grid_grass[grid_index] = _grass_amount(layout, x, z, y, sand, 0.0, water_surface)
+			_grid_path[grid_index] = path
 			tool.set_color(Color(sand, _lerp_corners(wet_at, row, x, z), path, clampf(y / IslandLayout.LEVEL_HEIGHT, 0.0, 1.0)))
 			tool.set_uv2(Vector2(water_surface, flat))
 			# UV.x: el borde de hierba que asoma por lo alto de una pared; UV.y: lo que es pared (solo ahí hay roca, C5.6).
@@ -584,6 +748,10 @@ func _remove_steep_grass() -> void:
 			_grid_up[index] = up
 			var rock_up: float = GRASS_WALL_ROCK_UP if _grid_wall[index] > GRASS_WALL_FROM else GRASS_SLOPE_ROCK_UP
 			_grid_grass[index] *= smoothstep(rock_up, rock_up + GRASS_ROCK_FADE, up)
+			# Tierra pisada, solo donde el terreno la pinta: en las cuestas (`rock_to` 0,75 a 0,85 en `terrain.gdshader`)
+			# se ve hierba, así que también va césped (sesión 37, César: cuestas junto al sendero planas, sin matas).
+			var path: float = _grid_path[index] * smoothstep(GRASS_PATH_SLOPE_FROM, GRASS_PATH_SLOPE_TO, up)
+			_grid_grass[index] *= 1.0 - smoothstep(0.38, 0.62, path)
 
 
 func _grid_height(a: int, b: int) -> float:
@@ -846,6 +1014,11 @@ func _build_debris(layout: IslandLayout) -> void:
 const PLANTS_MATERIAL: ShaderMaterial = preload("res://assets/materials/plants.tres")
 ## Lo que se hunde cada planta en el suelo (m, a tamaño 1).
 const PLANT_SINK: float = 0.03
+## Sesión 37 (César: un helecho flotaba en el hueco entre la aguja y el acantilado): el suelo se mira también alrededor
+## de la planta, a PLANT_FOOT_RADIUS (× su escala). Si ahí cambia más de PLANT_MAX_STEP m (está en un borde), no se pone;
+## si no, se apoya en lo más bajo.
+const PLANT_FOOT_RADIUS: float = 0.3
+const PLANT_MAX_STEP: float = 0.25
 
 
 func _build_plants(layout: IslandLayout) -> void:
@@ -873,12 +1046,19 @@ func _build_plants(layout: IslandLayout) -> void:
 		multi.transform_format = MultiMesh.TRANSFORM_3D
 		multi.use_custom_data = true
 		multi.mesh = meshes[piece]
-		multi.instance_count = list.size()
-		for k: int in list.size():
-			var plant: Dictionary = list[k]
+		var placed: Array[Dictionary] = []
+		var heights: Array[float] = []
+		for plant: Dictionary in list:
+			var foot: Vector2 = _plant_foot(plant["position"], float(plant["scale"]))
+			if foot.y - foot.x <= PLANT_MAX_STEP:
+				placed.append(plant)
+				heights.append(foot.x)
+		multi.instance_count = placed.size()
+		for k: int in placed.size():
+			var plant: Dictionary = placed[k]
 			var spot: Vector2 = plant["position"]
 			var factor: float = float(plant["scale"])
-			var at := Vector3(spot.x, _drawn_height_local(spot.x, spot.y) - PLANT_SINK * factor, spot.y)
+			var at := Vector3(spot.x, heights[k] - PLANT_SINK * factor, spot.y)
 			var turn := Basis(Vector3.UP, float(plant["yaw"])).scaled(Vector3.ONE * factor)
 			multi.set_instance_transform(k, Transform3D(turn, at))
 			# r = tono y fase, g = rigidez, b = alcance (lo que espera `plants.gdshader` sin máscaras del suelo).
@@ -893,6 +1073,20 @@ func _build_plants(layout: IslandLayout) -> void:
 				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		instance.extra_cull_margin = 1.0
 		add_child(instance)
+
+
+## Suelo bajo una planta en `spot` con escala `factor`: (lo más bajo, lo más alto) entre el centro y cinco puntos
+## alrededor.
+func _plant_foot(spot: Vector2, factor: float) -> Vector2:
+	var radius: float = PLANT_FOOT_RADIUS * factor
+	var lowest: float = _drawn_height_local(spot.x, spot.y)
+	var highest: float = lowest
+	for k: int in 5:
+		var angle: float = TAU * float(k) / 5.0
+		var y: float = _drawn_height_local(spot.x + cos(angle) * radius, spot.y + sin(angle) * radius)
+		lowest = minf(lowest, y)
+		highest = maxf(highest, y)
+	return Vector2(lowest, highest)
 
 
 ## Rocas modeladas (C5.6, sesión 30): las piezas de `rocks.glb` que dice `IslandLayout.rocks`, en un MultiMesh por pieza.
@@ -1245,8 +1439,10 @@ func _build_cascade(island: IslandState) -> void:
 	var foot: Vector2 = to_world.call((across0 + across1) * 0.5, landing)
 	var foot_position := Vector3(foot.x, pool_y, foot.y)
 	var width: float = across1 - across0
-	add_child(_make_spray("CascadeSpray", foot_position, width, 60, 1.1, Vector2(0.12, 0.3), 0.9, 3.2))
-	add_child(_make_spray("CascadeMist", foot_position + Vector3.UP * 0.3, width * 1.3, 14, 3.0, Vector2(1.2, 2.4), 0.18, 0.8))
+	# Sesión 37 (César: más densa): más salpicaduras, bruma más espesa y una segunda bruma que sube pegada a la caída.
+	add_child(_make_spray("CascadeSpray", foot_position, width, 110, 1.1, Vector2(0.12, 0.32), 0.9, 3.4))
+	add_child(_make_spray("CascadeMist", foot_position + Vector3.UP * 0.3, width * 1.4, 40, 3.5, Vector2(1.5, 3.2), 0.32, 0.8))
+	add_child(_make_spray("CascadeVeil", foot_position + Vector3.UP * 1.2, width * 1.1, 18, 4.0, Vector2(1.8, 3.0), 0.16, 0.5))
 
 
 ## Partículas blancas de la cascada: salpicaduras (pequeñas, rápidas) o bruma (grandes, lentas y muy suaves).
@@ -1303,27 +1499,61 @@ static func _soft_dot() -> Texture2D:
 	return _dot
 
 
-## El mar alrededor de la isla: un plano grande de agua quieta.
+## El mar alrededor de la isla: agua quieta. Cerca de la costa lleva una rejilla de 1 m para que las olas la muevan
+## (se apagan al alejarse); más lejos, un marco plano llega hasta SEA_MARGIN.
 func _build_sea(layout: IslandLayout) -> void:
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var x0: float = -SEA_MARGIN
-	var z0: float = -SEA_MARGIN
-	var x1: float = layout.size.x + SEA_MARGIN
-	var z1: float = layout.size.y + SEA_MARGIN
-	var corners: Array[Vector3] = [Vector3(x0, SEA_Y, z0), Vector3(x1, SEA_Y, z0), Vector3(x1, SEA_Y, z1), Vector3(x0, SEA_Y, z1)]
-	for index: int in [0, 1, 2, 0, 2, 3]:
-		var p: Vector3 = corners[index]
-		tool.set_normal(Vector3.UP)
-		tool.set_uv(Vector2.ZERO)   # el mar no corre
-		tool.set_color(Color(1.0, 0.0, 0.0))   # sin color, el shader lo tomaría por orilla y lo borraría en lo hondo
-		tool.add_vertex(p)
+	var size := Vector2(layout.size)
+	var x0: int = -SEA_WAVE_MARGIN
+	var z0: int = -SEA_WAVE_MARGIN
+	var x1: int = layout.size.x + SEA_WAVE_MARGIN
+	var z1: int = layout.size.y + SEA_WAVE_MARGIN
+	for z: int in range(z0, z1):
+		for x: int in range(x0, x1):
+			for index: int in [0, 1, 2, 0, 2, 3]:
+				var px: float = float(x + (1 if index == 1 or index == 2 else 0))
+				var pz: float = float(z + (1 if index == 2 or index == 3 else 0))
+				_add_sea_vertex(tool, px, pz, size)
+	# Marco plano de fuera: cuatro rectángulos hasta SEA_MARGIN, sin olas (ahí la malla ya es plana).
+	var far_x0: float = -SEA_MARGIN
+	var far_z0: float = -SEA_MARGIN
+	var far_x1: float = size.x + SEA_MARGIN
+	var far_z1: float = size.y + SEA_MARGIN
+	_add_sea_rect(tool, far_x0, far_z0, far_x1, float(z0), size)
+	_add_sea_rect(tool, far_x0, float(z1), far_x1, far_z1, size)
+	_add_sea_rect(tool, far_x0, float(z0), float(x0), float(z1), size)
+	_add_sea_rect(tool, float(x1), float(z0), far_x1, float(z1), size)
 	var mesh: ArrayMesh = tool.commit()
 	mesh.surface_set_material(0, _water_material)
 	_sea.mesh = mesh
 
 
+func _add_sea_rect(tool: SurfaceTool, x0: float, z0: float, x1: float, z1: float, size: Vector2) -> void:
+	var corners: Array[Vector2] = [Vector2(x0, z0), Vector2(x1, z0), Vector2(x1, z1), Vector2(x0, z1)]
+	for index: int in [0, 1, 2, 0, 2, 3]:
+		_add_sea_vertex(tool, corners[index].x, corners[index].y, size)
+
+
+## Cuánto mueven las olas el mar en (x, z): 1 sobre la isla y hasta SEA_WAVE_FADE_FROM m de su borde, 0 desde
+## SEA_WAVE_FADE_TO m (la misma cuenta para la malla del mar y para el jugador).
+func _sea_wave_amount(x: float, z: float, size: Vector2) -> float:
+	var outside := Vector2(maxf(maxf(-x, x - size.x), 0.0), maxf(maxf(-z, z - size.y), 0.0))
+	return 1.0 - smoothstep(SEA_WAVE_FADE_FROM, SEA_WAVE_FADE_TO, outside.length())
+
+
+## Un vértice del mar. COLOR.b = cuánto lo mueven las olas: 1 sobre la isla y hasta SEA_WAVE_FADE_FROM m de su borde,
+## 0 desde SEA_WAVE_FADE_TO m.
+func _add_sea_vertex(tool: SurfaceTool, x: float, z: float, size: Vector2) -> void:
+	var amount: float = _sea_wave_amount(x, z, size)
+	tool.set_normal(Vector3.UP)
+	tool.set_uv(Vector2.ZERO)   # el mar no corre
+	tool.set_color(Color(1.0, 0.0, amount))   # g = 0: sin él, el shader lo tomaría por orilla y lo borraría en lo hondo
+	tool.add_vertex(Vector3(x, SEA_Y, z))
+
+
 func _make_water_material() -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = WATER_SHADER
+	WaterWaves.apply(material)
 	return material

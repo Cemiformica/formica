@@ -253,3 +253,7 @@ player_position={
 "type": "vec3",
 "value": Vector3(0, -1000, 0)
 }
+water_time={
+"type": "float",
+"value": 0.0
+}

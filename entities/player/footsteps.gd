@@ -11,10 +11,10 @@ extends Node
 
 ## Superficies y cuántas pisadas hay de cada una.
 const SURFACES: Dictionary[StringName, int] = {
-	&"grass": 5, &"dirt": 4, &"stone": 4, &"wood": 5, &"metal": 4, &"rope": 5, &"water": 4,
+	&"grass": 5, &"dirt": 4, &"stone": 4, &"wood": 5, &"metal": 4, &"rope": 5, &"water": 4, &"swim": 6,
 }
 const SURFACE_DB: Dictionary[StringName, float] = {
-	&"grass": 0.0, &"dirt": 0.0, &"stone": 0.0, &"wood": 0.0, &"metal": -2.0, &"rope": 0.0, &"water": 0.0,
+	&"grass": 0.0, &"dirt": 0.0, &"stone": 0.0, &"wood": 0.0, &"metal": -2.0, &"rope": 0.0, &"water": 0.0, &"swim": 0.0,
 }
 ## Lo que suena si el rayo no da con nada que sepa de qué es (rocas sueltas, tocones…).
 const DEFAULT_SURFACE: StringName = &"stone"
@@ -32,6 +32,16 @@ const WALK_DB: float = -8.0
 const RUN_DB: float = -5.0
 const CROUCH_DB: float = -15.0
 const CLIMB_DB: float = -8.0
+## Nadando (sesión 37): brazadas sacadas de la grabación «movimiento agua nadar» (steps/swim_<n>.wav). Metros entre
+## brazada y brazada y su volumen; parada, una brazada suave cada SWIM_IDLE_EVERY segundos (mantenerse a flote); y
+## al caer al agua, un chapuzón más fuerte y grave desde SPLASH_MIN_FALL m/s.
+const SWIM_STRIDE: float = 2.4
+const SWIM_DB: float = 1.0
+const SWIM_IDLE_EVERY: float = 1.5
+const SWIM_IDLE_DB: float = -6.0
+const SPLASH_MIN_FALL: float = 2.5
+const SPLASH_DB: float = -1.0
+const SPLASH_PITCH: float = 0.8
 ## Al aterrizar: desde qué velocidad de caída (m/s) suena, y cuánto más fuerte y grave que un paso.
 const LAND_MIN_FALL: float = 3.0
 const LAND_DB: float = -2.0
@@ -48,6 +58,8 @@ var player: CharacterBody3D
 var _players: Dictionary[StringName, AudioStreamPlayer] = {}
 var _walked: float = 0.0
 var _climbed: float = 0.0
+var _swum: float = 0.0
+var _swim_idle: float = 0.0
 
 
 func _ready() -> void:
@@ -81,6 +93,30 @@ func walk(delta: float, on_floor: bool, speed: float, sprinting: bool, crouching
 		_walked = fmod(_walked, stride)
 		var volume: float = CROUCH_DB if crouching else (RUN_DB if running else WALK_DB)
 		_play(_surface(), volume, 1.0)
+
+
+## Nadando: una brazada cada SWIM_STRIDE metros recorridos. Parada, una suave de vez en cuando (se mantiene a flote),
+## y al arrancar suena la primera en seguida (César).
+func swim(delta: float, speed: float) -> void:
+	if speed < MIN_SPEED:
+		_swum = SWIM_STRIDE   # al empezar a moverse, la primera brazada suena enseguida
+		_swim_idle += delta
+		if _swim_idle >= SWIM_IDLE_EVERY:
+			_swim_idle = 0.0
+			_play(&"swim", SWIM_IDLE_DB, 1.05)
+		return
+	_swim_idle = 0.0
+	_swum += speed * delta
+	if _swum >= SWIM_STRIDE:
+		_swum = fmod(_swum, SWIM_STRIDE)
+		_play(&"swim", SWIM_DB, 1.0)
+
+
+## Al caer al agua a `fall_speed` m/s: un chapuzón.
+func splash(fall_speed: float) -> void:
+	_swum = SWIM_STRIDE * 0.3
+	if fall_speed >= SPLASH_MIN_FALL:
+		_play(&"swim", SPLASH_DB, SPLASH_PITCH)
 
 
 ## Al tocar el suelo tras una caída de `fall_speed` m/s: un golpe más fuerte y grave.

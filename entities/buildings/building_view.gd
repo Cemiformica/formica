@@ -119,6 +119,10 @@ const PLUG_OUT_TIME: float = 0.12
 const PLUG_SOUND: AudioStream = preload("res://assets/audio/cable_plug.wav")
 ## Al quitar un cable: el chispazo al revés y un «clac» más agudo (mezcla de la sesión 36).
 const UNPLUG_SOUND: AudioStream = preload("res://assets/audio/cable_unplug.wav")
+## Los sonidos de enchufar y desenchufar que llegan en este margen (las dos puntas de un mismo cable) se juntan en uno.
+const PLUG_SOUND_MERGE_MSEC: int = 150
+## Hora (ms) del último sonido de clavija de cualquier construcción; compartida para poder juntar las dos puntas.
+static var _last_plug_sound_msec: int = -1000
 const SPARK_COLOR: Color = Color(1.0, 0.82, 0.45)
 const SPARK_COUNT: int = 10
 const SPARK_LIFETIME: float = 0.3
@@ -1685,7 +1689,13 @@ func _update_plugs(sockets: Array[int]) -> void:
 
 
 ## Sonido de la clavija en `at` (enchufar o desenchufar), un reproductor que se borra al acabar.
+## Un cable tiene una clavija en cada punta y las dos encajan (o salen) a la vez: suena solo la primera,
+## para que conectar dos máquinas suene una vez y no dos (sesión 37).
 func _play_plug_sound(stream: AudioStream, at: Vector3) -> void:
+	var now: int = Time.get_ticks_msec()
+	if now - _last_plug_sound_msec < PLUG_SOUND_MERGE_MSEC:
+		return
+	_last_plug_sound_msec = now
 	var sound := AudioStreamPlayer3D.new()
 	sound.stream = stream
 	sound.bus = &"SFX"

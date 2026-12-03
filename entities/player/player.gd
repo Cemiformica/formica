@@ -44,6 +44,28 @@ const GRASS_PLAYER_PARAM: StringName = &"player_position"
 @export_group("Herramientas")
 @export var tool_reach: float = 2.5 ## Alcance para talar y picar con una herramienta (m); la E sigue llegando a 3 m (C3).
 
+@export_group("Agua")
+@export var wade_start_depth: float = 0.15 ## Desde esta hondura (m de agua sobre los pies) se anda más despacio.
+@export var wade_full_depth: float = 0.7 ## A esta hondura (el agua por la cintura) el vadeo es el máximo.
+@export var wade_speed_factor: float = 0.55 ## Velocidad al vadear con el agua por la cintura, respecto a la normal.
+@export var wade_jump_factor: float = 0.6 ## Fuerza del salto con el agua por la cintura, respecto a la normal.
+@export var swim_enter_depth: float = 1.2 ## Con esta hondura (m) deja de tocar el fondo y nada.
+@export var swim_exit_depth: float = 0.85 ## Nadando, si el agua baja de esta hondura (orilla), vuelve a andar.
+@export var swim_float_depth: float = 1.05 ## Al flotar, sus pies quedan a esta hondura (el agua le llega al pecho).
+@export var swim_wave_follow: float = 0.35 ## Cuánto de la ola sigue al flotar (1 = toda, como una boya; César: demasiado).
+@export var swim_speed: float = 2.6 ## Velocidad nadando (m/s).
+@export var swim_sprint_speed: float = 3.6 ## Velocidad nadando con Mayús (m/s).
+@export var swim_acceleration: float = 14.0 ## Rapidez para alcanzar la velocidad nadando (m/s²).
+@export var swim_buoyancy: float = 2.5 ## Con qué fuerza vuelve a flotar (1/s): sube despacio, sin tirón.
+@export var swim_float_up_speed: float = 1.0 ## Velocidad máxima al volver a la superficie sola (m/s).
+@export var swim_dive_speed: float = 2.0 ## Velocidad al bucear hacia abajo (Ctrl) o hacia arriba (salto) (m/s).
+@export var swim_water_drag: float = 3.0 ## Lo que tarda el agua en llevar a la velocidad vertical buscada (1/s).
+@export var swim_entry_drag: float = 7.0 ## Freno al caer al agua deprisa (1/s): así no se hunde mucho al saltar.
+@export var swim_max_dive: float = 5.0 ## Hondura máxima de buceo bajo la superficie (m), mientras no haya oxígeno.
+@export var swim_jump_boost: float = 2.5 ## En la superficie, con el salto pulsado, sube a esta velocidad (m/s) para salir a la orilla.
+@export var swim_exit_reach: float = 0.9 ## Para salir con el salto, tiene que haber fondo a menos de esto bajo los pies (m).
+@export var swim_max_distance: float = 30.0 ## Hasta dónde se aleja nadando del borde del plano (m), mientras no haya estamina.
+
 @export_group("Seguridad")
 @export var fall_limit_y: float = -10.0 ## Por debajo de esta altura, reaparece (en la cama, si la hay).
 
@@ -93,6 +115,14 @@ var _climb_turn: float = 0.0
 var _exit_from: Vector3 = Vector3.ZERO
 var _exit_to: Vector3 = Vector3.ZERO
 var _exit_t: float = -1.0
+## Agua (C9, paso 4): hondura a los pies, si nada, y la capa del terreno que sabe dónde está el agua.
+var _water_depth: float = 0.0
+var _swimming: bool = false
+## Al salir del agua en el aire (con el salto), hasta tocar el suelo no se acelera como en tierra (César).
+var _left_water: bool = false
+var _terrain_view: TerrainView = null
+## Niebla, cáusticas y sonido amortiguado con la cámara bajo el agua (sesión 37).
+var underwater: UnderwaterView
 
 
 func _ready() -> void:
@@ -124,6 +154,8 @@ func _ready() -> void:
 	footsteps = Footsteps.new()
 	footsteps.player = self
 	add_child(footsteps)
+	underwater = UnderwaterView.new()
+	camera.add_child(underwater)
 	# El plano da un golpecito al colocar o desmontar algo (D-223).
 	build_controller.placed.connect(func(_building: PlacedBuilding) -> void: arm.plan_tap())
 	dismantler.dismantled.connect(arm.plan_tap)
@@ -182,6 +214,12 @@ func _process(delta: float) -> void:
 	camera.fov = lerpf(camera.fov, target_fov, 1.0 - exp(-8.0 * delta))
 	# Césped (C5.6): los pies de Mira, con la posición suavizada para que la hierba no dé tirones.
 	RenderingServer.global_shader_parameter_set(GRASS_PLAYER_PARAM, get_global_transform_interpolated().origin)
+	# Bajo el agua (sesión 37): la vista y el sonido cambian si la cámara está sumergida.
+	var terrain: TerrainView = _terrain()
+	var level: float = TerrainView.NO_WATER_SURFACE
+	if terrain != null:
+		level = terrain.water_level_at(camera.global_position.x, camera.global_position.z)
+	underwater.update(camera.global_position, level)
 
 
 func _physics_process(delta: float) -> void:
@@ -196,6 +234,13 @@ func _physics_process(delta: float) -> void:
 		_update_focus()
 		return
 	var playing: bool = not WindowManager.is_open()
+	# Agua (C9, paso 4): vadea más despacio con el agua por encima de los tobillos y nada cuando ya no hace pie.
+	_update_water()
+	if _swimming:
+		_swim_move(delta, playing)
+		_finish_step()
+		return
+	var wade: float = smoothstep(wade_start_depth, wade_full_depth, _water_depth)
 	# Gravedad (sesión 25, César: caía lento): normal al subir, más fuerte al caer, con un tope.
 	if is_on_floor():
 		_air_time = 0.0
@@ -212,7 +257,7 @@ func _physics_process(delta: float) -> void:
 	if playing and (Input.is_action_just_pressed("jump") or (Input.is_action_pressed("jump") and is_on_floor())):
 		_jump_buffer = jump_buffer_time
 	if _jump_buffer > 0.0 and _air_time <= coyote_time and velocity.y <= 0.5:
-		velocity.y = jump_velocity
+		velocity.y = jump_velocity * lerpf(1.0, wade_jump_factor, wade)
 		_jump_buffer = 0.0
 		_air_time = coyote_time + 1.0   # el margen ya se ha usado: no se encadena otro salto en el aire
 		_crouching = false
@@ -234,9 +279,18 @@ func _physics_process(delta: float) -> void:
 		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var direction: Vector3 = (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	var speed: float = crouch_speed if _crouching else (sprint_speed if _sprinting else walk_speed)
+	speed *= lerpf(1.0, wade_speed_factor, wade)
+	var accel: float = acceleration
+	# Recién salida del agua y aún en el aire: va como nadando hasta tocar el suelo (sin acelerar en el aire).
+	if _left_water:
+		if is_on_floor():
+			_left_water = false
+		else:
+			speed = minf(speed, swim_sprint_speed if _sprinting else swim_speed)
+			accel = swim_acceleration
 	var target_velocity: Vector3 = direction * speed
-	velocity.x = move_toward(velocity.x, target_velocity.x, acceleration * delta)
-	velocity.z = move_toward(velocity.z, target_velocity.z, acceleration * delta)
+	velocity.x = move_toward(velocity.x, target_velocity.x, accel * delta)
+	velocity.z = move_toward(velocity.z, target_velocity.z, accel * delta)
 	_step_up(delta)
 	var was_on_floor: bool = is_on_floor()
 	_last_fall_speed = -velocity.y
@@ -246,6 +300,12 @@ func _physics_process(delta: float) -> void:
 		footsteps.land(_last_fall_speed)
 	footsteps.walk(delta, is_on_floor(), Vector2(velocity.x, velocity.z).length(), _sprinting, _crouching)
 
+	_finish_step()
+
+
+## Lo que se hace al acabar cada paso de la física, ande o nade: reaparecer si cae al vacío, mirar lo que se apunta y
+## usar la herramienta.
+func _finish_step() -> void:
 	if global_position.y < fall_limit_y:
 		respawn()
 		velocity = Vector3.ZERO
@@ -269,6 +329,104 @@ func _physics_process(delta: float) -> void:
 	# La herramienta se enciende con el clic aunque no haya nada delante; solo da materiales si trabaja algo
 	# (César).
 	arm.set_working(_using and holding_tool())
+
+
+## Hondura del agua a los pies (0 si no hay agua) y si nada: empieza a nadar con `swim_enter_depth` y deja de hacerlo con
+## `swim_exit_depth` (así no cambia de uno a otro en el borde).
+func _update_water() -> void:
+	_water_depth = 0.0
+	var terrain: TerrainView = _terrain()
+	if terrain != null:
+		var level: float = terrain.water_level_at(global_position.x, global_position.z)
+		if level > TerrainView.NO_WATER_SURFACE + 1.0:
+			_water_depth = maxf(level - global_position.y, 0.0)
+	if _swimming:
+		_swimming = _water_depth > swim_exit_depth
+		if not _swimming:
+			_left_water = not is_on_floor()
+			velocity.y = minf(velocity.y, swim_jump_boost)   # sale con un saltito, no con un cohete
+	else:
+		_swimming = _water_depth > swim_enter_depth
+		if _swimming:
+			footsteps.splash(-velocity.y)
+			_left_water = false
+
+
+## La capa del terreno de la isla (la que conoce el agua), o null si no hay.
+func _terrain() -> TerrainView:
+	if not is_instance_valid(_terrain_view):
+		_terrain_view = get_tree().get_first_node_in_group(&"terrain_view") as TerrainView
+	return _terrain_view
+
+
+## Nadar: sin gravedad. Sola, vuelve despacio a flotar con los pies a `swim_float_depth` bajo el agua, siguiendo solo
+## parte de la ola. Ctrl bucea hacia abajo (hasta `swim_max_dive`) y el salto sube; en la superficie, el salto da el
+## impulso para salir a la orilla. Al caer al agua deprisa, el agua frena la caída (no se hunde mucho ni rebota).
+func _swim_move(delta: float, playing: bool) -> void:
+	_air_time = 0.0
+	_jump_buffer = 0.0
+	_crouching = false
+	_sprinting = playing and Input.is_action_pressed("sprint") and not (dismantler != null and dismantler.active)
+	_crouch_t = move_toward(_crouch_t, 0.0, 6.0 * delta)
+	head.position.y = _head_height - crouch_head_drop * smoothstep(0.0, 1.0, _crouch_t)
+	var input_dir: Vector2 = Vector2.ZERO
+	if not WindowManager.is_open():
+		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var direction: Vector3 = (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
+	var target_velocity: Vector3 = direction * (swim_sprint_speed if _sprinting else swim_speed)
+	velocity.x = move_toward(velocity.x, target_velocity.x, swim_acceleration * delta)
+	velocity.z = move_toward(velocity.z, target_velocity.z, swim_acceleration * delta)
+	var terrain: TerrainView = _terrain()
+	var surface: float = terrain.water_level_at(global_position.x, global_position.z, swim_wave_follow) \
+			if terrain != null else global_position.y + swim_float_depth
+	var float_y: float = surface - swim_float_depth
+	var diving: bool = playing and Input.is_action_pressed("crouch") and not in_tool_mode()
+	var rising: bool = playing and Input.is_action_pressed("jump")
+	var target_vy: float
+	if diving:
+		target_vy = -swim_dive_speed
+	elif rising:
+		# Bajo el agua, sube buceando. En la superficie, solo da el impulso para salir si hay fondo cerca (una orilla o
+		# una roca): en agua honda no se sale del agua dando saltos.
+		if global_position.y <= float_y - 0.25:
+			target_vy = swim_dive_speed
+		elif _ground_below(swim_exit_reach):
+			target_vy = swim_jump_boost
+		else:
+			target_vy = clampf((float_y - global_position.y) * swim_buoyancy, -swim_float_up_speed, swim_float_up_speed)
+	else:
+		target_vy = clampf((float_y - global_position.y) * swim_buoyancy, -swim_float_up_speed, swim_float_up_speed)
+	if global_position.y < surface - swim_max_dive:
+		target_vy = maxf(target_vy, 0.0)   # sin oxígeno todavía: no baja más
+	# El agua lleva poco a poco a esa velocidad; si viene cayendo deprisa, la frena más fuerte.
+	var drag: float = swim_entry_drag if velocity.y < -swim_dive_speed else swim_water_drag
+	velocity.y = lerpf(velocity.y, target_vy, 1.0 - exp(-drag * delta))
+	_limit_swim_range(terrain)
+	_last_fall_speed = 0.0
+	move_and_slide()
+	footsteps.swim(delta, Vector2(velocity.x, velocity.z).length())
+
+
+## ¿Hay suelo (o algo sólido) a menos de `reach` metros bajo los pies? Un rayo hacia abajo.
+func _ground_below(reach: float) -> bool:
+	var from: Vector3 = global_position + Vector3.UP * 0.1
+	var query := PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * (reach + 0.1), collision_mask, [get_rid()])
+	return not get_world_3d().direct_space_state.intersect_ray(query).is_empty()
+
+
+## Mientras no haya estamina, no se nada más lejos de `swim_max_distance` del borde del plano: pasado eso se quita la
+## parte de la velocidad que aleja (una pared invisible, sin parón brusco).
+func _limit_swim_range(terrain: TerrainView) -> void:
+	if terrain == null:
+		return
+	var outside: Vector2 = terrain.outside_island_at(global_position.x, global_position.z)
+	if outside.length() <= swim_max_distance:
+		return
+	var away: Vector2 = outside.normalized()
+	var speed_away: float = velocity.x * away.x + velocity.z * away.y
+	if speed_away > 0.0:
+		velocity.x -= away.x * speed_away
+		velocity.z -= away.y * speed_away
 
 
 ## Al tocar el suelo tras caer a `fall_speed` m/s (sesión 25): la cámara baja un poco, más cuanto más fuerte la
