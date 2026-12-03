@@ -10,6 +10,7 @@ extends SkeletonModifier3D
 ## - PUÑO: cerrado sobre un mango de unos 2 cm.
 ## - HERRAMIENTA: el puño, pero con el índice adelantado sobre el gatillo (César): la primera falange casi
 ##   recta y la segunda doblada por delante del gatillo, a unos 2 mm (calculado en Blender con la mordedora).
+##   El pulgar se cruza por delante de los dedos para que se vea en primera persona (D-299).
 ## - TABLILLA: el plano de los modos construir y desmontar (D-223, César): los dedos casi abiertos por detrás
 ##   de la tablilla y el pulgar que rodea el borde y se apoya delante (calculado en Blender con la tablilla).
 ## Dónde tocar: GRIP_ANGLES (grados por hueso) y BLEND_SPEED.
@@ -23,7 +24,9 @@ const FINGERS: Array[String] = ["Index", "Middle", "Ring"]
 const GRIP_ANGLES: Dictionary = {
 	Grip.HOLD: {"Proximal": 60.0, "Intermediate": 75.0, "ThumbProximal": 25.0, "ThumbDistal": 45.0},
 	Grip.FIST: {"Proximal": 80.0, "Intermediate": 95.0, "ThumbProximal": 25.0, "ThumbDistal": 45.0},
-	Grip.TOOL: {"Proximal": 80.0, "Intermediate": 95.0, "ThumbProximal": 25.0, "ThumbDistal": 45.0,
+	# El pulgar de la herramienta se cruza por delante de los dedos (D-299): con 25° / 45° quedaba debajo del aparato
+	# y casi no se veía en primera persona.
+	Grip.TOOL: {"Proximal": 80.0, "Intermediate": 95.0, "ThumbProximal": 60.0, "ThumbDistal": 25.0,
 			"IndexProximal": 30.0, "IndexIntermediate": 80.0},
 	Grip.PLATE: {"Proximal": 5.0, "Intermediate": 0.0, "ThumbProximal": 90.0, "ThumbDistal": 20.0},
 }

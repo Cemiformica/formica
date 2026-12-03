@@ -2,7 +2,7 @@
 # Uso: con cualquier .blend abierto y guardado (no lo toca: trabaja en una escena temporal y al acabar la
 # borra). Importa cada assets/models/buildings/<id>.glb, le pone la paleta con su mapa de superficie (brillo
 # como en Godot) y escribe assets/textures/icons/buildings/<id>.png (128 px, fondo transparente, 3/4).
-# El cable no tiene modelo: se dibuja aquí uno pequeño (dos bornes y un cable colgando).
+# El cable no tiene modelo: se dibuja aquí uno pequeño (dos clavijas y un cable de cobre colgando, sesión 36).
 # Planos (sesión 30): las construcciones que se aprenden reparando y aún no existen como construcción (escalera de mano,
 # valla) se montan con piezas de assets/models/props/ (PROP_ICONS). Solo ellas: `render_props()`.
 import math
@@ -62,7 +62,8 @@ def palette_material():
 
 
 def cable_icon_model(scene, mat):
-    # Dos bornes de arcilla con hilo de cobre y un cable negro que cuelga entre ellos.
+    # Dos clavijas (assets/models/props/cable_plug.glb) mirando hacia arriba y un cable de cobre que cuelga entre
+    # ellas (sesión 36: antes, dos bornes y un cable negro).
     def uv_to(bm, col, row):
         uv = bm.loops.layers.uv.new("UVMap")
         for f in bm.faces:
@@ -76,31 +77,43 @@ def cable_icon_model(scene, mat):
         me.materials.append(mat)
         ob = bpy.data.objects.new(name, me)
         scene.collection.objects.link(ob)
+    tip = 0.105   # largo de la clavija (cable_plug_blockout.py)
     for side in (-1, 1):
-        bm = bmesh.new()
-        bmesh.ops.create_cone(bm, cap_ends=True, segments=6, radius1=0.06, radius2=0.05, depth=0.12)
-        bmesh.ops.translate(bm, vec=Vector((side * 0.35, 0, 0.06)), verts=bm.verts)
-        add("cable_post_%d" % side, bm, 2, 4)
-        bm = bmesh.new()
-        bmesh.ops.create_cone(bm, cap_ends=True, segments=6, radius1=0.025, radius2=0.025, depth=0.05)
-        bmesh.ops.translate(bm, vec=Vector((side * 0.35, 0, 0.145)), verts=bm.verts)
-        add("cable_tip_%d" % side, bm, 1, 3)
+        before = set(bpy.data.objects)
+        bpy.ops.import_scene.gltf(filepath=os.path.join(PROPS, "cable_plug.glb"))
+        new = [o for o in bpy.data.objects if o not in before]
+        _apply_palette(new, mat)
+        for ob in new:
+            if ob.parent is None:
+                ob.rotation_mode = "XYZ"   # el importador de glTF las deja en cuaterniones
+                ob.rotation_euler = (math.radians(90), 0.0, 0.0)   # sale hacia +Y: así mira hacia arriba
+                ob.location = (side * 0.35, 0.0, 0.0)
+    # El cable sale hacia arriba de cada clavija y cuelga en medio: dos curvas de Bézier, de la punta al centro.
+    def bezier(p0, p1, p2, p3, t):
+        u = 1.0 - t
+        return p0 * u ** 3 + p1 * 3 * u * u * t + p2 * 3 * u * t * t + p3 * t ** 3
+    half = 12
+    points = []
+    for sx in (-1, 1):
+        p0, p1 = Vector((sx * 0.35, 0.0, tip - 0.01)), Vector((sx * 0.35, 0.0, tip + 0.16))
+        p2, p3 = Vector((sx * 0.16, 0.0, tip - 0.1)), Vector((0.0, 0.0, tip - 0.1))
+        seg = [bezier(p0, p1, p2, p3, i / half) for i in range(half + 1)]
+        points += seg if sx < 0 else list(reversed(seg))[1:]
     bm = bmesh.new()
     prev = None
-    steps = 16
-    for i in range(steps + 1):
-        t = i / steps
-        x = -0.35 + 0.7 * t
-        z = 0.16 - 0.12 * math.sin(math.pi * t)
+    for i, point in enumerate(points):
+        tangent = (points[min(i + 1, len(points) - 1)] - points[max(i - 1, 0)]).normalized()
+        across = Vector((0.0, 1.0, 0.0))
+        other = tangent.cross(across).normalized()
         ring = []
         for k in range(6):
             a = math.tau * k / 6
-            ring.append(bm.verts.new((x, 0.018 * math.cos(a), z + 0.018 * math.sin(a))))
+            ring.append(bm.verts.new(point + (across * math.cos(a) + other * math.sin(a)) * 0.018))
         if prev is not None:
             for k in range(6):
                 bm.faces.new((prev[k], prev[(k + 1) % 6], ring[(k + 1) % 6], ring[k]))
         prev = ring
-    add("cable_wire", bm, 7, 5)
+    add("cable_wire", bm, 1, 3)   # cobre, como en el juego
 
 
 def frame_and_render(scene, cam, objects, path):

@@ -580,14 +580,14 @@ func cable_length(a: int, b: int) -> float:
 			GridMath.footprint_center(pb.origin, pb.data.size, pb.rotation, pb.ground_y))
 
 
-## ¿Se puede tender un cable entre `a` y `b`? Las dos deben existir, admitir cables, tener una
-## conexión libre, no estar ya unidas y estar a `MAX_CABLE_LENGTH` como mucho.
+## ¿Se puede tender un cable entre `a` y `b`? Las dos deben existir, admitir cables (tener toma), no estar ya
+## unidas y estar a `MAX_CABLE_LENGTH` como mucho. Sin tope de cables por construcción (sesión 36, César).
 func can_add_cable(a: int, b: int) -> bool:
 	if a == b or not buildings.has(a) or not buildings.has(b):
 		return false
 	if cables.has(_cable_key(a, b)):
 		return false
-	if cable_count(a) >= buildings[a].data.power_connections or cable_count(b) >= buildings[b].data.power_connections:
+	if buildings[a].data.power_connections <= 0 or buildings[b].data.power_connections <= 0:
 		return false
 	return cable_length(a, b) <= MAX_CABLE_LENGTH + 0.001
 
@@ -600,8 +600,6 @@ func cable_problem(a: int, b: int) -> String:
 		return "CABLE_NO_CONNECTOR"
 	if cables.has(_cable_key(a, b)):
 		return "CABLE_ALREADY"
-	if cable_count(a) >= buildings[a].data.power_connections or cable_count(b) >= buildings[b].data.power_connections:
-		return "CABLE_FULL"
 	if cable_length(a, b) > MAX_CABLE_LENGTH + 0.001:
 		return "CABLE_TOO_FAR"
 	return ""

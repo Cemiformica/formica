@@ -74,6 +74,18 @@ MODULE_ORDER = (1, 0, 5, 4, 3, 2)
 FINGER_THICKNESS = 0.85         # grosor de los dedos (y su parte del guante) respecto al primer modelo (César, C3)
 THUMB_THICKNESS = 0.75          # el pulgar, aún más fino
 JOINT_FIT = 0.92                # bolitas del doblez y de la punta, algo más finas que el dedo: sin picos (Mira.md §7)
+FINGER_SIDES = 8                # lados de los dedos y de las fundas del guante (antes 6, de aristas vivas)
+PALM_SEGMENTS, PALM_RINGS = 16, 10  # segmentos de la palma (y de la del guante): antes 10 × 6, de silueta facetada
+# Junta de las falanges (D-299): la segunda arranca con su propia media bola, un 3 % más fina que la de la primera, y
+# queda dentro de ella al doblarse. Abierta, como antes, dejaba ver su interior en el puño (en Godot no se dibuja).
+JOINT_INNER = 0.97
+SLEEVE_CLEARANCE = 0.0105   # hueco mínimo entre el final de la funda de un dedo y su doblez (m, sin agrandar)
+FINGER_INNER_SHADE = 0.8        # la cara de dentro de los dedos, a este % del color (volumen de esculpido, D-299)
+# Perfil del guante (D-299): (avance desde la muñeca hacia los dedos, medio grosor, medio ancho), en m sin agrandar.
+# El primer anillo queda dentro del antebrazo; los nudillos están a ~0,05.
+GLOVE_PROFILE = [(-0.041, 0.0172, 0.0172), (-0.037, 0.0196, 0.0198), (-0.030, 0.0206, 0.0222), (-0.018, 0.0218, 0.0290),
+                 (-0.004, 0.0236, 0.0385), (0.012, 0.0252, 0.0455), (0.028, 0.0258, 0.0478), (0.042, 0.0244, 0.0460),
+                 (0.051, 0.0212, 0.0420), (0.057, 0.0168, 0.0350), (0.0605, 0.0105, 0.0235), (0.062, 0.0, 0.0)]
 FINGER_SPACING = 0.023          # distancia entre dedos vecinos (sin agrandar; antes 0,027, César los quiso más juntos)
 HEAD_DROP = 0.151      # y se baja para que la coronilla siga a 1,80 m (ojos a ~1,6 m)
 
@@ -964,6 +976,103 @@ def limb(points, radii, ref=(0.0, -1.0, 0.0), sides: int = 10) -> bmesh.types.BM
     return tube(pts, radii, [ref] * len(pts), sides)
 
 
+def capsule(p0, p1, r0: float, r1: float, sides: int = 8, ref=(0.0, -1.0, 0.0), cap0: bool = True) -> bmesh.types.BMesh:
+    # Cápsula cónica de p0 a p1 con las puntas redondeadas (media bola de radio r0 en p0 y de r1 en p1).
+    # cap0=False: sin media bola en p0 (queda un anillo abierto). Es para la falange que sigue a otra: su anillo
+    # de arranque cae justo sobre la media bola de la anterior y, al doblarse, las dos no se pisan (si no,
+    # dos superficies casi iguales «tiemblan» en la junta). Dentro de la anterior, el anillo no se ve.
+    p0, p1 = Vector(p0), Vector(p1)
+    t = (p1 - p0).normalized()
+    pts = [p0, p1, p1 + t * r1 * 0.7, p1 + t * r1]
+    radii = [r0, r1, r1 * 0.72, 0.0]
+    if cap0:
+        pts = [p0 - t * r0, p0 - t * r0 * 0.7] + pts
+        radii = [0.0, r0 * 0.72] + radii
+    bm = tube(pts, radii, [ref] * len(pts), sides)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-7)   # los polos de las puntas se cierran en un vértice
+    if not cap0:
+        bmesh.ops.delete(bm, geom=[f for f in bm.faces if len(f.verts) == sides], context="FACES_ONLY")
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
+def open_cloth_tube(points, radii, sides: int = 8, ref=(0.0, -1.0, 0.0), close_start: bool = False) -> bmesh.types.BMesh:
+    # Funda de tela: tubo suave abierto por la punta (se ve lo de dentro) y, si close_start, redondeado y
+    # cerrado por el principio (queda escondido dentro de la palma del guante).
+    pts = [Vector(p) for p in points]
+    radii = list(radii)
+    if close_start:
+        t = (pts[1] - pts[0]).normalized()
+        pts = [pts[0] - t * radii[0], pts[0] - t * radii[0] * 0.7] + pts
+        radii = [0.0, radii[0] * 0.72] + radii
+    bm = tube(pts, radii, [ref] * len(pts), sides)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-7)
+    caps = [f for f in bm.faces if len(f.verts) == sides]   # las tapas planas que sobran
+    bmesh.ops.delete(bm, geom=caps, context="FACES_ONLY")
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
+def hemmed_sleeve(p0, p1, r0: float, r1: float, hem: float, sides: int = 8, skin: float = None) -> bmesh.types.BMesh:
+    # Funda de guante de p0 a p1: cónica, cerrada y redonda en p0 y abierta en p1 con un dobladillo con grosor
+    # (un abultamiento y un labio), para que se lea como tela cosida y no como un tubo cortado.
+    # El labio acaba justo sobre la piel (`skin`, radio del dedo allí, +0,2 mm): sin rendija por la que ver el
+    # interior (en el juego no se dibuja la cara de dentro) y sin hundirse en el dedo.
+    p0, p1 = Vector(p0), Vector(p1)
+    t = (p1 - p0).normalized()
+    skin = r1 * 0.8 if skin is None else skin
+    pts = [p0, p0.lerp(p1, 0.5), p1 - t * hem * 2.2, p1 - t * hem * 1.1, p1, p1 + t * hem * 0.45, p1 + t * hem * 0.7]
+    rr = lambda k: r0 + (r1 - r0) * k
+    radii = [r0, rr(0.5), r1, r1 * 1.12, r1 * 1.1, (r1 * 1.1 + skin) * 0.5, skin + 0.0002]
+    return open_cloth_tube(pts, radii, sides, close_start=True)
+
+
+def ellipsoid(center, axes, radii, segments: int = 10, rings: int = 5) -> bmesh.types.BMesh:
+    # Elipsoide con sus tres ejes (side, a lo largo, normal) en el mundo: uñas y almohadillas.
+    bm = sphere((0.0, 0.0, 0.0), radii, segments, rings)
+    m = Matrix((Vector(axes[0]), Vector(axes[1]), Vector(axes[2]))).transposed().to_4x4()
+    bmesh.ops.transform(bm, matrix=Matrix.Translation(Vector(center)) @ m, verts=bm.verts)
+    return bm
+
+
+def tint_shade(obj, up, low: float) -> None:
+    # Oscurece el degradado «shade» de una pieza brillante por el lado contrario a `up` (la cara de dentro de
+    # los dedos): da volumen de esculpido sin texturas.
+    mesh = obj.data
+    attr = mesh.color_attributes.get("shade")
+    if attr is None:
+        return
+    up = Vector(up).normalized()
+    for loop in mesh.loops:
+        f = low + (1.0 - low) * (0.5 + 0.5 * mesh.vertices[loop.vertex_index].normal.dot(up))
+        c = attr.data[loop.index].color
+        attr.data[loop.index].color = (c[0] * f, c[1] * f, c[2] * f, c[3])
+
+
+def glove_shell(wr, d, x_axis, y_axis, profile, sides: int = 16) -> bmesh.types.BMesh:
+    # Funda lisa a lo largo de `d` desde la muñeca `wr`: `profile` es una lista de (avance, medio grosor, medio
+    # ancho); el grosor va por `x_axis` (hacia la palma) y el ancho por `y_axis` (a lo largo de los nudillos).
+    # Abierta por el principio (queda dentro del antebrazo) y cerrada en punta por el final.
+    bm = bmesh.new()
+    rings = []
+    for s_, hx, hy in profile:
+        c = wr + d * s_
+        if hx <= 0.0 or hy <= 0.0:
+            rings.append([bm.verts.new(c)])
+            continue
+        rings.append([bm.verts.new(c + x_axis * hx * math.cos(2 * math.pi * j / sides) + y_axis * hy * math.sin(2 * math.pi * j / sides))
+                      for j in range(sides)])
+    for r0, r1 in zip(rings, rings[1:]):
+        for j in range(sides):
+            k = (j + 1) % sides
+            if len(r1) == 1:
+                bm.faces.new((r0[j], r0[k], r1[0]))
+            else:
+                bm.faces.new((r0[j], r0[k], r1[k], r1[j]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
 def build_arms(root, mats):
     # Brazos en reposo: hombro caído (la manga nace dentro del torso y baja en curva), manga remangada y
     # ceñida hasta el codo, antebrazo redondo y algo curvado de quitina y mano con tres dedos y pulgar.
@@ -987,6 +1096,9 @@ def build_arms(root, mats):
         # Antebrazo recto (el único pliegue del brazo es el codo), algo más grueso en el centro.
         finish("forearm_skin_" + side, limb([el, el.lerp(wr, 0.4), wr], [0.027, 0.029, 0.021]), SKIN_DARK, fore, gloss, smooth=True)
         # Mano: palma plana mirando al cuerpo, tres dedos gruesos hacia abajo y pulgar hacia delante.
+        # Pulido (D-299): dedos de cápsulas redondas de 8 lados con sombreado suave y puntas redondeadas;
+        # en cada junta, las dos falanges tienen el mismo radio, así que se funden sin bolita ni escalón;
+        # el guante, de fundas suaves con dobladillo, y el puño, con su abultamiento de costura.
         d = (wr - el).normalized()
         inward = Vector((-sx, 0.0, 0.0))
         fwd = Vector((0.0, -1.0, 0.0))
@@ -995,24 +1107,30 @@ def build_arms(root, mats):
         # asomaría como un muñón por debajo de los dedos doblados (César).
         palm_c = wr + d * 0.025
         gloved = side == "r"   # guante gris oscuro sin dedos en su mano derecha (César)
+        across = (fwd - d * fwd.dot(d)).normalized()   # a lo ancho de la mano (de la fila de nudillos)
         def flat_palm(radii):
             # Palma con el borde de los nudillos más plano (C3, César): lo que pasa de PALM_FLAT de su
             # largo hacia los dedos se aplana contra un plano. No cambia dónde nacen los dedos.
-            bm = sphere(palm_c, radii, 10, 6)
+            bm = sphere(palm_c, radii, PALM_SEGMENTS, PALM_RINGS)
             limit = PALM_FLAT * radii[2]
             for v in bm.verts:
                 t = (v.co - palm_c).dot(d)
-                if t > limit:
-                    v.co -= d * (t - limit)
+                if t > 0.0:
+                    # Aplastado progresivo (tanh): llega a `limit` sin la arista dura que dejaba cortar de golpe.
+                    v.co -= d * (t - limit * math.tanh(t / limit))
             return bm
         if gloved:
-            finish("glove_palm", flat_palm((0.028, 0.049, 0.042)), GLOVE, hand, mats["base"], smooth=True)
-            finish("glove_cuff", bar(wr - d * 0.022, wr + d * 0.012, 0.031, 0.033, 8), GLOVE, hand, mats["base"])
+            # Guante de una sola funda lisa (D-299): del antebrazo a los nudillos, con secciones elípticas (grosor de
+            # la mano × ancho de la mano). Antes eran una bola de palma y un puño que se cruzaban y dejaban bultos.
+            # El borde del antebrazo se mete en la piel (sin rendija) y la punta se cierra redonda sobre los
+            # nudillos; las fundas de los dedos salen de ella.
+            finish("glove_palm", glove_shell(wr, d, inward, across, GLOVE_PROFILE, 16), GLOVE, hand, mats["base"], smooth=True)
         else:
             finish("hand_palm_" + side, flat_palm((0.024, PALM_RY, PALM_RZ)), SKIN, hand, gloss, smooth=True)
         # Fila de nudillos perpendicular al eje de la mano (C3): con `fwd` a secas quedaba inclinada y, en el
         # puño, un dedo de fuera asomaba y el otro se hundía (César: «parece que solo tiene 2 nudillos»).
         across = (fwd - d * fwd.dot(d)).normalized()
+        k_th = FINGER_THICKNESS
         for k, off in enumerate((-FINGER_SPACING, 0.0, FINGER_SPACING)):
             # Los nudillos de fuera suben un poco siguiendo la curva de la palma: el corazón queda apenas
             # más adelantado, como en una mano de verdad.
@@ -1021,41 +1139,56 @@ def build_arms(root, mats):
             fl = FINGER_LENGTH[k]
             f1 = f0 + (d + inward * 0.2).normalized() * 0.062 * fl
             f2 = f1 + (d + inward * 0.75).normalized() * 0.032 * fl
-            # Dos falanges (C3, D-145): cada una cuelga de su vacío (nudillo y doblez) y una bolita del
-            # grosor del dedo tapa la junta al doblarse. El vacío «_end» solo marca dónde acaba el hueso.
+            # Dos falanges (C3, D-145): cada una cuelga de su vacío (nudillo y doblez). El vacío «_end» solo
+            # marca dónde acaba el hueso.
             joint0 = empty("finger_%s_%d" % (side, k), f0, hand)
             joint1 = empty("finger_%s_%d_mid" % (side, k), f1, joint0)
-            empty("finger_%s_%d_end" % (side, k), f2 + (f2 - f1).normalized() * 0.0098 * FINGER_THICKNESS, joint1)
-            finish("hand_finger_%s_%d" % (side, k), tube([f0, f1], [0.0125 * FINGER_THICKNESS, 0.012 * FINGER_THICKNESS], [inward] * 2, 6),
-                   SKIN_DARK, joint0, gloss)
-            finish("hand_knuckle_%s_%d" % (side, k), sphere(f1, (0.012 * FINGER_THICKNESS * JOINT_FIT,) * 3, 6, 4), SKIN_DARK, joint1,
-                   gloss, smooth=True)
-            finish("hand_finger_%s_%d_b" % (side, k), tube([f1, f2], [0.012 * FINGER_THICKNESS, 0.0095 * FINGER_THICKNESS], [inward] * 2, 6),
-                   SKIN_DARK, joint1, gloss)
-            if gloved:   # el guante cubre el arranque de cada dedo
+            empty("finger_%s_%d_end" % (side, k), f2 + (f2 - f1).normalized() * 0.0098 * k_th, joint1)
+            r_a, r_b, r_c = 0.0125 * k_th, 0.0118 * k_th, 0.0094 * k_th   # nudillo, doblez y punta
+            dir_a, dir_b = (f1 - f0).normalized(), (f2 - f1).normalized()
+            back_a = (-inward - dir_a * (-inward).dot(dir_a)).normalized()   # dorso de cada falange
+            back_b = (-inward - dir_b * (-inward).dot(dir_b)).normalized()
+            # Degradado de sombra común a las dos falanges (si no, cada una oscurece por su cuenta y en la junta
+            # se ve el corte en zigzag).
+            zr = (min(f1.z, f2.z) - r_c, f0.z + r_a)
+            seg_a = finish("hand_finger_%s_%d" % (side, k), capsule(f0, f1, r_a, r_b, FINGER_SIDES, inward), SKIN_DARK, joint0, gloss,
+                           smooth=True, zrange=zr)
+            seg_b = finish("hand_finger_%s_%d_b" % (side, k), capsule(f1, f2, r_b * JOINT_INNER, r_c, FINGER_SIDES, inward), SKIN_DARK,
+                           joint1, gloss, smooth=True, zrange=zr)
+            tint_shade(seg_a, back_a, FINGER_INNER_SHADE)
+            tint_shade(seg_b, back_b, FINGER_INNER_SHADE)
+            if gloved:   # el guante cubre el arranque de cada dedo, con el dobladillo antes del doblez
                 fd = (f1 - f0).normalized()
-                finish("glove_finger_%d" % k, bar(f0 - fd * 0.004, f0 + fd * 0.047, 0.0158 * FINGER_THICKNESS, 0.0148 * FINGER_THICKNESS, 6), GLOVE, joint0,
-                       mats["base"])
-            finish("hand_fingertip_%s_%d" % (side, k), sphere(f2, (0.0095 * FINGER_THICKNESS * JOINT_FIT,) * 3, 6, 4), SKIN_DARK, joint1,
-                   gloss, smooth=True)
+                # La funda acaba antes del doblez, con hueco para la segunda falange al cerrarse (D-299): con 4,6 cm
+                # en todos, la del meñique (el dedo más corto) llegaba al doblez y la falange se metía en ella.
+                len_a = (f1 - f0).length
+                sleeve = min(0.046, len_a - SLEEVE_CLEARANCE)
+                end = sleeve + 0.0034 * 0.7   # dónde acaba el labio, desde el nudillo
+                skin = r_a + (r_b - r_a) * min(1.0, end / len_a)
+                finish("glove_finger_%d" % k, hemmed_sleeve(f0 - fd * 0.002, f0 + fd * sleeve, 0.0160 * k_th, 0.0150 * k_th, 0.0034, FINGER_SIDES, skin),
+                       GLOVE, joint0, mats["base"], smooth=True)
         t0 = palm + fwd * 0.02 - d * 0.032   # nace cerca de la muñeca
         tm = t0 + (fwd + d * 0.35 + inward * 0.2).normalized() * 0.037
         t1 = tm + (fwd * 0.3 + d + inward * 0.6).normalized() * 0.03   # la punta se curva hacia los dedos
         thumb0 = empty("thumb_" + side, t0, hand)
         thumb1 = empty("thumb_%s_mid" % side, tm, thumb0)
         empty("thumb_%s_end" % side, t1 + (t1 - tm).normalized() * 0.0134 * THUMB_THICKNESS, thumb1)
-        finish("hand_thumb_" + side, tube([t0, tm], [0.0165 * THUMB_THICKNESS, 0.0155 * THUMB_THICKNESS], [inward] * 2, 6), SKIN_DARK, thumb0,
-               gloss, smooth=True)
-        finish("hand_thumb_knuckle_" + side, sphere(tm, (0.0155 * THUMB_THICKNESS * JOINT_FIT,) * 3, 6, 4), SKIN_DARK, thumb1,
-               gloss, smooth=True)
-        finish("hand_thumb_%s_b" % side, tube([tm, t1], [0.0155 * THUMB_THICKNESS, 0.013 * THUMB_THICKNESS], [inward] * 2, 6), SKIN_DARK, thumb1,
-               gloss, smooth=True)
+        tk = THUMB_THICKNESS
+        zt = (min(t0.z, tm.z, t1.z) - 0.0128 * tk, max(t0.z, tm.z, t1.z) + 0.0165 * tk)   # degradado común del pulgar
+        tdir_a, tdir_b = (tm - t0).normalized(), (t1 - tm).normalized()
+        tback = lambda v: ((-inward - d * 0.6) - v * (-inward - d * 0.6).dot(v)).normalized()   # dorso del pulgar
+        th_a = finish("hand_thumb_" + side, capsule(t0, tm, 0.0165 * tk, 0.0155 * tk, FINGER_SIDES, inward), SKIN_DARK, thumb0, gloss,
+                      smooth=True, zrange=zt)
+        th_b = finish("hand_thumb_%s_b" % side, capsule(tm, t1, 0.0155 * tk * JOINT_INNER, 0.0128 * tk, FINGER_SIDES, inward), SKIN_DARK,
+                      thumb1, gloss, smooth=True, zrange=zt)
+        tint_shade(th_a, tback(tdir_a), FINGER_INNER_SHADE)
+        tint_shade(th_b, tback(tdir_b), FINGER_INNER_SHADE)
         if gloved:
             td = (tm - t0).normalized()
-            # La funda nace dentro de la palma del guante y una bola tapa la base: sin huecos (César).
-            finish("glove_thumb", merge(bar(t0 - td * 0.006, t0 + td * 0.03, 0.02 * THUMB_THICKNESS, 0.0185 * THUMB_THICKNESS, 6),
-                                        sphere(t0, (0.021 * THUMB_THICKNESS,) * 3, 8, 5)), GLOVE, thumb0, mats["base"], smooth=True)
-        finish("hand_thumbtip_" + side, sphere(t1, (0.013 * THUMB_THICKNESS * JOINT_FIT,) * 3, 6, 4), SKIN_DARK, thumb1, gloss, smooth=True)
+            # La funda nace dentro de la palma del guante, redonda: sin huecos (César).
+            t_skin = (0.0165 + (0.0155 - 0.0165) * min(1.0, (0.031 + 0.0024) / (tm - t0).length)) * tk   # radio del pulgar en el labio
+            finish("glove_thumb", hemmed_sleeve(t0 - td * 0.004, t0 + td * 0.031, 0.0205 * tk, 0.0192 * tk, 0.0034, FINGER_SIDES, t_skin),
+                   GLOVE, thumb0, mats["base"], smooth=True)
         rescale(hand, HAND_SCALE, wr, (0.0, 0.0, 0.0))   # manos grandes respecto al brazo (César)
 
 

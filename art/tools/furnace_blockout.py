@@ -7,7 +7,8 @@
 # Godot. Aquí solo se colocan copias de referencia (colección «ref_ports», no se exporta) para ver cómo
 # encajan. Regla: donde hay un puerto, el cuerpo llega con una pared plana hasta 0,25 m del borde.
 #
-# Nodos para Godot: ember_window_east_0…2 / west_0…2 (brasas, cada grupo a su ritmo), cable_insulator (se ilumina con cable), cable_anchor,
+# Nodos para Godot: ember_window_east_0…2 / west_0…2 (brasas, cada grupo a su ritmo), cable_insulator y cable_insulator_b (aros de
+# las dos tomas, se iluminan con cable), cable_anchor, cable_socket, cable_anchor_b y cable_socket_b (cable_socket.py),
 # smoke_origin (humo) y bellows_pivot (fuelle animado).
 #
 # Uso: Editor de texto de Blender → abrir → Alt+P. Si ya existe «furnace», lo borra y lo rehace.
@@ -27,6 +28,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.normpath(bpy.path.abspath("//../tools")))
 import crest
 importlib.reload(crest)
+import cable_socket   # toma de cable común (Puertos-de-cable.md)
+importlib.reload(cable_socket)
 
 PALETTE = 128
 SWATCH = 8
@@ -443,16 +446,12 @@ def build() -> None:
     finish("motor_endcap", cap, (5, 4), root, mat, 0.004)
     finish("motor_band", box((0.03, 0.27, 0.25), (0.5, -0.74, 1.0)), (4, 2), root, mat, 0.004)
 
-    # Borne del cable en el motor: poste y aislante hexagonal. El vacío «cable_anchor», en su punta,
-    # le dice a Godot dónde se engancha exactamente el cable.
-    finish("cable_post", box((0.07, 0.07, 0.1), (0.5, -0.74, 1.16)), METAL, root, mat, 0.01)
-    finish("cable_insulator", prism(6, 0.075, 0.055, 1.19, 1.29, x=0.5, y=-0.74), GLASS, root, mat, 0.01)
-    anchor = bpy.data.objects.new("cable_anchor", None)
-    anchor.empty_display_type = "SPHERE"
-    anchor.empty_display_size = 0.03
-    anchor.location = (0.5, -0.74, 1.29)
-    anchor.parent = root
-    bpy.context.collection.objects.link(anchor)
+    # Tomas del cable (sesión 36, Puertos-de-cable.md): en lugar del borne de poste y aislante sobre el motor,
+    # una toma en el centro de cada cara larga del zócalo (sur y norte), a media altura, para meter el cable
+    # por un lado y sacarlo por el otro (César). cable_socket.py pone los vacíos cable_anchor y cable_socket
+    # y el aro de luz cable_insulator (la del norte, con «_b»).
+    cable_socket.add_socket(finish, root, mat, (0.0, -0.92, 0.4), (0.0, -1.0, 0.0))
+    cable_socket.add_socket(finish, root, mat, (0.0, 0.92, 0.4), (0.0, 1.0, 0.0), index=1)
 
     # Punto de salida del humo: en la boca de la chimenea, bajo la tapa (Godot pone ahí las partículas).
     smoke = bpy.data.objects.new("smoke_origin", None)
@@ -514,7 +513,7 @@ def add_details(root, mat, body_stone) -> None:
 
     # Bloques sueltos en las caras norte y sur del zócalo.
     loose = [((-0.3, 0.92), (0.34, 0.16), 0.25, STONE_A), ((0.25, 0.92), (0.26, 0.14), 0.58, STONE_B),
-             ((0.15, -0.92), (0.32, 0.16), 0.3, STONE_B)]
+             ((0.40, -0.92), (0.26, 0.16), 0.62, STONE_B)]   # el del sur, apartado de la toma
     for i, ((x, y), (w, h), z, color) in enumerate(loose):
         sign = 1 if y > 0 else -1
         finish("stone_block_%d" % i, box((w, 2 * D + 0.02, h), (x, y + sign * D / 2, z)), color, root, mat, 0.01, 1)

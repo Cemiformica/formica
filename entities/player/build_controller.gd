@@ -294,6 +294,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.is_action_pressed("build_rotate"):
 			_drag_flip = not _drag_flip
 		return
+	# Con un cable empezado, el clic derecho lo suelta y no mueve nada (sesión 36, César).
+	if event.is_action_pressed("build_move") and holding_cable() and _cable_from != 0:
+		_cable_from = 0
+		return
 	# Clic derecho: levantar la construcción que miras para moverla, o devolverla si ya la llevas (C2.5).
 	if event.is_action_pressed("build_move") and Aim.pointer_ready():
 		if _carried != null:
@@ -1121,8 +1125,8 @@ func _cable_click() -> void:
 	if problem != "":
 		place_failed.emit(problem)
 		return
+	# El sonido lo pone la clavija de cada punta al encajar (BuildingView, sesión 36): aquí ya no suena nada.
 	island.add_cable(_cable_from, target.id, cable_taut)
-	_play_sound(CABLE_SOUND, BuildingView.cable_anchor(target))
 	cable_changed.emit(true)
 	_cable_from = 0
 
@@ -1156,12 +1160,21 @@ func _update_cable_preview() -> void:
 		_cable_preview.visible = false
 		visible = true
 		return
-	var from: Vector3 = BuildingView.cable_anchor(island.buildings[_cable_from])
+	var start: PlacedBuilding = island.buildings[_cable_from]
 	var to: Vector3
 	var ok: bool = false
 	var target: PlacedBuilding = _aimed_building()
+	var aim: Vector3 = Vector3.INF
 	if target != null and target.id != _cable_from:
-		to = BuildingView.cable_anchor(target)
+		aim = GridMath.footprint_center(target.origin, target.data.size, target.rotation, target.ground_y)
+	else:
+		var aim_hit: Dictionary = _aim_hit()
+		if not aim_hit.is_empty():
+			aim = aim_hit["position"]
+	# El cable sale de la toma más cercana a donde se apunta (el horno tiene dos, sesión 36).
+	var from: Vector3 = BuildingView.cable_anchor(start, aim)
+	if target != null and target.id != _cable_from:
+		to = BuildingView.cable_anchor(target, from)
 		ok = island.cable_problem(_cable_from, target.id) == "" or island.cables.has(Vector2i(mini(_cable_from, target.id), maxi(_cable_from, target.id)))
 	else:
 		var hit: Dictionary = _aim_hit()
@@ -1172,7 +1185,7 @@ func _update_cable_preview() -> void:
 		ok = from.distance_to(to) <= IslandState.MAX_CABLE_LENGTH
 	visible = true
 	_cable_preview.visible = true
-	IslandView.place_cable(_cable_preview, from, to, CABLE_PREVIEW_THICKNESS, cable_taut)
+	IslandView.place_cable(_cable_preview, from, to, CABLE_PREVIEW_THICKNESS, cable_taut, start.ground_y)
 	if ok:
 		_cable_preview.material_override = _cable_ok_material
 	else:

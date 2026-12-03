@@ -64,9 +64,9 @@ func _ready() -> void:
 	Simulation.advance(3.0)
 	_check("quitar carga y rearmar: funciona", m1.output.get_total(gravel) == before + 1)
 
-	# 7) Límites: conexiones ocupadas y distancia.
+	# 7) Límites: ya no hay tope de cables (sesión 36), solo la distancia.
 	var far_pole: PlacedBuilding = island.place(pole_data, Vector2i(30, 0))
-	_check("sin conexiones libres: no", not island.can_add_cable(m1.id, solar.id))
+	_check("sin tope de cables (sesión 36): sí", island.can_add_cable(m1.id, solar.id))
 	_check("demasiado lejos: no", not island.can_add_cable(pole.id, far_pole.id))
 
 	# 8) Quitar el poste quita sus cables y corta la energía.

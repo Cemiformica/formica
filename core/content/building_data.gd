@@ -81,7 +81,8 @@ var _turned_ports: Dictionary = {}
 ## Energía en puntos: positivo = genera, negativo = consume, 0 = no eléctrica (D-068).
 ## Lo que consume cuenta entero mientras esté conectado, trabaje o no.
 @export var power: float = 0.0
-## Cables de energía que admite: máquinas y generadores, 1; poste, 4. 0 = no se conecta.
+## Toma de cable: 0 = no se conecta; más de 0 = tiene toma, sin tope de cables desde la sesión 36. El poste
+## lleva 4 y las máquinas 1 solo para distinguirlos (`BuildingView.is_pole`).
 @export_range(0, 8) var power_connections: int = 0
 ## Puertos de entrada y salida (cintas). Se definen sin girar; giran y se reflejan con la construcción.
 @export var ports: Array[PortData] = []

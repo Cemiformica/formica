@@ -22,7 +22,7 @@ const DETAIL_WIDTH: float = 290.0
 const DETAIL_ICON: Vector2 = Vector2(88, 88)
 const MAX_AMOUNT: int = 99
 const CRAFT_SOUND: AudioStream = preload("res://assets/audio/craft_bench.wav")
-const CRAFT_SOUND_DB: float = -4.0
+const CRAFT_SOUND_DB: float = 2.0   # subido 6 dB (antes −4) a petición de César (sesión 36)
 const CRAFT_PITCH_JITTER: float = 0.06   # ± variación de tono en cada golpe
 ## Pestañas: todo, componentes y herramientas.
 enum Tab { ALL, COMPONENTS, TOOLS }

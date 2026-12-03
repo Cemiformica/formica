@@ -3,12 +3,13 @@
 # Forma: un panel de 7 celdas hexagonales en panal (tecnología de hormiga), inclinado 30° hacia el SUR,
 # sobre un mástil con rótula. Instalación FIJA (D-089: Mira la monta en la isla con células y hierro del
 # Nexo): placa base de hierro atornillada al suelo con 4 pernos y cartelas, mástil, caja de conexiones a
-# media altura (borne y luces) y dos tirantes al norte con sus estacas.
+# media altura (toma del cable y luces) y dos tirantes al norte con sus estacas.
 # Convenciones: norte = +Y, este = +X, origen en el centro de la huella (2×2) a ras de suelo, todo dentro
 # de x, y ∈ [−1, 1]. Sin puertos.
 #
-# Nodos para Godot: cable_insulator (se ilumina en verde con cable), cable_anchor (enganche del cable) y
-# status_light_south/north (luces de estado: encendida si su red funciona, apagada y parpadeando si salta el fusible).
+# Nodos para Godot: cable_insulator (aro de la toma: se ilumina en verde con cable), cable_anchor y cable_socket
+# (cable_socket.py) y
+# status_light_south/southeast/north (luces de estado, una cada 120°: encendida si su red funciona, apagada y parpadeando si salta el fusible).
 #
 # Uso: Editor de texto de Blender → abrir → Alt+P. Si ya existe «solar_panel», lo borra y lo rehace.
 # Dónde tocar: las medidas están en build(); cada pieza dice su color como (fila, columna).
@@ -17,6 +18,15 @@ import bpy
 import bmesh
 import math
 from mathutils import Matrix, Vector
+import importlib
+import os
+import sys
+
+# Toma de cable: pieza común en art/tools/cable_socket.py (sin dejar __pycache__ en el proyecto).
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.normpath(bpy.path.abspath("//../tools")))
+import cable_socket   # Puertos-de-cable.md
+importlib.reload(cable_socket)
 
 PALETTE = 128
 SWATCH = 8
@@ -238,18 +248,24 @@ def build() -> None:
     # Soporte del panel: une la rótula con la placa de fondo.
     finish("panel_mount", box((0.16, 0.12, 0.07), (0.0, 0.0, -0.085)), METAL_DEEP, root, mat, 0.01, transform=to_panel)
 
-    # --- Borne del cable: en un saliente de la cara este del módulo (lejos del panel) ---
-    finish("cable_ledge", box((0.12, 0.14, 0.04), (0.25, 0.0, 0.52)), METAL_DARK, root, mat, 0.008)
-    finish("cable_post", box((0.06, 0.06, 0.08), (0.27, 0.0, 0.58)), METAL, root, mat, 0.008)
-    finish("cable_insulator", prism(6, 0.065, 0.048, 0.6, 0.69, x=0.27, y=0.0), INSULATOR, root, mat, 0.008)
-    empty("cable_anchor", (0.27, 0.0, 0.69), root)
+    # --- Toma del cable (sesión 36, Puertos-de-cable.md): centrada en la cara sur del módulo, la que mira
+    # al jugador con el panel. Sustituye al borne del saliente este; la luz de estado del sur pasa a la cara suroeste.
+    apothem_m = 0.235 * math.cos(math.radians(30))
+    cable_socket.add_socket(finish, root, mat, (0.0, -apothem_m, 0.47), (0.0, -1.0, 0.0))
 
     # --- Luces de estado: en las caras sur y norte del módulo, bajo el panel (César: las dos) ---
     # Godot enciende todo lo que empiece por «status_light_» (los marcos se llaman «status_frame_»).
     apothem = 0.235 * math.cos(math.radians(30))
-    for side, sy in (("south", -1.0), ("north", 1.0)):
-        finish("status_frame_" + side, box((0.16, 0.03, 0.1), (0.0, sy * (apothem + 0.005), 0.4)), METAL_DEEP, root, mat, 0.006)
-        finish("status_light_" + side, box((0.11, 0.02, 0.055), (0.0, sy * (apothem + 0.02), 0.4)), AMBER, root, glow, 0.005)
+    # Tres luces repartidas cada 120° para ver el estado desde cualquier lado (sesión 36, César): suroeste y
+    # sureste, a los dos lados de la toma del cable (que ocupa la cara sur), y norte.
+    for side, turn in (("south", -60.0), ("southeast", 60.0), ("north", 180.0)):
+        rot = Matrix.Rotation(math.radians(turn), 4, "Z")
+        frame = box((0.16, 0.03, 0.1), (0.0, -(apothem + 0.005), 0.4))
+        bmesh.ops.transform(frame, matrix=rot, verts=frame.verts)
+        light = box((0.11, 0.02, 0.055), (0.0, -(apothem + 0.02), 0.4))
+        bmesh.ops.transform(light, matrix=rot, verts=light.verts)
+        finish("status_frame_" + side, frame, METAL_DEEP, root, mat, 0.006)
+        finish("status_light_" + side, light, AMBER, root, glow, 0.005)
 
     tris = 0
     for child in root.children_recursive:

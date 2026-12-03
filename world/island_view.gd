@@ -7,13 +7,16 @@ extends Node3D
 ## y la naturaleza: un `TreeView` por árbol o tocón (B2.7b). Y las estructuras por reparar: una
 ## `RepairSiteView` por cada una (C4.3).
 
-const CABLE_COLOR: Color = Color(0.1, 0.1, 0.11)
+const CABLE_COLOR: Color = Color(0.78, 0.4, 0.22)   # cobre (sesión 36, César: cables de color, no negros)
 ## Grosor de los cables (B3: más gruesos para que se vean bien, petición de César).
 const CABLE_THICKNESS: float = 0.04
 ## Comba de los cables normales: cuánto baja el centro, en proporción a su largo (un cable de 12 m baja 0,48 m).
 const CABLE_SAG_RATIO: float = 0.04
 ## Comba mínima, para que también se note en los cables cortos.
 const CABLE_SAG_MIN: float = 0.06
+## Lo mínimo que queda el punto más bajo de un cable sobre el suelo (sesión 36): con las tomas abajo, la comba
+## no puede meterlo en el terreno; se acorta la comba en lugar de dejarlo atravesar el suelo (César).
+const CABLE_GROUND_CLEARANCE: float = 0.08
 ## Tramos del cable que cuelga y caras del tubo (hexagonal, como todo en Formica).
 const CABLE_SEGMENTS: int = 12
 const CABLE_SIDES: int = 6
@@ -58,6 +61,9 @@ var _grass_mask_pending: bool = false
 ## Líneas de los cables dibujados.
 var _cable_meshes: Array[MeshInstance3D] = []
 var _cable_material: StandardMaterial3D
+## Tomas con cable de cada construcción (id → índices de `BuildingView.cable_sockets`, uno por cable: se repiten
+## si a una toma llegan varios), de `_redraw_cables`.
+var _cabled_sockets: Dictionary[int, Array] = {}
 ## true mientras `_rebuild` crea todas las vistas: las conexiones se repasan una sola vez al final.
 var _rebuilding: bool = false
 ## Velocidad de las cintas (casillas por segundo) y desplazamiento actual de su banda.
@@ -302,13 +308,23 @@ func _redraw_cables() -> void:
 	for mesh: MeshInstance3D in _cable_meshes:
 		mesh.queue_free()
 	_cable_meshes.clear()
+	_cabled_sockets.clear()
 	for cable: Vector2i in _island.cables:
 		if not _island.buildings.has(cable.x) or not _island.buildings.has(cable.y):
 			continue
+		var a: PlacedBuilding = _island.buildings[cable.x]
+		var b: PlacedBuilding = _island.buildings[cable.y]
+		# Cada punta sale de la toma más cercana a la otra construcción (el horno tiene dos, sesión 36).
+		var a_center: Vector3 = GridMath.footprint_center(a.origin, a.data.size, a.rotation, a.ground_y)
+		var b_center: Vector3 = GridMath.footprint_center(b.origin, b.data.size, b.rotation, b.ground_y)
+		var a_socket: int = BuildingView.socket_toward(a, b_center)
+		var b_socket: int = BuildingView.socket_toward(b, a_center)
+		_mark_socket(a.id, a_socket)
+		_mark_socket(b.id, b_socket)
 		var line := MeshInstance3D.new()
 		add_child(line)
-		place_cable(line, BuildingView.cable_anchor(_island.buildings[cable.x]), BuildingView.cable_anchor(_island.buildings[cable.y]),
-				CABLE_THICKNESS, _island.taut_cables.has(cable))
+		place_cable(line, BuildingView.cable_anchor(a, b_center), BuildingView.cable_anchor(b, a_center),
+				CABLE_THICKNESS, _island.taut_cables.has(cable), maxf(a.ground_y, b.ground_y))
 		line.material_override = _cable_material
 		_cable_meshes.append(line)
 	_refresh_cabled()
@@ -340,14 +356,19 @@ func _mark_port(linked: Dictionary[int, Array], building: PlacedBuilding, port: 
 	linked[building.id].append(building.get_ports().find(port))
 
 
-## Enciende el borne de las construcciones que tienen algún cable.
+func _mark_socket(id: int, socket: int) -> void:
+	if not _cabled_sockets.has(id):
+		_cabled_sockets[id] = []
+	_cabled_sockets[id].append(socket)
+
+
+## Enciende el aro y pone la clavija en las tomas que tienen algún cable (sesión 36).
 func _refresh_cabled() -> void:
-	var cabled: Dictionary[int, bool] = {}
-	for cable: Vector2i in _island.cables:
-		cabled[cable.x] = true
-		cabled[cable.y] = true
 	for id: int in _views:
-		_views[id].set_cabled(cabled.has(id))
+		var sockets: Array[int] = []
+		if _cabled_sockets.has(id):
+			sockets.assign(_cabled_sockets[id])
+		_views[id].set_cabled(sockets)
 
 
 ## Convierte `line` en una barra fina de `from` a `to` (también la usa el cable provisional del modo construcción).
@@ -367,11 +388,16 @@ static func place_line(line: MeshInstance3D, from: Vector3, to: Vector3, thickne
 
 
 ## Convierte `line` en un cable de `from` a `to`: un tubo fino que cuelga un poco en el centro o, si es
-## `taut`, recto. El cable provisional del modo construcción usa la misma función.
-static func place_cable(line: MeshInstance3D, from: Vector3, to: Vector3, thickness: float, taut: bool) -> void:
+## `taut`, recto. El cable provisional del modo construcción usa la misma función. `floor_y`: altura del suelo
+## bajo el cable; la comba nunca baja de `floor_y + CABLE_GROUND_CLEARANCE` (sesión 36).
+static func place_cable(line: MeshInstance3D, from: Vector3, to: Vector3, thickness: float, taut: bool,
+		floor_y: float = -INF) -> void:
 	var span: Vector3 = to - from
 	var length: float = span.length()
 	var sag: float = 0.0 if taut else maxf(length * CABLE_SAG_RATIO, CABLE_SAG_MIN)
+	if is_finite(floor_y):
+		var room: float = (from.y + to.y) * 0.5 - (floor_y + CABLE_GROUND_CLEARANCE)
+		sag = clampf(sag, 0.0, maxf(room, 0.0))
 	var segments: int = 1 if taut else CABLE_SEGMENTS
 	var radius: float = thickness * 0.5
 	var vertices := PackedVector3Array()

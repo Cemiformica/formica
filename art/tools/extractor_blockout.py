@@ -1,7 +1,7 @@
 # Extractor (B3.7). 1×2: la CABEZA va sobre una casilla del borde de una veta (3×3) y la COLA queda fuera,
 # con la tolva y el puerto de salida al final (diseño de César: hasta 8 extractores por veta).
 # Metálico, en los grises del Nexo como la placa solar, la cinta y los puertos (v2, César): bastidor de 4
-# pies sobre la veta, carcasa hexagonal con el motor y el borne, taladro a la vista por debajo, conducto
+# pies sobre la veta, carcasa hexagonal con el motor y la toma del cable, taladro a la vista por debajo, conducto
 # cerrado hasta un almacén metálico cuya salida es el puerto estándar.
 # Convenciones: sin girar, la cabeza está al SUR (casilla y ∈ [−1, 0]) y la cola al NORTE (y ∈ [0, 1]),
 # con la salida al norte (la pone Godot: puerto estándar). Origen en el centro de la huella, a ras de suelo.
@@ -10,7 +10,7 @@
 # Para ver cómo encaja, se trae una copia de la veta (colección «ref_vein», no se exporta).
 #
 # Nodos para Godot: status_light_east / status_light_west (puntas de las antenas: verde con sitio, ámbar
-# lleno), cable_insulator, cable_anchor, drill_pivot (lo que cuelga de él gira y sube y baja
+# lleno), cable_insulator (aro de la toma), cable_anchor y cable_socket (cable_socket.py), drill_pivot (lo que cuelga de él gira y sube y baja
 # mientras trabaja), dust_origin (sale polvo donde excava la broca, César) y store_fill_pivot (el
 # mineral de las mirillas: se escala en vertical según lo lleno que esté el almacén).
 #
@@ -30,6 +30,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.normpath(bpy.path.abspath("//../tools")))
 import crest
 importlib.reload(crest)
+import cable_socket   # toma de cable común (Puertos-de-cable.md)
+importlib.reload(cable_socket)
 
 PALETTE = 128
 SWATCH = 8
@@ -317,10 +319,9 @@ def build() -> None:
         finish("antenna_%s_1" % side, strut(p1, p2, 0.026), METAL_DARK, root, mat, 0.0)
         finish("antenna_%s_joint" % side, prism(6, 0.026, 0.026, p1.z - 0.02, p1.z + 0.02, x=p1.x, y=p1.y), ACCENT, root, mat, 0.0)
         finish("status_light_" + side, prism(6, 0.04, 0.028, p2.z - 0.015, p2.z + 0.05, x=p2.x, y=p2.y), GLASS, root, mat, 0.006)
-    # Borne del cable encima, como el del horno.
-    finish("cable_post", box((0.06, 0.06, 0.08), (0.0, hy, 1.2)), METAL, root, mat, 0.008)
-    finish("cable_insulator", prism(6, 0.065, 0.048, 1.22, 1.31, y=hy), GLASS, root, mat, 0.008)
-    empty("cable_anchor", (0.0, hy, 1.31), root)
+    # Toma del cable (sesión 36, Puertos-de-cable.md): arriba de la cabeza, mirando al cielo, delante de las
+    # antenas vista desde la salida (al norte), donde estaba el borne de poste y aislante (César).
+    cable_socket.add_socket(finish, root, mat, (0.0, hy + 0.1, 1.16), (0.0, 0.0, 1.0))
 
     # --- Taladro: eje, espiras y broca de hierro bajo la carcasa. Godot lo gira y lo sube y baja ---
     pivot_pos = Vector((0.0, hy, 0.66))

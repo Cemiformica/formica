@@ -6,7 +6,7 @@
 # central (puerto estándar, lo pone Godot). Origen en el centro de la huella, a ras de suelo.
 # Huella: x ∈ [−1,5, 1,5], y ∈ [−0,5, 0,5]. Regla de puertos: en la casilla central, nada pasa de y = −0,25.
 #
-# Nodos para Godot: cable_insulator, cable_anchor, status_light_east / status_light_west (puntas de las
+# Nodos para Godot: cable_insulator (aro de la toma), cable_anchor y cable_socket (cable_socket.py), status_light_east / status_light_west (puntas de las
 # antenas, que cuelgan de antenna_pivot_east / antenna_pivot_west: Godot las balancea al trabajar), jaw_pivot_east / jaw_pivot_west (lo que cuelga gira en Z: la hoja se cierra hacia delante al
 # talar), chips_origin (sale serrín donde muerde la mandíbula) y store_log_0 … store_log_9 (troncos de las
 # bandejas: Godot enciende tantos como diga lo lleno que esté el almacén).
@@ -27,6 +27,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.normpath(bpy.path.abspath("//../tools")))
 import crest
 importlib.reload(crest)
+import cable_socket   # toma de cable común (Puertos-de-cable.md)
+importlib.reload(cable_socket)
 
 PALETTE = 128
 SWATCH = 8
@@ -433,15 +435,10 @@ def build() -> None:
             log_along_x(lo + 0.03, hi - 0.03, mid_y + ly, z, log_r, root, mat, "store_log_%d" % index)
             index += 1
 
-    # --- Borne del cable: en una ménsula detrás del ala este, por debajo de la bandeja (César) ---
-    bx, by = 1.1, -0.37
-    finish("cable_bracket", box((0.14, 0.16, 0.05), (bx, -0.325, 0.3)), METAL_DARK, root, mat, 0.008)
-    for dx in (-0.045, 0.045):
-        finish("cable_bracket_bolt_%d" % (dx > 0), hex_rivet((bx + dx, -0.255, 0.27), (0, -1, 0), r=0.014),
-               METAL_DEEP, root, mat, 0.0)
-    finish("cable_post", box((0.06, 0.06, 0.08), (bx, by, 0.365)), METAL, root, mat, 0.008)
-    finish("cable_insulator", prism(6, 0.055, 0.042, 0.4, 0.48, x=bx, y=by), GLASS, root, mat, 0.008)
-    empty("cable_anchor", (bx, by, 0.48), root)
+    # --- Toma del cable (sesión 36, Puertos-de-cable.md): arriba de la cabeza, delante de las antenas vista
+    # desde la salida (al sur), sobre la cara inclinada de la nuca y mirando hacia arriba y hacia la salida
+    # (César). Sustituye al borne de la ménsula detrás del ala este.
+    cable_socket.add_socket(finish, root, mat, (0.0, -0.09, 1.13), (0.0, -0.45, 0.89))
 
     tris = 0
     for child in root.children_recursive:

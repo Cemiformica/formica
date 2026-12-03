@@ -10,7 +10,7 @@
 # Altura 3.
 #
 # Nodos para Godot: wheel_pivot (lo que cuelga gira en X: la rueda, su eje y la brida), status_light_north /
-# status_light_south (luces de estado sobre la dinamo), cable_insulator y cable_anchor (borne), y
+# status_light_south (luces de estado sobre la dinamo), cable_insulator (aro de la toma), cable_anchor y cable_socket (cable_socket.py), y
 # splash_origin (donde las paletas salen del agua: salpicaduras).
 #
 # Uso: Editor de texto de Blender → abrir → Alt+P. Si ya existe «water_wheel», lo borra y lo rehace.
@@ -29,6 +29,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.normpath(bpy.path.abspath("//../tools")))
 import crest
 importlib.reload(crest)
+import cable_socket   # toma de cable común (Puertos-de-cable.md)
+importlib.reload(cable_socket)
 
 PALETTE = 128
 SWATCH = 8
@@ -343,10 +345,9 @@ def build() -> None:
     for dy in (-0.36, 0.36):
         for dz in (0.25, 0.95):
             finish("dynamo_rivet_%d_%d" % (dy > 0, int(dz * 100)), hex_rivet((DYN_X - 0.335, dy, dz), (-1, 0, 0), r=0.018), METAL_DEEP, root, mat, 0.0)
-    # Borne del cable, arriba al este.
-    finish("cable_post", box((0.07, 0.07, 0.1), (0.9, 0.0, 1.0)), METAL, root, mat, 0.008)
-    finish("cable_insulator", prism(6, 0.06, 0.045, 1.05, 1.14, x=0.9, y=0.0), GLASS, root, mat, 0.008)
-    empty("cable_anchor", (0.9, 0.0, 1.14), root)
+    # Toma del cable (sesión 36, Puertos-de-cable.md): centrada en la cara este de la dinamo (la de tierra),
+    # abajo, bajo el emblema. Sustituye al borne de poste y aislante.
+    cable_socket.add_socket(finish, root, mat, (0.86, 0.0, 0.27), (1.0, 0.0, 0.0))
     # Salpicaduras: donde las paletas suben del agua (la corriente va hacia −Y en Blender, el sur).
     empty("splash_origin", (WHEEL_X, -0.9, -0.02), root, "SPHERE", 0.06)
 

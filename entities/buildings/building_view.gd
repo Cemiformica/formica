@@ -101,6 +101,27 @@ static var _item_materials: Dictionary[ItemData, StandardMaterial3D] = {}
 ## Punto de enganche del cable de cada modelo, en su espacio local sin girar (null si no tiene).
 ## Se calcula una vez por tipo de construcción.
 static var _anchor_cache: Dictionary = {}
+## Tomas de cable de cada modelo (sesión 36): BuildingData → Array[Transform3D] en el marco del modelo, sin girar.
+static var _socket_cache: Dictionary = {}
+## Chispa de la clavija: proceso y malla compartidos por todas las construcciones.
+static var _spark_process: ParticleProcessMaterial = null
+static var _spark_mesh: QuadMesh = null
+## Clavija de los cables (sesión 36, Puertos-de-cable.md): entra en la toma y de ella salen todos los cables.
+const PLUG_SCENE: PackedScene = preload("res://assets/models/props/cable_plug.glb")
+## De la boca de la toma a la punta de la clavija, por donde salen los cables (cable_plug_blockout.py).
+const PLUG_LENGTH: float = 0.105
+## Animación de la clavija al enchufar y desenchufar (sesión 36): de dónde llega (m, hacia fuera de la toma) y
+## cuánto tarda.
+const PLUG_TRAVEL: float = 0.07
+const PLUG_IN_TIME: float = 0.16
+const PLUG_OUT_TIME: float = 0.12
+## Al encajar la clavija: un «clac» (Audio Studio, sesión 36) y una chispa pequeña en la boca de la toma.
+const PLUG_SOUND: AudioStream = preload("res://assets/audio/cable_plug.wav")
+## Al quitar un cable: el chispazo al revés y un «clac» más agudo (mezcla de la sesión 36).
+const UNPLUG_SOUND: AudioStream = preload("res://assets/audio/cable_unplug.wav")
+const SPARK_COLOR: Color = Color(1.0, 0.82, 0.45)
+const SPARK_COUNT: int = 10
+const SPARK_LIFETIME: float = 0.3
 ## Material del borne encendido, compartido por todos.
 static var _cable_light: StandardMaterial3D = null
 ## Humo de juguete: material de partículas y bolita, compartidos por todas las chimeneas.
@@ -168,6 +189,15 @@ var _belt_corner_exit: int = -1
 ## Solo con modelo: lengüeta de cada puerto (mismo orden que `placed.get_ports()`; null si no tiene) y aislante del borne.
 var _port_tongues: Array[Node3D] = []
 var _insulator: MeshInstance3D = null
+## Aros de luz de cada toma («cable_insulator», «cable_insulator_b»…), en el orden de `cable_sockets`.
+var _insulators: Array[MeshInstance3D] = []
+## Clavijas puestas: índice de la toma → nodo.
+var _plugs: Dictionary[int, Node3D] = {}
+## false hasta la primera llamada a `set_cabled`: las clavijas de una partida cargada aparecen sin animación.
+var _plugs_shown: bool = false
+## Cables que llegaban a cada toma la última vez (índice → número): si llega uno más a una clavija que ya estaba,
+## suena el «clac» sin animarla.
+var _socket_cables: Dictionary[int, int] = {}
 ## Modelo con piezas de unión (sesión 32); null si no se une con nada.
 var _join_model: Node3D = null
 ## Solo máquinas con modelo: material propio de la brasa, humo, pivote del fuelle y estado del calor.
@@ -326,9 +356,14 @@ func refresh_joins() -> void:
 	show_joins(_join_model, func(offset: Vector2i) -> bool: return island.joins_at(origin + offset, group))
 
 
-## Punto del mundo donde se engancha un cable a esta construcción: el nodo «cable_anchor» del modelo
+## Punto del mundo donde se engancha un cable a esta construcción. Con tomas (sesión 36): la punta de la clavija
+## de la toma más cercana a `toward` (el horno tiene dos). Sin tomas: el nodo «cable_anchor» del modelo
 ## (reflejado y girado como la construcción) o, si no lo tiene, arriba del todo, en su centro.
-static func cable_anchor(p_placed: PlacedBuilding) -> Vector3:
+static func cable_anchor(p_placed: PlacedBuilding, toward: Vector3 = Vector3.INF) -> Vector3:
+	var sockets: Array[Transform3D] = cable_sockets(p_placed)
+	if not sockets.is_empty():
+		var socket: Transform3D = sockets[socket_toward(p_placed, toward)]
+		return socket.origin - socket.basis.z * PLUG_LENGTH
 	var center: Vector3 = GridMath.footprint_center(p_placed.origin, p_placed.data.size, p_placed.rotation, p_placed.ground_y)
 	var local: Variant = _model_anchor(p_placed.data)
 	if local != null:
@@ -337,6 +372,40 @@ static func cable_anchor(p_placed: PlacedBuilding) -> Vector3:
 			offset.z = -offset.z # primero se refleja (como el modelo, escala −1 en Z) y luego se gira
 		return center + offset.rotated(Vector3.UP, GridMath.rotation_to_yaw(p_placed.rotation))
 	return center + Vector3(0.0, body_height(p_placed.data) - 0.1, 0.0)
+
+
+## Tomas de cable en el mundo (nodos «cable_socket», «cable_socket_b»… del modelo): en la boca del hueco, con −Z
+## hacia fuera. Vacío si el modelo no tiene tomas.
+static func cable_sockets(p_placed: PlacedBuilding) -> Array[Transform3D]:
+	var result: Array[Transform3D] = []
+	var center: Vector3 = GridMath.footprint_center(p_placed.origin, p_placed.data.size, p_placed.rotation, p_placed.ground_y)
+	var turn := Basis(Vector3.UP, GridMath.rotation_to_yaw(p_placed.rotation))
+	for local: Transform3D in _model_sockets(p_placed.data):
+		var origin: Vector3 = local.origin
+		var out: Vector3 = -local.basis.z
+		if p_placed.flipped:
+			origin.z = -origin.z # como el modelo: primero se refleja y luego se gira
+			out.z = -out.z
+		out = (turn * out).normalized()
+		var up: Vector3 = Vector3.FORWARD if absf(out.y) > 0.95 else Vector3.UP
+		result.append(Transform3D(Basis.looking_at(out, up), center + turn * origin))
+	return result
+
+
+## Índice de la toma cuya clavija queda más cerca de `toward` (0 si solo hay una o `toward` no es finito).
+static func socket_toward(p_placed: PlacedBuilding, toward: Vector3) -> int:
+	var sockets: Array[Transform3D] = cable_sockets(p_placed)
+	if sockets.size() <= 1 or not toward.is_finite():
+		return 0
+	var best: int = 0
+	var best_distance: float = INF
+	for i: int in sockets.size():
+		var tip: Vector3 = sockets[i].origin - sockets[i].basis.z * PLUG_LENGTH
+		var distance: float = tip.distance_squared_to(toward)
+		if distance < best_distance:
+			best_distance = distance
+			best = i
+	return best
 
 
 ## Caja logística (D-093; C2b): el modelo trae nueve versiones de la cámara, una por combinación de entrada
@@ -351,6 +420,27 @@ static func show_output_tunnel(model: Node3D, turn: int) -> void:
 		var tunnel := model.find_child(OUTPUT_TUNNELS[i], true, false) as Node3D
 		if tunnel != null:
 			tunnel.visible = i == posmod(turn, OUTPUT_TUNNELS.size())
+
+
+## Tomas «cable_socket*» dentro del modelo (sin girar), ordenadas por nombre. Instancia el modelo una sola vez.
+static func _model_sockets(data: BuildingData) -> Array[Transform3D]:
+	if not _socket_cache.has(data):
+		var result: Array[Transform3D] = []
+		if data.scene != null:
+			var model := data.scene.instantiate() as Node3D
+			var found: Array[Node] = model.find_children("cable_socket*", "Node3D", true, false)
+			found.sort_custom(func(a: Node, b: Node) -> bool: return String(a.name) < String(b.name))
+			for socket: Node in found:
+				# Fuera del árbol no hay transformaciones globales: se suman a mano las de sus padres.
+				var xform: Transform3D = (socket as Node3D).transform
+				var node: Node = socket.get_parent()
+				while node != model and node is Node3D:
+					xform = (node as Node3D).transform * xform
+					node = node.get_parent()
+				result.append(xform)
+			model.free()
+		_socket_cache[data] = result
+	return _socket_cache[data]
 
 
 ## Posición de «cable_anchor» dentro del modelo (sin girar), o null. Instancia el modelo una sola vez.
@@ -410,6 +500,10 @@ func setup(p_placed: PlacedBuilding, p_island: IslandState) -> void:
 			model.scale.z = -1.0
 		add_child(model)
 		_insulator = model.find_child("cable_insulator", true, false) as MeshInstance3D
+		# Un aro por toma, en el orden de las tomas: «cable_insulator», «cable_insulator_b»… (sesión 36).
+		for ring: Node in model.find_children("cable_insulator*", "MeshInstance3D", true, false):
+			_insulators.append(ring as MeshInstance3D)
+		_insulators.sort_custom(func(a: MeshInstance3D, b: MeshInstance3D) -> bool: return String(a.name) < String(b.name))
 		_add_port_models()
 		show_output_tunnel(model, placed.output_turn)
 		_setup_machine_visuals(model)
@@ -1522,22 +1616,134 @@ func _update_status_lights(delta: float) -> void:
 	_status_material.emission_energy_multiplier = STATUS_ENERGY if lit else 0.0
 
 
-## Ilumina el borne si la construcción tiene algún cable, llegue o no la energía (decisión de César:
-## sirve para ver de un vistazo qué está bien montado).
-func set_cabled(cabled: bool) -> void:
-	_cabled = cabled
-	if _insulator == null:
+## Ilumina el aro de las tomas que tienen cable y les pone la clavija, llegue o no la energía (decisión de César:
+## sirve para ver de un vistazo qué está bien montado). `sockets`: índice de la toma de cada cable (en el orden
+## de `cable_sockets`, repetido si llegan varios); en un modelo sin tomas basta con que no esté vacío.
+func set_cabled(sockets: Array[int]) -> void:
+	_cabled = not sockets.is_empty()
+	if _cable_light == null:
+		_cable_light = StandardMaterial3D.new()
+		_cable_light.albedo_color = CABLE_LIGHT_COLOR
+		_cable_light.emission_enabled = true
+		_cable_light.emission = CABLE_LIGHT_COLOR
+		_cable_light.emission_energy_multiplier = 1.0
+	if _insulators.is_empty() and _insulator != null:
+		_insulators.append(_insulator)
+	for i: int in _insulators.size():
+		var lit: bool = sockets.has(i) or (_insulators.size() == 1 and _cabled)
+		_insulators[i].material_override = _cable_light if lit else null
+	_update_plugs(sockets)
+
+
+## Pone una clavija en cada toma con cable y quita las de las tomas que se han quedado sin él.
+func _update_plugs(sockets: Array[int]) -> void:
+	var transforms: Array[Transform3D] = cable_sockets(placed)
+	var animate: bool = _plugs_shown and is_inside_tree()
+	_plugs_shown = true
+	var before: Dictionary[int, int] = _socket_cables.duplicate()
+	_socket_cables.clear()
+	for i: int in sockets:
+		_socket_cables[i] = _socket_cables.get(i, 0) + 1
+	for i: int in _plugs.keys():
+		if not sockets.has(i) or i >= transforms.size():
+			var old: Node3D = _plugs[i]
+			_plugs.erase(i)
+			if animate:
+				_play_plug_sound(UNPLUG_SOUND, old.global_position)
+				# Sale hacia fuera y desaparece.
+				var tween := old.create_tween()
+				tween.tween_property(old, "global_position", old.global_position - old.global_basis.z * PLUG_TRAVEL, PLUG_OUT_TIME)
+				tween.tween_callback(old.queue_free)
+			else:
+				old.queue_free()
+	if animate:
+		# Un cable menos en una clavija que se queda: suena el desenchufe sin moverla.
+		for i: int in before:
+			if _plugs.has(i) and sockets.count(i) > 0 and sockets.count(i) < before[i]:
+				_play_plug_sound(UNPLUG_SOUND, transforms[i].origin)
+	for i: int in _socket_cables.keys(): # cada toma una vez, aunque le lleguen varios cables
+		if i >= transforms.size():
+			continue
+		if _plugs.has(i): # ya estaba: se recoloca (la construcción puede haberse movido)
+			_plugs[i].global_transform = transforms[i]
+			if animate and sockets.count(i) > before.get(i, 0):
+				_plug_spark(transforms[i]) # un cable más en una clavija ya puesta: «clac» y chispa, sin moverla
+			continue
+		var plug := PLUG_SCENE.instantiate() as Node3D
+		plug.top_level = true # se coloca en el mundo, como la toma
+		add_child(plug)
+		plug.global_transform = transforms[i]
+		_plugs[i] = plug
+		if animate:
+			# Entra desde fuera con un pequeño rebote, como al encajar (sesión 36).
+			var seated: Vector3 = transforms[i].origin
+			plug.global_position = seated - transforms[i].basis.z * PLUG_TRAVEL
+			var tween := plug.create_tween()
+			tween.tween_property(plug, "global_position", seated, PLUG_IN_TIME).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			var socket: Transform3D = transforms[i]
+			tween.tween_callback(func() -> void: _plug_spark(socket))
+
+
+## Sonido de la clavija en `at` (enchufar o desenchufar), un reproductor que se borra al acabar.
+func _play_plug_sound(stream: AudioStream, at: Vector3) -> void:
+	var sound := AudioStreamPlayer3D.new()
+	sound.stream = stream
+	sound.bus = &"SFX"
+	sound.pitch_scale = randf_range(0.94, 1.06)
+	sound.top_level = true
+	add_child(sound)
+	sound.global_position = at
+	sound.finished.connect(sound.queue_free)
+	sound.play()
+
+
+## «Clac» y chispa al encajar la clavija en `socket` (sesión 36). La chispa sale de la boca hacia fuera y se
+## borra sola.
+func _plug_spark(socket: Transform3D) -> void:
+	if not is_inside_tree():
 		return
-	if cabled:
-		if _cable_light == null:
-			_cable_light = StandardMaterial3D.new()
-			_cable_light.albedo_color = CABLE_LIGHT_COLOR
-			_cable_light.emission_enabled = true
-			_cable_light.emission = CABLE_LIGHT_COLOR
-			_cable_light.emission_energy_multiplier = 1.0
-		_insulator.material_override = _cable_light
-	else:
-		_insulator.material_override = null
+	var out: Vector3 = -socket.basis.z
+	_play_plug_sound(PLUG_SOUND, socket.origin)
+	if _spark_process == null:
+		_spark_process = ParticleProcessMaterial.new()
+		_spark_process.direction = Vector3(0.0, 0.0, -1.0) # hacia fuera de la toma (−Z local)
+		_spark_process.spread = 55.0
+		_spark_process.initial_velocity_min = 1.2
+		_spark_process.initial_velocity_max = 2.4
+		_spark_process.gravity = Vector3(0.0, -6.0, 0.0)
+		_spark_process.scale_min = 0.6
+		_spark_process.scale_max = 1.0
+		var fade := Gradient.new()
+		fade.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
+		fade.set_color(1, Color(1.0, 0.6, 0.2, 0.0))
+		var ramp := GradientTexture1D.new()
+		ramp.gradient = fade
+		_spark_process.color_ramp = ramp
+		_spark_mesh = QuadMesh.new()
+		_spark_mesh.size = Vector2(0.025, 0.025)
+		var spark_material := StandardMaterial3D.new()
+		spark_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		spark_material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		spark_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		spark_material.vertex_color_use_as_albedo = true
+		spark_material.albedo_color = SPARK_COLOR
+		spark_material.emission_enabled = true
+		spark_material.emission = SPARK_COLOR
+		spark_material.emission_energy_multiplier = 3.0
+		_spark_mesh.material = spark_material
+	var spark := GPUParticles3D.new()
+	spark.top_level = true
+	spark.one_shot = true
+	spark.explosiveness = 0.9
+	spark.amount = SPARK_COUNT
+	spark.lifetime = SPARK_LIFETIME
+	spark.local_coords = false
+	spark.process_material = _spark_process
+	spark.draw_pass_1 = _spark_mesh
+	spark.finished.connect(spark.queue_free)
+	add_child(spark)
+	spark.global_transform = Transform3D(socket.basis, socket.origin + out * PLUG_LENGTH * 0.5)
+	spark.emitting = true
 
 
 ## Un cubito por puerto, pegado al borde de su casilla por el lado del puerto.

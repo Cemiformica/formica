@@ -1,4 +1,4 @@
-# Poste eléctrico (B3.7). 1×1, admite 4 cables. Se fabrica en la isla, así que va en el estilo
+# Poste eléctrico (B3.7). 1×1, admite cables sin tope (sesión 36). Se fabrica en la isla, así que va en el estilo
 # rudimentario de Isla Alba (guía de arte §2): madera, piedra y arcilla, no los grises del Nexo.
 # Forma: base de piedra con dos cuñas que calzan el palo; palo de madera desbastado (6 lados) con dos
 # atados de fibra; cruceta corta con dos tornapuntas; arriba, un aislante de arcilla cocida con una
@@ -6,8 +6,8 @@
 # Convenciones: norte = +Y, este = +X, origen en el centro de la casilla a ras de suelo, todo dentro de
 # x, y ∈ [−0,5, 0,5]. Sin puertos.
 #
-# Nodos para Godot: cable_insulator (aislante y su hilo: se ilumina en verde con cable) y cable_anchor
-# (punta del aislante: ahí se juntan todos los cables).
+# Nodos para Godot: cable_insulator (aro de la toma de la punta: se ilumina en verde con cable), cable_anchor y
+# cable_socket (cable_socket.py): ahí se juntan todos los cables, sin tope (sesión 36).
 #
 # Uso: Editor de texto de Blender → abrir → Alt+P. Si ya existe «power_pole», lo borra y lo rehace.
 # Dónde tocar: las medidas están en build(); cada pieza dice su color como (fila, columna).
@@ -16,6 +16,15 @@ import bpy
 import bmesh
 import math
 from mathutils import Matrix, Vector
+import importlib
+import os
+import sys
+
+# Toma de cable: pieza común en art/tools/cable_socket.py (sin dejar __pycache__ en el proyecto).
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.normpath(bpy.path.abspath("//../tools")))
+import cable_socket   # Puertos-de-cable.md
+importlib.reload(cable_socket)
 
 PALETTE = 128
 SWATCH = 8
@@ -178,20 +187,10 @@ def build() -> None:
         # Clavija de madera en cada punta de la cruceta (silueta de poste de telégrafo).
         finish("arm_peg_%d" % i, prism(6, 0.025, 0.02, arm_z + 0.04, arm_z + 0.12, x=sx * 0.26), WOOD_END, root, mat, 0.0)
 
-    # --- Aislante de arcilla cocida con una vuelta de hilo de cobre (una sola malla: se ilumina entera) ---
-    bm = bmesh.new()
-    z0 = POST_TOP + 0.03
-    clay = []
-    clay += prism(8, 0.05, 0.05, z0, z0 + 0.05, bm=bm)                    # cuello sobre el palo
-    clay += prism(8, 0.11, 0.07, z0 + 0.05, z0 + 0.09, bm=bm)             # campana de abajo
-    clay += prism(8, 0.06, 0.06, z0 + 0.09, z0 + 0.12, bm=bm)
-    clay += prism(8, 0.09, 0.055, z0 + 0.12, z0 + 0.15, bm=bm)            # campana de arriba
-    clay += prism(8, 0.045, 0.04, z0 + 0.15, INSULATOR_TOP, bm=bm)        # punta
-    wire = prism(8, 0.075, 0.075, z0 + 0.093, z0 + 0.117, bm=bm)          # vuelta de hilo de cobre
-    paint(bm, CLAY, clay)
-    paint(bm, COPPER, wire)
-    finish("cable_insulator", bm, None, root, mat, 0.0, painted=True)
-    empty("cable_anchor", (0.0, 0.0, INSULATOR_TOP), root)
+    # --- Toma del cable (sesión 36, Puertos-de-cable.md): en la punta del palo, donde estaba el aislante de
+    # arcilla, mirando al cielo: la clavija se ve arriba, enchufada hacia abajo (César). De ella salen todos
+    # los cables, sin tope.
+    cable_socket.add_socket(finish, root, mat, (0.0, 0.0, POST_TOP), (0.0, 0.0, 1.0))
 
     tris = 0
     for child in root.children_recursive:
