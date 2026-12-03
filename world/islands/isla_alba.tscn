@@ -3,16 +3,14 @@
 [ext_resource type="Script" path="res://world/islands/isla_alba.gd" id="1_alba"]
 [ext_resource type="PackedScene" path="res://entities/player/player.tscn" id="2_player"]
 [ext_resource type="Script" path="res://world/island_view.gd" id="3_islandview"]
+[ext_resource type="Shader" path="res://entities/nature/sky.gdshader" id="4_sky"]
 
-[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
-sky_top_color = Color(0.3, 0.56, 0.88, 1)
-sky_horizon_color = Color(0.86, 0.85, 0.78, 1)
-ground_bottom_color = Color(0.04, 0.14, 0.22, 1)
-ground_horizon_color = Color(0.55, 0.68, 0.74, 1)
-sun_angle_max = 20.0
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_sky"]
+shader = ExtResource("4_sky")
 
 [sub_resource type="Sky" id="Sky_main"]
-sky_material = SubResource("ProceduralSkyMaterial_sky")
+sky_material = SubResource("ShaderMaterial_sky")
+process_mode = 1
 
 [sub_resource type="Environment" id="Environment_main"]
 background_mode = 2
@@ -29,7 +27,8 @@ glow_enabled = true
 glow_intensity = 0.35
 glow_bloom = 0.02
 fog_enabled = true
-fog_light_color = Color(0.78, 0.85, 0.92, 1)
+fog_light_color = Color(0.85, 0.86, 0.86, 1)
+fog_sun_scatter = 0.15
 fog_density = 0.004
 fog_sky_affect = 0.0
 adjustment_enabled = true
@@ -43,9 +42,9 @@ script = ExtResource("1_alba")
 environment = SubResource("Environment_main")
 
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="." groups=["sun"]]
-transform = Transform3D(-0.8660254, -0.43301278, 0.25, 0, 0.49999997, 0.86602545, -0.50000006, 0.75, -0.43301266, 0, 0, 0)
-light_color = Color(1, 0.93, 0.8, 1)
-light_energy = 1.25
+transform = Transform3D(-0.8660254, -0.3214, 0.383, 0, 0.766, 0.6428, -0.5, 0.5567, -0.6634, 0, 0, 0)
+light_color = Color(1, 0.9, 0.72, 1)
+light_energy = 1.35
 shadow_enabled = true
 shadow_opacity = 0.85
 shadow_blur = 1.5

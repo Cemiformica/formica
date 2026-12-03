@@ -53,6 +53,10 @@ const GRASS_PLAYER_PARAM: StringName = &"player_position"
 @export var swim_exit_depth: float = 0.85 ## Nadando, si el agua baja de esta hondura (orilla), vuelve a andar.
 @export var swim_float_depth: float = 1.05 ## Al flotar, sus pies quedan a esta hondura (el agua le llega al pecho).
 @export var swim_wave_follow: float = 0.35 ## Cuánto de la ola sigue al flotar (1 = toda, como una boya; César: demasiado).
+@export var swim_camera_wave: float = 1.8 ## Cuánto sube y baja la cámara con la ola al flotar, además de lo que ya sube el cuerpo (1 = la ola entera; sesión 39, César: la cámara se quedaba quieta).
+@export var swim_entry_dip: float = 0.12 ## Al entrar en el agua honda, la cámara baja esto (m) y vuelve despacio: Mira «pesa» (sesión 39, César).
+@export var swim_entry_dip_fall: float = 0.18 ## Lo que baja de más (m) si entra cayendo deprisa (desde `swim_entry_dip_fall_speed`).
+@export var swim_entry_dip_fall_speed: float = 8.0 ## Velocidad de caída (m/s) a la que se hunde del todo (`swim_entry_dip` + `swim_entry_dip_fall`).
 @export var swim_speed: float = 2.6 ## Velocidad nadando (m/s).
 @export var swim_sprint_speed: float = 3.6 ## Velocidad nadando con Mayús (m/s).
 @export var swim_acceleration: float = 14.0 ## Rapidez para alcanzar la velocidad nadando (m/s²).
@@ -122,6 +126,11 @@ var _exit_t: float = -1.0
 ## Agua (C9, paso 4): hondura a los pies, si nada, y la capa del terreno que sabe dónde está el agua.
 var _water_depth: float = 0.0
 var _swimming: bool = false
+## Cuánto se mece la cámara con las olas (0 a 1): 1 flotando en la superficie, se apaga al bucear y al salir del agua.
+var _swim_bob: float = 0.0
+## Hundimiento de la cámara al entrar en el agua: lo que baja ahora y lo que baja del todo (esto vuelve a 0 despacio).
+var _water_dip: float = 0.0
+var _water_dip_target: float = 0.0
 ## Al salir del agua en el aire (con el salto), hasta tocar el suelo no se acelera como en tierra (César).
 var _left_water: bool = false
 var _terrain_view: TerrainView = null
@@ -218,6 +227,24 @@ func _process(delta: float) -> void:
 	if terrain != null:
 		level = terrain.water_level_at(origin.x, origin.z)
 	origin.y = _clear_of_surface(origin.y, level)
+	# Flotando (sesión 39, César): la cámara sube y baja con la ola, sin inclinarse. El cuerpo
+	# sigue solo parte de la ola (`swim_wave_follow`), así que el resto se lo pone aquí a la cámara, que no afecta a la
+	# física. Se apaga sola al bucear y al salir del agua.
+	var bob_target: float = 0.0
+	if _swimming and terrain != null and level > TerrainView.NO_WATER_SURFACE + 1.0:
+		bob_target = 1.0 - smoothstep(0.0, 1.5, level - origin.y)
+	_swim_bob = lerpf(_swim_bob, bob_target, 1.0 - exp(-4.0 * delta))
+	if _swim_bob > 0.001 and terrain != null and level > TerrainView.NO_WATER_SURFACE + 1.0:
+		var calm_level: float = terrain.water_level_at(origin.x, origin.z, 0.0)
+		origin.y += (level - calm_level) * swim_camera_wave * _swim_bob
+	# Al entrar en el agua (sesión 39, César): la cámara se hunde un poco y sube despacio, como si Mira pesara. Baja
+	# suave (nunca de golpe, D-316) y los ojos no pasan de 8 cm sobre la superficie hacia abajo: así no se ve «a medias».
+	_water_dip_target = lerpf(_water_dip_target, 0.0, 1.0 - exp(-1.6 * delta))
+	_water_dip = lerpf(_water_dip, _water_dip_target, 1.0 - exp(-10.0 * delta))
+	if _water_dip > 0.001:
+		origin.y -= _water_dip
+		if not _eyes_under and level > TerrainView.NO_WATER_SURFACE + 1.0:
+			origin.y = maxf(origin.y, level + 0.08)
 	camera.global_transform = Transform3D(head.global_transform.basis, origin)
 	var moving: bool = Vector2(velocity.x, velocity.z).length() > walk_speed + 0.5
 	var target_fov: float = _base_fov + (sprint_fov_boost if _sprinting and moving else 0.0)
@@ -368,6 +395,8 @@ func _update_water() -> void:
 		_swimming = _water_depth > swim_enter_depth
 		if _swimming:
 			footsteps.splash(-velocity.y)
+			_water_dip_target = swim_entry_dip + swim_entry_dip_fall \
+					* clampf(-velocity.y / swim_entry_dip_fall_speed, 0.0, 1.0)
 			_left_water = false
 
 

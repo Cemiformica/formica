@@ -5,7 +5,7 @@
 #     en el fondo): el shader del fondo (`seabed_plants.gdshader`) las dibuja por las dos caras.
 #   - shell_spiral: caracola de anillos hexagonales que se estrechan y giran en espiral, tumbada en la arena.
 #   - shell_fan: concha de abanico (vieira) con 7 costillas y las dos orejitas de la bisagra.
-#   - shell_half: almeja abierta, con una perla blanca dentro (detalle de juguete).
+#   - shell_half: almeja cerrada (dos valvas juntas, una abombada encima y otra más clara debajo). Sesión 39: antes abierta con perla.
 #   - starfish: estrella de SEIS brazos (el hexágono del emblema y del panal), con el lomo de cada brazo marcado.
 # Segunda tanda:
 #   - kelp_N: alga larga de 1,2–2,2 m: tallo curvo de paja, 8–11 hojas alargadas (láminas de una cara) y un flotador
@@ -317,25 +317,20 @@ def valve(size, squash):
 
 
 def clam(name, root, mat, rng, size, color):
-    # Almeja abierta: una valva boca abajo en la arena y la otra levantada sobre la bisagra; una perla blanca dentro.
-    lower = valve(size, 0.38)
+    # Almeja CERRADA (sesión 39, César: abierta y con perla no convencía): dos valvas juntas. La de arriba, abombada y un
+    # poco más grande; la de abajo, más plana y de otro tono, asoma como un borde claro.
+    # Sin perla. Apoyada en la arena.
+    lower = valve(size * 0.96, 0.3)
     bmesh.ops.scale(lower, vec=(1, 1, -1), verts=lower.verts)          # cuenco hacia arriba
     bmesh.ops.reverse_faces(lower, faces=lower.faces)
-    bmesh.ops.translate(lower, vec=(0, 0, size * 0.38), verts=lower.verts)
-    upper = valve(size, 0.38)
-    # La de arriba, apoyada sobre el borde de la de abajo y abierta unos 55° sobre la bisagra (el borde de atrás).
-    bmesh.ops.translate(upper, vec=(0, 0, size * 0.38), verts=upper.verts)
-    hinge = Vector((0, -size * 0.82, size * 0.38))
-    bmesh.ops.rotate(upper, verts=upper.verts, cent=hinge, matrix=Matrix.Rotation(math.radians(55), 3, "X"))
-    pearl = bmesh.new()
-    bmesh.ops.create_icosphere(pearl, subdivisions=1, radius=size * 0.22)
-    bmesh.ops.translate(pearl, vec=(0, size * 0.05, size * 0.3), verts=pearl.verts)
-    shells = join([lower, upper])
+    bmesh.ops.translate(lower, vec=(0, 0, size * 0.3), verts=lower.verts)
+    upper = valve(size * 1.02, 0.55)
+    bmesh.ops.translate(upper, vec=(0, 0, size * 0.3), verts=upper.verts)
     spin = Matrix.Rotation(rng.uniform(0, math.tau), 3, "Z")
-    for bm in (shells, pearl):
+    for bm in (upper, lower):
         bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=spin)
-    finish(name + "_shells", shells, root, mat, color)
-    finish(name + "_pearl", closed(pearl), root, mat, BONE, smooth=True)
+    finish(name + "_shells", upper, root, mat, color)
+    finish(name + "_base", lower, root, mat, BONE)
 
 
 def star(name, root, mat, rng, size, color):

@@ -6,30 +6,53 @@ extends FaunaGroups
 ## desaparecer de golpe. Unas veces es una nube de estorninos (`cloud_birds` aves que se estiran, se pliegan y giran) y
 ## otras una formación en V (`v_birds` aves); la forma la calcula `bird_flock.gdshader`.
 ## Las aves son una «V» diminuta creada aquí (no hace falta modelo: de lejos solo se ven motas).
+## Desde la sesión 39, dos momentos especiales (César): a veces una nube de estorninos llega, **danza** un rato girando
+## cerca de la isla y se va (`dance_chance`), y a veces una V **pasa por encima** de Mira, baja y más deprisa
+## (`flyover_chance`), con las aves a su tamaño real.
 ## Dónde tocar: los valores de abajo y los del shader (tamaño, color, neblina, aleteo, medidas de la nube y de la V).
 
 const FLOCK_SHADER: Shader = preload("res://entities/nature/bird_flock.gdshader")
 
 ## Segundos entre una bandada y la siguiente; la primera, antes.
-var spawn_interval: Vector2 = Vector2(45.0, 150.0)
-var first_spawn: Vector2 = Vector2(8.0, 25.0)
+## Sesión 39 (César: con el cielo nuevo costaba verlas): más a menudo, más cerca y más grandes.
+var spawn_interval: Vector2 = Vector2(30.0, 90.0)
+var first_spawn: Vector2 = Vector2(6.0, 15.0)
 ## Cuántas a la vez como mucho.
 var max_flocks: int = 2
-var distance: Vector2 = Vector2(180.0, 320.0)
-var altitude: Vector2 = Vector2(35.0, 80.0)
+var distance: Vector2 = Vector2(130.0, 240.0)
+var altitude: Vector2 = Vector2(30.0, 70.0)
 ## Trozo del horizonte que recorren (grados vistos desde la isla) y cuánto tardan (s).
 var sweep_degrees: Vector2 = Vector2(50.0, 110.0)
 var duration: Vector2 = Vector2(55.0, 95.0)
 ## Qué parte del viaje tardan en crecer al llegar y en encogerse al irse.
 var grow_part: float = 0.15
 var cloud_chance: float = 0.6
-var cloud_birds: Vector2i = Vector2i(150, 260)
+var cloud_birds: Vector2i = Vector2i(160, 260)
 var v_birds: Vector2i = Vector2i(9, 17)
+## Danza sobre la isla: probabilidad, a qué distancia del centro de la isla y a qué altura gira, radio de sus vueltas (m),
+## lo deprisa que da la vuelta (rad/s) y cuánto dura (s; llegar e irse incluidos, que son `dance_travel` de la duración).
+## Sesión 39: a 0 (César: se acercaba demasiado y se notaba que no eran aves). El código sigue por si se retoma con otro modelo.
+var dance_chance: float = 0.0
+var dance_distance: Vector2 = Vector2(60.0, 100.0)
+var dance_altitude: Vector2 = Vector2(28.0, 45.0)
+var dance_orbit: float = 30.0
+var dance_turn_speed: float = 0.12
+var dance_duration: Vector2 = Vector2(70.0, 110.0)
+var dance_travel: float = 0.2
+## Paso por encima: probabilidad, altura sobre la cámara (m), distancia desde la que llega y a la que se va (m), cuánto
+## tarda (s) y tamaño de las aves respecto a las lejanas (de cerca, a su tamaño real).
+var flyover_chance: float = 0.0   # descartado (César, sesión 39: de cerca se notaba que no eran aves); se deja el código
+var flyover_height: Vector2 = Vector2(22.0, 32.0)
+var flyover_reach: float = 260.0
+var flyover_duration: Vector2 = Vector2(30.0, 40.0)
+var flyover_bird_scale: float = 0.45
 
 var _center: Vector2 = Vector2.ZERO
 var _timer: float = 0.0
 var _material: ShaderMaterial
 var _bird_mesh: ArrayMesh
+## Forma de la próxima bandada que se cree: -1 al azar, 0 nube de estorninos, 1 V.
+var _next_kind: int = -1
 
 
 func _init() -> void:
@@ -68,12 +91,34 @@ func _process(delta: float) -> void:
 			continue
 		var from: Vector3 = group["from"]
 		var to: Vector3 = group["to"]
-		node.position = from.lerp(to, part)
-		var grow: float = smoothstep(0.0, grow_part, part) * (1.0 - smoothstep(1.0 - grow_part, 1.0, part))
+		var grow_edge: float = grow_part
+		if group.has("center"):
+			# Danza: llega desde `from`, da vueltas alrededor de `center` y se va hacia `to`.
+			var center: Vector3 = group["center"]
+			var angle: float = float(group["phase"]) + elapsed * dance_turn_speed * float(group["turn"])
+			var orbit: Vector3 = center + Vector3(cos(angle), 0.25 * sin(angle * 2.0), sin(angle)) * dance_orbit
+			var arrived: float = smoothstep(0.0, dance_travel, part)
+			var leaving: float = smoothstep(1.0 - dance_travel, 1.0, part)
+			node.position = from.lerp(orbit, arrived).lerp(to, leaving)
+			grow_edge = 0.06
+		else:
+			node.position = from.lerp(to, part)
+		var grow: float = smoothstep(0.0, grow_edge, part) * (1.0 - smoothstep(1.0 - grow_edge, 1.0, part))
 		node.set_instance_shader_parameter("flock_grow", grow)
 
 
 func _spawn_flock() -> void:
+	var roll: float = _rng.randf()
+	if roll < dance_chance:
+		_spawn_dance()
+	elif roll < dance_chance + flyover_chance and _spawn_flyover():
+		pass
+	else:
+		_spawn_crossing()
+
+
+## La de siempre: cruza un trozo del horizonte, lejos.
+func _spawn_crossing() -> void:
 	var start_angle: float = _rng.randf() * TAU
 	var sweep: float = deg_to_rad(_rng.randf_range(sweep_degrees.x, sweep_degrees.y)) * (1.0 if _rng.randf() < 0.5 else -1.0)
 	var radius: float = _rng.randf_range(distance.x, distance.y)
@@ -82,17 +127,57 @@ func _spawn_flock() -> void:
 	var to2: Vector2 = _center + Vector2.from_angle(start_angle + sweep) * radius * _rng.randf_range(0.9, 1.1)
 	var from := Vector3(from2.x, height, from2.y)
 	var to := Vector3(to2.x, height + _rng.randf_range(-10.0, 10.0), to2.y)
+	_next_kind = -1
+	_add_flock(from, to, _rng.randf_range(duration.x, duration.y), {})
+
+
+## Danza: una nube de estorninos llega de lejos, gira un rato cerca de la isla y se va por otro lado.
+func _spawn_dance() -> void:
+	var angle: float = _rng.randf() * TAU
+	var near: Vector2 = _center + Vector2.from_angle(angle) * _rng.randf_range(dance_distance.x, dance_distance.y)
+	var height: float = _rng.randf_range(dance_altitude.x, dance_altitude.y)
+	var come: Vector2 = _center + Vector2.from_angle(angle + _rng.randf_range(-0.6, 0.6)) * distance.y
+	var go: Vector2 = _center + Vector2.from_angle(angle + _rng.randf_range(1.2, 2.4) * (1.0 if _rng.randf() < 0.5 else -1.0)) * distance.y
+	var extra := {"center": Vector3(near.x, height, near.y), "phase": _rng.randf() * TAU,
+			"turn": 1.0 if _rng.randf() < 0.5 else -1.0}
+	_next_kind = 0
+	_add_flock(Vector3(come.x, height + 15.0, come.y), Vector3(go.x, height + 15.0, go.y),
+			_rng.randf_range(dance_duration.x, dance_duration.y), extra)
+
+
+## Paso por encima: una V cruza en línea recta sobre la cámara, baja y a su tamaño real. Sin cámara, no sale (false).
+func _spawn_flyover() -> bool:
+	if not is_inside_tree() or get_viewport().get_camera_3d() == null:
+		return false
+	var eye: Vector3 = to_local(get_viewport().get_camera_3d().global_position)
+	var heading: Vector2 = Vector2.from_angle(_rng.randf() * TAU)
+	var aside: Vector2 = Vector2(-heading.y, heading.x) * _rng.randf_range(-15.0, 15.0)
+	var height: float = eye.y + _rng.randf_range(flyover_height.x, flyover_height.y)
+	var from2: Vector2 = Vector2(eye.x, eye.z) + aside - heading * flyover_reach
+	var to2: Vector2 = Vector2(eye.x, eye.z) + aside + heading * flyover_reach
+	_next_kind = 1
+	_add_flock(Vector3(from2.x, height, from2.y), Vector3(to2.x, height, to2.y),
+			_rng.randf_range(flyover_duration.x, flyover_duration.y), {"scale": flyover_bird_scale})
+	return true
+
+
+func _add_flock(from: Vector3, to: Vector3, flock_duration: float, extra: Dictionary) -> void:
 	var node := _make_group(_rng) as GeometryInstance3D
+	_next_kind = -1
 	add_child(node)
 	node.position = from
 	node.set_instance_shader_parameter("flock_heading", (to - from).normalized())
 	node.set_instance_shader_parameter("flock_grow", 0.0)
-	_groups.append({"node": node, "from": from, "to": to, "elapsed": 0.0,
-			"duration": _rng.randf_range(duration.x, duration.y)})
+	node.set_instance_shader_parameter("flock_scale", float(extra.get("scale", 1.0)))
+	var group := {"node": node, "from": from, "to": to, "elapsed": 0.0, "duration": flock_duration}
+	group.merge(extra)
+	_groups.append(group)
 
 
 func _make_group(random: RandomNumberGenerator) -> Node3D:
 	var cloud: bool = random.randf() < cloud_chance
+	if _next_kind >= 0:
+		cloud = _next_kind == 0
 	var multi := MultiMesh.new()
 	multi.transform_format = MultiMesh.TRANSFORM_3D
 	multi.use_custom_data = true

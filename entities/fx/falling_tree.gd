@@ -22,7 +22,6 @@ var _pivot: Node3D
 var _landed: bool = false
 var _sank: bool = false
 
-
 ## Copia `visual` (el Node3D con las mallas del árbol) en `parent` y lo hace caer lejos de `from`.
 static func spawn(parent: Node, visual: Node3D, from: Vector3) -> void:
 	var fall := FallingTree.new()

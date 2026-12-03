@@ -75,12 +75,12 @@ func _make_group(random: RandomNumberGenerator) -> Node3D:
 	multi.instance_count = count
 	var radius: float = random.randf_range(_radius.x, _radius.y)
 	var swim: float = random.randf_range(_swim_speed.x, _swim_speed.y) * (1.0 if random.randf() < 0.5 else -1.0)
-	var start: float = random.randf()
+	var phase_start: float = random.randf()
 	for k: int in count:
 		multi.set_instance_transform(k, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * random.randf_range(_fish_scale.x,
 				_fish_scale.y)), Vector3.ZERO))
 		# r = fase, g = radio, b = altura sobre el centro, a = velocidad (lo que espera `seabed_fish.gdshader`).
-		multi.set_instance_custom_data(k, Color(fposmod(start + random.randf() * _arc, 1.0),
+		multi.set_instance_custom_data(k, Color(fposmod(phase_start + random.randf() * _arc, 1.0),
 				radius + random.randf_range(-0.5, 0.5), random.randf_range(-0.5, 0.5) * _height_spread, swim))
 	var instance := MultiMeshInstance3D.new()
 	instance.name = "School"

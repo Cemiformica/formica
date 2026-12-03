@@ -15,6 +15,8 @@ const DEV_KIT: bool = true
 const START_SPAWN_STEPS: int = 12
 ## Distancia (m) del borde norte del portal a la que aparece Mira.
 const SPAWN_GAP: float = 1.5
+## Nubes 3D de juguete (`SkyClouds`, sesión 39): desactivadas; el cielo usa solo la capa plana de `sky.gdshader`.
+const SKY_3D_CLOUDS: bool = false
 
 @onready var player: Player = $Player
 
@@ -36,6 +38,12 @@ func _ready() -> void:
 	var hud := GameHud.new()
 	hud.player = player
 	add_child(hud)
+	# Cielo (sesión 39, `Cielo.md`): las nubes son la capa plana de `sky.gdshader`. Las nubes 3D (`SkyClouds`) se
+	# quedaron desactivadas (César: se notaba la diferencia); para volver a verlas, `SKY_3D_CLOUDS = true`.
+	if SKY_3D_CLOUDS:
+		var clouds := SkyClouds.new()
+		clouds.center = Vector2(layout.size) * 0.5
+		add_child(clouds)
 
 
 ## Mira aparece delante del portal, por su lado norte, de espaldas a él y mirando al norte: con la boca del

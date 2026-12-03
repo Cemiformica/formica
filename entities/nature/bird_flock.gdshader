@@ -13,19 +13,22 @@ instance uniform float flock_kind = 0.0;
 instance uniform float flock_grow = 1.0;
 instance uniform float flock_seed = 0.0;
 instance uniform vec3 flock_heading = vec3(1.0, 0.0, 0.0);
+// Tamaño de las aves de esta bandada (sesión 39): 1 lejos; menos en las que pasan por encima, a su tamaño real.
+instance uniform float flock_scale = 1.0;
 
 // Tan lejos, un ave real no llega ni a un píxel: estas miden `bird_size` m de punta a punta para que se vean como motas.
-uniform float bird_size = 2.2;
-uniform vec3 bird_color : source_color = vec3(0.13, 0.14, 0.18);
-// Neblina propia (la de la escena las borraba): se aclaran hacia el color del horizonte con la distancia.
+uniform float bird_size = 2.6;
+uniform vec3 bird_color : source_color = vec3(0.09, 0.09, 0.13);
+// Neblina propia (la de la escena las borraba): se aclaran hacia el color del horizonte con la distancia. Desde la
+// sesión 39, más suave: con el cielo de nubes blancas, si se aclaraban mucho se perdían (César).
 uniform vec3 haze_color : source_color = vec3(0.78, 0.85, 0.92);
-uniform float haze_start = 150.0;
+uniform float haze_start = 220.0;
 uniform float haze_end = 700.0;
-uniform float haze_max : hint_range(0.0, 1.0) = 0.55;
+uniform float haze_max : hint_range(0.0, 1.0) = 0.3;
 uniform float flap_speed = 9.0;
 uniform float flap_amount = 0.7;
 // Nube: radio (m) y lo deprisa que cambia de forma.
-uniform float cloud_radius = 30.0;
+uniform float cloud_radius = 28.0;
 uniform float cloud_speed = 1.0;
 // Acrobacias (sesión 38, César: más momentos sincronizados y acelerones). `burst`: cuánto se acelera y se frena el tiempo
 // de la bandada (0 = siempre igual; por debajo de ~1 nunca va hacia atrás). `sync_compress`: tamaño de la nube cuando va
@@ -86,7 +89,7 @@ void vertex() {
 	// De cara a la cámara.
 	vec3 right = INV_VIEW_MATRIX[0].xyz;
 	vec3 up = INV_VIEW_MATRIX[1].xyz;
-	VERTEX = center + p * flock_grow + (right * shape.x + up * shape.y) * bird_size * flock_grow;
+	VERTEX = center + p * flock_grow + (right * shape.x + up * shape.y) * bird_size * flock_scale * flock_grow;
 	v_haze = smoothstep(haze_start, haze_end, distance(VERTEX, CAMERA_POSITION_WORLD)) * haze_max;
 }
 
