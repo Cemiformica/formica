@@ -230,7 +230,11 @@ void fragment() {
 	// quieta (mar, lagos) no hace falta: un solo dibujo.
 	float blend = speed > 0.001 ? smoothstep(0.3, 0.7, abs(phase_a * 2.0 - 1.0)) : 0.0;
 	vec2 pa = p - flow * phase_a * flow_cycle;
-	vec2 pb = p - flow * phase_b * flow_cycle + 5.3;
+	// La segunda fase lleva el dibujo desplazado (5,3 m) solo donde la corriente ya corre (sesión 41): donde el agua quieta
+	// empieza a moverse, las dos fases son casi el mismo dibujo y no queda una línea recta (la entrada del cauce, César).
+	// El paso es corto (hasta 0,08 m/s): con más, dos copias casi iguales del dibujo se mezclaban y salían manchas
+	// redondeadas cada vez que se cruzaban las fases (César).
+	vec2 pb = p - flow * phase_b * flow_cycle + 5.3 * smoothstep(0.0, 0.08, speed);
 
 	// Hondura en vertical: el punto que hay detrás del agua, en coordenadas del mundo.
 	float scene_depth = texture(depth_texture, SCREEN_UV).r;

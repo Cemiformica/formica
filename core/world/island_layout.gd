@@ -89,6 +89,13 @@ const RAMP_EASE: float = 0.6
 const PATH_LEVEL_PASSES: int = 4
 ## Lo que baja el tope del fondo del agua por cada metro que se aleja de la orilla.
 const BED_DROP_PER_M: float = 0.8
+## Lago de arriba más hondo por el centro (sesión 41, César): su fondo baja de `WATER_DEPTH` junto a la orilla a
+## `LAKE_CENTER_DEPTH` bajo el agua, en una curva suave entre `LAKE_DEEP_FROM` y `LAKE_DEEP_TO` casillas de la tierra
+## (o del cauce de la cascada). El río y el remanso siguen poco hondos (se vadean). Con LAKE_CENTER_DEPTH = WATER_DEPTH,
+## el lago vuelve a ser llano.
+const LAKE_CENTER_DEPTH: float = 2.5
+const LAKE_DEEP_FROM: float = 1.0
+const LAKE_DEEP_TO: float = 5.0
 ## Desnivel máximo (m) dentro de una casilla para poner un árbol, una roca o unos palos (C5.3d: había árboles
 ## en el borde del acantilado).
 const MAX_SLOPE_FOR_NATURE: float = 1.0
@@ -142,6 +149,18 @@ const SHORE_FLOOR_SLOPE: float = 0.6
 ## a 2 o 3 casillas quedaban por debajo del agua y el terreno los pintaba como fondo, sin césped). Las mismas que mira el
 ## terreno para saber dónde está el agua (`TerrainView.WATER_SURFACE_SPREAD`); después, la rampa.
 const SHORE_FLOOR_FLAT: int = 3
+## Orilla que serpentea (sesión 41, ver `_shore_wiggle`): cuánto sube o baja la tierra (m), hasta dónde llega desde el
+## agua (m), la franja de alturas que toca alrededor de la del agua (m) y lo menudo del ruido (más = curvas más cortas).
+## Con SHORE_WIGGLE = 0, la orilla vuelve a seguir las casillas.
+## SHORE_WIGGLE es lo que el ruido mueve la línea (en la máscara, de 0 a 1); SHORE_ROUND_DEPTH, lo que baja la tierra
+## que pasa a ser agua (m); SHORE_MASK_PASSES, cuánto se redondean las esquinas (más = curvas más anchas; con 2, un río
+## de una casilla desaparecería).
+const SHORE_WIGGLE: float = 0.15
+const SHORE_WIGGLE_REACH: float = 0.9
+const SHORE_WIGGLE_BAND: float = 0.6
+const SHORE_WIGGLE_SCALE: float = 4.0
+const SHORE_ROUND_DEPTH: float = 0.3
+const SHORE_MASK_PASSES: int = 1
 ## Cuánto es pared cada esquina (0 a 1), por el desnivel con sus vecinas en lo que se dibuja.
 var _cliffness: PackedFloat32Array = PackedFloat32Array()
 ## Pasadas de suavizado, cuánto se desplazan los bordes (m) y su tamaño (frecuencia por metro).
@@ -423,7 +442,7 @@ func surface_height(cell: Vector2i) -> float:
 ## las lomas. El terreno se dibuja con esto cada medio metro.
 func terrain_height(x: float, z: float) -> float:
 	if _point_fixed(x, z):
-		return _keep_above_water(x, z, _keep_above_sea(_bilinear_corners(_drawn, x, z), relief(x, z)))
+		return _shore_wiggle(x, z, _keep_above_water(x, z, _keep_above_sea(_bilinear_corners(_drawn, x, z), relief(x, z))))
 	# Fuera de las explanadas y del agua, la forma se lee un poco desplazada con un ruido: así los bordes de los
 	# acantilados y las lomas no siguen la cuadrícula (César: «demasiado geométricas o cuadradas»).
 	var wx: float = x + _warp_noise.get_noise_2d(x, z) * WARP_AMOUNT
@@ -437,7 +456,100 @@ func terrain_height(x: float, z: float) -> float:
 		var stepped: float = (floorf(t) + smoothstep(LEDGE_FLAT, 1.0 - LEDGE_FLAT, f)) * LEDGE_STEP \
 				- _warp_noise.get_noise_2d(x * 0.5 - 13.0, z * 0.5 + 29.0) * LEDGE_WOBBLE
 		base = lerpf(base, stepped, cliff * LEDGE_AMOUNT)
-	return _keep_above_water(x, z, _keep_above_sea(base, relief(x, z)))
+	return _shore_wiggle(x, z, _keep_above_water(x, z, _keep_above_sea(base, relief(x, z))))
+
+
+## Orilla redondeada y que serpentea (sesión 41, César: las orillas del lago y del río seguían las casillas, «tipo
+## vóxel»). La línea del agua no sigue los bordes de las casillas sino la curva de nivel 0,5 de una máscara de agua
+## suavizada (`_shore_mask`: 1 en el agua, 0 en la tierra), movida un poco con un ruido: las esquinas se redondean y la
+## orilla entra y sale. Cerca de esa línea, lo que debe ser agua baja hasta `SHORE_ROUND_DEPTH` m bajo el agua (lo tapa
+## el agua que `TerrainView` alarga sobre la orilla) y lo que debe ser tierra queda justo por encima del agua. Solo los
+## puntos a `SHORE_WIGGLE_REACH` m o menos del agua y, en tierra, cerca de su altura (no lo alto de un acantilado).
+## (La primera versión solo subía y bajaba la tierra con ruido: las esquinas seguían cuadradas y salían charcos sueltos
+## con espuma en el césped, César.)
+## No se toca nada junto a una explanada, el cauce de la cascada, una rampa, el sendero, el refugio ni el mar.
+func _shore_wiggle(x: float, z: float, y: float) -> float:
+	if SHORE_WIGGLE <= 0.0:
+		return y
+	# Atajo: lejos del agua no se mira nada (el terreno pregunta por cada punto).
+	if _shore_cells.is_empty():
+		_compute_shore_cells()
+	var own := Vector2i(floori(x), floori(z))
+	if not has_cell(own) or _shore_cells[own.y * size.x + own.x] == 0:
+		return y
+	var water_y: float = -INF
+	var nearest: float = INF
+	for cz: int in range(floori(z - SHORE_WIGGLE_REACH), floori(z + SHORE_WIGGLE_REACH) + 1):
+		for cx: int in range(floori(x - SHORE_WIGGLE_REACH), floori(x + SHORE_WIGGLE_REACH) + 1):
+			var cell := Vector2i(cx, cz)
+			var g: Ground = ground(cell)
+			var dist: float = Vector2(clampf(x, cx, cx + 1.0), clampf(z, cz, cz + 1.0)).distance_to(Vector2(x, z))
+			if dist > SHORE_WIGGLE_REACH:
+				continue
+			if g == Ground.SEA or g == Ground.FALL or g == Ground.RAMP or is_buildable(cell) or is_path(cell) \
+					or _near_shelter(cell):
+				return y
+			if g == Ground.WATER and dist < nearest:
+				nearest = dist
+				water_y = level_height(level(cell))
+	if water_y == -INF:
+		return y
+	# En tierra, solo la franja de la orilla, cerca de la altura del agua (no lo alto de un acantilado).
+	var in_water: bool = ground(own) == Ground.WATER
+	var band: float = 1.0 if in_water else 1.0 - smoothstep(SHORE_WIGGLE_BAND * 0.5, SHORE_WIGGLE_BAND, absf(y - water_y))
+	if band <= 0.0:
+		return y
+	var n: float = _warp_noise.get_noise_2d(x * SHORE_WIGGLE_SCALE + 401.0, z * SHORE_WIGGLE_SCALE - 233.0)
+	var wet: float = _bilinear_corners(_shore_mask, x, z) + n * SHORE_WIGGLE
+	var shaped: float = y
+	if wet > 0.5:
+		# Agua: un poco por debajo, más cuanto más dentro de la línea.
+		shaped = minf(y, water_y - SHORE_ROUND_DEPTH * clampf((wet - 0.5) * 4.0, 0.0, 1.0))
+	else:
+		# Tierra: como poco, justo por encima del agua (y lo que ya está más alto, como está).
+		shaped = maxf(y, water_y + SHORE_ABOVE_WATER * clampf((0.5 - wet) * 10.0, 0.0, 1.0))
+	var fade: float = 1.0 - smoothstep(SHORE_WIGGLE_REACH * 0.6, SHORE_WIGGLE_REACH, nearest)
+	return lerpf(y, shaped, band * fade)
+
+
+## Casillas de agua de río o lago y sus vecinas (1 = puede haber orilla que serpentea), y la máscara de agua por
+## esquinas, suavizada (`SHORE_MASK_PASSES` pasadas). Se calculan una vez.
+var _shore_cells: PackedByteArray = PackedByteArray()
+var _shore_mask: PackedFloat32Array = PackedFloat32Array()
+
+
+func _compute_shore_cells() -> void:
+	var row: int = size.x + 1
+	var rows: int = size.y + 1
+	_shore_mask.resize(row * rows)
+	for j: int in rows:
+		for i: int in row:
+			var wet: int = 0
+			for cell: Vector2i in [Vector2i(i - 1, j - 1), Vector2i(i, j - 1), Vector2i(i - 1, j), Vector2i(i, j)]:
+				if ground(cell) == Ground.WATER or ground(cell) == Ground.FALL:
+					wet += 1
+			_shore_mask[j * row + i] = float(wet) * 0.25
+	for _pass: int in SHORE_MASK_PASSES:
+		var blurred: PackedFloat32Array = _shore_mask.duplicate()
+		for j: int in range(1, rows - 1):
+			for i: int in range(1, row - 1):
+				var sum: float = 0.0
+				for dj: int in range(-1, 2):
+					for di: int in range(-1, 2):
+						sum += _shore_mask[(j + dj) * row + i + di]
+				blurred[j * row + i] = sum / 9.0
+		_shore_mask = blurred
+	_shore_cells.resize(size.x * size.y)
+	_shore_cells.fill(0)
+	for z: int in size.y:
+		for x: int in size.x:
+			if ground(Vector2i(x, z)) != Ground.WATER:
+				continue
+			for dz: int in range(-1, 2):
+				for dx: int in range(-1, 2):
+					var other := Vector2i(x + dx, z + dz)
+					if has_cell(other):
+						_shore_cells[other.y * size.x + other.x] = 1
 
 
 ## Lo que es pared en un punto (0 a 1), leído también con el desplazamiento que deforma la forma del terreno, para que
@@ -1251,6 +1363,9 @@ func _compute_rocks() -> void:
 const CASCADE_ROCK_SCALE: Vector2 = Vector2(1.35, 0.8)   # la de la esquina y la de arriba
 const CASCADE_ROCK_OUT: float = 0.3                      # lo que se apartan del cauce hacia el lado (m)
 const CASCADE_ROCK_SINK: float = 0.15
+## Desde la sesión 41, las jambas de roca de `TerrainView` (`CASCADE_JAMBS`) sustituyen a estas rocas (César: no
+## encajaban). Con true, vuelven.
+const CASCADE_SIDE_ROCKS: bool = false
 ## Y bajando por la pared a cada lado de la caída hasta el río (César: entre la cortina y la roca se veía el hueco
 ## oscuro): una roca cada `CASCADE_WALL_ROCK_STEP` m de altura, metida en la esquina, alternando tamaños.
 const CASCADE_WALL_ROCKS: bool = false   # quitadas (César: una quedaba flotando; los lados los resuelve la cascada nueva)
@@ -1291,7 +1406,7 @@ func _add_cascade_rocks() -> void:
 	var k: int = 0
 	for side: float in [-1.0, 1.0]:
 		var across: float = (across0 - CASCADE_ROCK_OUT) if side < 0.0 else (across1 + CASCADE_ROCK_OUT)
-		for which: int in 2:
+		for which: int in (2 if CASCADE_SIDE_ROCKS else 0):
 			var back: float = 0.25 if which == 0 else 1.2
 			var along: float = edge - forward * back
 			var spot := Vector2(across, along) if along_z else Vector2(along, across)
@@ -1531,6 +1646,14 @@ func _compute_heights() -> void:
 				if ground(Vector2i(x, y) + offset) == Ground.WATER:
 					fall_top = maxf(fall_top, level_height(level(Vector2i(x, y) + offset)))
 	_fall_top = fall_top
+	# Distancia de cada casilla del lago de arriba (`O`) a lo que no es lago: para hacerlo más hondo por el centro.
+	var lake_distance := PackedFloat32Array()
+	lake_distance.resize(w * h)
+	for y: int in h:
+		for x: int in w:
+			var is_lake: bool = ground(Vector2i(x, y)) == Ground.WATER and char_at(Vector2i(x, y)) == "O"
+			lake_distance[y * w + x] = 1.0e6 if is_lake else 0.0
+	_chamfer_distance(lake_distance)
 	var to_level: Dictionary[int, Dictionary] = {}
 	for l: int in [LOW_LEVEL, MID_LEVEL, HIGH_LEVEL, TOP_LEVEL]:
 		to_level[l] = _slope_distances(l)
@@ -1544,6 +1667,8 @@ func _compute_heights() -> void:
 					value = _outer_floor(x, y)
 				Ground.WATER:
 					value = level_height(level(cell)) - WATER_DEPTH
+					var deep: float = smoothstep(LAKE_DEEP_FROM, LAKE_DEEP_TO, lake_distance[y * w + x])
+					value -= (LAKE_CENTER_DEPTH - WATER_DEPTH) * deep
 				Ground.FALL:
 					# Cauce de la cascada (sesión 40): a la profundidad del lago, que llega hasta el filo (antes, 4 cm bajo
 					# el agua: la orilla del lago se veía como una raya blanca al empezar la cascada, César).

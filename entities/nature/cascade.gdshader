@@ -10,7 +10,9 @@
 // se hunde en la espuma del río (`pool_y`, la altura del agua del río en el mundo; la pone `TerrainView`).
 // Dónde tocar: los colores y los valores de abajo.
 shader_type spatial;
-render_mode blend_mix, depth_draw_never, cull_disabled, specular_schlick_ggx;
+// Solo se dibuja la cara de delante (sesión 41): la lámina no escribe profundidad y, con las dos caras, su parte de abajo
+// (que desde el lago se ve por detrás del hombro del filo) se pintaba encima del labio y parecía una pared.
+render_mode blend_mix, depth_draw_never, cull_back, specular_schlick_ggx;
 
 uniform sampler2D depth_texture : hint_depth_texture, filter_nearest;
 

@@ -308,14 +308,33 @@ func _build_water(island: IslandState) -> void:
 			for dz: int in [-1, 0, 1]:
 				if surfaces.has(cell + Vector2i(dx, dz)):
 					smooth[cell + Vector2i(dx, dz)] = true
+	# Agua que se alarga sobre la tierra de la orilla (sesión 41): una casilla alrededor del río y del lago, a la altura de
+	# su agua. Donde la tierra queda por encima no se ve (la tapa); donde la orilla serpenteante
+	# (`IslandLayout._shore_wiggle`) la baja por debajo del agua, se ve agua y no un hoyo seco. El shader la borra si debajo
+	# hay un salto (COLOR.g = 1). Ni sobre las explanadas, el mar, el cauce ni en la desembocadura.
 	var shore: Dictionary[Vector2i, float] = {}
+	if island.layout != null:
+		for cell: Vector2i in island.water:
+			if mouth.has(cell):
+				continue
+			for dz: int in [-1, 0, 1]:
+				for dx: int in [-1, 0, 1]:
+					var other: Vector2i = cell + Vector2i(dx, dz)
+					if surfaces.has(other) or island.water.has(other) or not island.layout.has_cell(other):
+						continue
+					var g: IslandLayout.Ground = island.layout.ground(other)
+					if g == IslandLayout.Ground.SEA or g == IslandLayout.Ground.FALL or island.layout.is_buildable(other):
+						continue
+					shore[other] = maxf(shore.get(other, -INF), surfaces[cell])
 	# Corriente en cada esquina: la media de las casillas de agua que la tocan (velocidad en m/s, con su rapidez),
 	# para que pase suave de una casilla a otra.
 	var corner_flow: Dictionary[Vector2i, Vector2] = {}
 	var corner_count: Dictionary[Vector2i, int] = {}
+	# El lago quieto empieza a correr hacia el cauce unas casillas antes (sesión 41, ver `FALL_APPROACH_CELLS`).
+	var approach: Dictionary[Vector2i, Vector2] = _fall_approach(island, fall_flow)
 	for cell: Vector2i in island.water:
 		var flow: Vector2i = island.water[cell]
-		var velocity := Vector2.ZERO
+		var velocity: Vector2 = approach.get(cell, Vector2.ZERO)
 		if flow != Vector2i.ZERO:
 			var pace: float = clampf(RIVER_PACE_WIDTH / float(_river_width(island, cell, flow)), RIVER_PACE_MIN, RIVER_PACE_MAX)
 			velocity = Vector2(flow).normalized() * FLOW_SPEED * pace
@@ -371,6 +390,8 @@ func _build_water(island: IslandState) -> void:
 						tool.set_uv(_blend_vec2(velocities, u, v))
 						tool.set_uv2(Vector2(_blend_float(corner_rapids, u, v), 0.0))   # rápidos de la cascada (sesión 40)
 						var vy: float = _blend_float(heights, u, v)
+						if on_shore > 0.0:
+							vy -= _shore_sheet_drop(island, cell.x + u, cell.y + v)
 						if fall_flow.has(cell):
 							vy -= _fall_droop(fall_edge, cell.x + u, cell.y + v)
 						tool.add_vertex(Vector3(cell.x + u, vy, cell.y + v))
@@ -379,6 +400,20 @@ func _build_water(island: IslandState) -> void:
 	var mesh: ArrayMesh = tool.commit()
 	mesh.surface_set_material(0, _water_material)
 	_water.mesh = mesh
+
+
+## Lo que baja el agua alargada sobre la orilla (sesión 41): a ras del agua hasta `SHORE_SHEET_FLAT` m del agua de
+## verdad y, de ahí, `SHORE_SHEET_DROP` m por metro. Así su borde queda enterrado y no asoma donde la tierra de al lado
+## está algo más baja (César: una franja blanca de espuma de pie junto a la orilla).
+func _shore_sheet_drop(island: IslandState, px: float, pz: float) -> float:
+	var nearest: float = INF
+	for cz: int in range(floori(pz) - 1, floori(pz) + 2):
+		for cx: int in range(floori(px) - 1, floori(px) + 2):
+			if island.water.has(Vector2i(cx, cz)):
+				nearest = minf(nearest, Vector2(clampf(px, cx, cx + 1.0), clampf(pz, cz, cz + 1.0)).distance_to(Vector2(px, pz)))
+	if nearest == INF:
+		return SHORE_SHEET_DROP
+	return maxf(nearest - SHORE_SHEET_FLAT, 0.0) * SHORE_SHEET_DROP
 
 
 ## La caída de la cascada como parte del agua (sesión 40, César: entre el lago y la cortina dibujada siempre se veía un
@@ -493,6 +528,46 @@ func _corner_over_drop(island: IslandState, corner: Vector2i) -> bool:
 		if island.water.has(cell) and island.ground_height(cell) < top - 0.01:
 			return true
 	return false
+
+
+## Corriente del lago quieto que se acerca al cauce de la cascada (sesión 41): las casillas a `FALL_APPROACH_CELLS` o
+## menos del cauce (contando por el agua del lago) corren en su misma dirección, más deprisa cuanto más cerca (hacia
+## su centro, cada casilla con su dirección, salían líneas en zigzag: César). Así el agua no
+## pasa de quieta a rápida en una sola casilla y no queda un corte recto donde empieza la corriente (César).
+## Solo el agua a la altura del lago: el río de abajo tiene su propia corriente.
+func _fall_approach(island: IslandState, fall_flow: Dictionary[Vector2i, Vector2]) -> Dictionary[Vector2i, Vector2]:
+	var result: Dictionary[Vector2i, Vector2] = {}
+	if fall_flow.is_empty() or FALL_APPROACH_CELLS <= 0:
+		return result
+	var fall_speed: float = fall_flow.values()[0].length()
+	if fall_speed <= 0.0:
+		return result
+	var lake_level: float = island.layout.fall_water_height()
+	var fall_dir: Vector2 = fall_flow.values()[0].normalized()
+	# Distancia en casillas desde el cauce, por el agua quieta del lago.
+	var reached: Dictionary[Vector2i, int] = {}
+	var frontier: Array[Vector2i] = []
+	for cell: Vector2i in fall_flow:
+		reached[cell] = 0
+		frontier.append(cell)
+	while not frontier.is_empty():
+		var next_ring: Array[Vector2i] = []
+		for cell: Vector2i in frontier:
+			for step: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+				var other: Vector2i = cell + step
+				if reached.has(other) or not island.water.has(other) or island.water[other] != Vector2i.ZERO:
+					continue
+				if island.ground_height(other) < lake_level - 0.5:
+					continue
+				var rings: int = reached[cell] + 1
+				if rings > FALL_APPROACH_CELLS:
+					continue
+				reached[other] = rings
+				next_ring.append(other)
+				var pull: float = 1.0 - float(rings) / float(FALL_APPROACH_CELLS + 1)
+				result[other] = fall_dir * fall_speed * pull * pull
+		frontier = next_ring
+	return result
 
 
 ## Rápidos del cauce de la cascada en cada esquina (sesión 40): 0 donde el cauce sale del lago y 1 en el filo, con una
@@ -1573,6 +1648,25 @@ const CASCADE_SHEET_COLUMN: float = 0.25
 ## Lo que se funden el comienzo del labio y los lados (m) y la anchura de la cresta abombada (m a cada lado del filo).
 const CASCADE_SHEET_FADE: float = 0.6
 const CASCADE_SHEET_CREST: float = 0.35
+## Jambas de roca a cada lado de la caída (sesión 41, César: las paredes de la garganta salían lisas y rectas porque el
+## terreno no deforma lo que toca el cauce y el agua, y las rocas de arriba no encajaban). Modelo de
+## `art/tools/cascade_rocks_blockout.py`. Con false, no se ponen (y conviene volver a encender las rocas de
+## `IslandLayout.CASCADE_SIDE_ROCKS`).
+const CASCADE_JAMBS: bool = true
+const CASCADE_JAMBS_SCENE: String = "res://assets/models/props/cascade_rocks.glb"
+const CASCADE_JAMBS_MATERIAL: ShaderMaterial = preload("res://assets/materials/terrain_rock.tres")
+## Fondo de la cortina (sesión 41): una lámina opaca de agua revuelta por debajo de la cortina, que solo se ve desde el
+## lago (su cara mira hacia atrás). Desde que la cortina dibuja solo su cara de delante, por el agua transparente del
+## cauce se veía el hueco de la caída (César). Al ser opaca, el agua del lago la «ve» en su refracción, cosa que la
+## bruma (partículas transparentes) no hace. Con false, se quita.
+const CASCADE_BACK: bool = true
+const CASCADE_BACK_SHADER: Shader = preload("res://entities/nature/cascade_back.gdshader")
+## Lo que empieza antes del filo (m), lo que va por debajo del agua del cauce (m), su velocidad de salida (m/s, menos
+## que la cortina para quedar detrás de ella) y sus filas.
+const CASCADE_BACK_LEAD: float = 0.5
+const CASCADE_BACK_DEPTH: float = 0.1
+const CASCADE_BACK_LAUNCH: float = 0.5
+const CASCADE_BACK_ROWS: int = 16
 ## Espuma del pie en el agua del río: hasta dónde llega desde la línea de caída (m).
 const CASCADE_IMPACT_REACH: float = 3.2
 ## Cada cuánto lleva un punto la cortina (m) y largo de la espuma del pie (m).
@@ -1588,6 +1682,13 @@ const CASCADE_LIP_LEAD: float = 0.3
 ## por debajo de la cortina (que cae 1,2 m en ese medio metro), para que no asome ni deje escalón (sesión 40, César: se
 ## veía una franja azul cortada y, después, un escalón entre el agua y el principio de la cortina).
 const FALL_EDGE_DROOP: float = 1.5
+## Casillas del lago que ya corren hacia el cauce antes de entrar en él (sesión 41, César: quedaba un corte recto donde
+## empezaba la corriente). Con 0, el lago queda quieto hasta el cauce, como antes.
+const FALL_APPROACH_CELLS: int = 3
+## Agua alargada sobre la orilla (sesión 41, ver `_shore_sheet_drop`): hasta dónde va a ras del agua (m) y cuánto baja
+## después (m por m).
+const SHORE_SHEET_FLAT: float = 0.5
+const SHORE_SHEET_DROP: float = 0.8
 ## El salto: velocidad con la que el agua sale del borde (m/s), gravedad y filas del arco.
 const CASCADE_LAUNCH: float = 1.0
 ## La de dentro, algo menos, pero sin meterse en la roca del filo.
@@ -1675,6 +1776,8 @@ func _build_cascade(island: IslandState) -> void:
 	var fall_time: float = sqrt(2.0 * maxf(lip_y - pool_y, 0.1) / CASCADE_GRAVITY)
 	if CASCADE_SHEET:
 		_build_cascade_sheet(to_world, across0, across1, brink, lip_y, pool_y)
+		if CASCADE_JAMBS:
+			_build_cascade_jambs(to_world, across0, length, low_level, along_z, forward)
 		return
 	var columns: int = int(roundf((across1 - across0) / CASCADE_STEP)) * 2
 	var tool := SurfaceTool.new()
@@ -1802,6 +1905,29 @@ func _build_cascade(island: IslandState) -> void:
 	add_child(_make_spray("CascadeBrinkMist", Vector3(lip.x, top_y + 0.1, lip.y), width * 0.9, 24, 3.0, Vector2(0.9, 1.6), 0.2, 0.35))
 
 
+## Jambas de roca a los lados de la caída (sesión 41, ver `CASCADE_JAMBS`). El modelo tiene su origen en el lado de
+## menor coordenada de la garganta, en la línea del filo y a la altura del río; en Blender, -Y es río abajo. Se coloca tal
+## cual si la cascada cae hacia +Z (Isla Alba); en otro sentido habría que girarlo y reflejarlo, y por ahora solo avisa.
+## Lleva el material de los acantilados (`terrain_rock.tres`, el shader del terreno en `object_mode`) y choca con su malla.
+func _build_cascade_jambs(to_world: Callable, across0: float, length: float, river_level: float, along_z: bool,
+		forward: float) -> void:
+	if not along_z or forward < 0.0:
+		push_warning("Jambas de la cascada: solo están hechas para una cascada que cae hacia +Z")
+		return
+	var scene: PackedScene = load(CASCADE_JAMBS_SCENE) as PackedScene
+	if scene == null:
+		return
+	var jambs: Node3D = scene.instantiate() as Node3D
+	jambs.name = "CascadeJambs"
+	var corner: Vector2 = to_world.call(across0, length)
+	jambs.position = Vector3(corner.x, river_level, corner.y)
+	add_child(jambs)
+	for node: Node in jambs.find_children("*", "MeshInstance3D", true, false):
+		var piece: MeshInstance3D = node as MeshInstance3D
+		piece.material_override = CASCADE_JAMBS_MATERIAL
+		piece.create_trimesh_collision()
+
+
 ## La cascada de una sola malla (ver `CASCADE_SHEET`). `to_world(across, along)` da (x, z) de la isla; `brink`, el filo
 ## (a lo largo); `lip_y`, el agua del cauce; `pool_y`, el agua del río.
 func _build_cascade_sheet(to_world: Callable, across0: float, across1: float, brink: float, lip_y: float, pool_y: float) -> void:
@@ -1877,6 +2003,8 @@ func _build_cascade_sheet(to_world: Callable, across0: float, across1: float, br
 	sheet.mesh = mesh
 	sheet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(sheet)
+	if CASCADE_BACK:
+		_build_cascade_back(to_world, a0, a1, brink, lip_y, end_y, forward3)
 	# Espuma del pie en el agua del río: dónde cae (centro de la línea de caída), su media anchura y su alcance.
 	var landing: float = brink + CASCADE_LAUNCH * sqrt(2.0 * maxf(lip_y - pool_y, 0.1) / CASCADE_GRAVITY)
 	var foot: Vector2 = to_world.call((across0 + across1) * 0.5, landing)
@@ -1896,6 +2024,63 @@ func _build_cascade_sheet(to_world: Callable, across0: float, across1: float, br
 	add_child(_make_spray("CascadeCrestFoam", Vector3(lip.x, lip_y + 0.02, lip.y), width * 0.95, 50, 0.9, Vector2(0.18, 0.4),
 			0.75, 0.5))
 	add_child(_make_spray("CascadeBrinkMist", Vector3(lip.x, lip_y + 0.1, lip.y), width * 0.9, 24, 3.0, Vector2(0.9, 1.6), 0.2, 0.35))
+
+
+## Fondo de la cortina (ver `CASCADE_BACK`): mismo ancho que la cortina, empieza `CASCADE_BACK_LEAD` antes del filo
+## por debajo del agua y cae en un arco más cerrado que ella hasta `end_y`. Su cara visible mira al lago (contra la
+## normal), así que desde el río no se ve y la cortina queda igual.
+func _build_cascade_back(to_world: Callable, a0: float, a1: float, brink: float, lip_y: float, end_y: float,
+		forward3: Vector3) -> void:
+	var top_y: float = lip_y - CASCADE_BACK_DEPTH
+	var columns: int = maxi(int(roundf((a1 - a0) / CASCADE_SHEET_COLUMN)), 1)
+	var fall_time: float = sqrt(2.0 * maxf(top_y - end_y, 0.1) / CASCADE_GRAVITY)
+	# Perfil: un tramo bajo el agua del cauce y, desde el filo, la caída.
+	var along_list: Array[float] = [brink - CASCADE_BACK_LEAD]
+	var height_list: Array[float] = [top_y]
+	var normal_list: Array[Vector3] = [Vector3.UP]
+	for k: int in CASCADE_BACK_ROWS + 1:
+		var f: float = float(k) / float(CASCADE_BACK_ROWS)
+		var t: float = fall_time * f * f * 0.5 + fall_time * f * 0.5
+		along_list.append(brink + CASCADE_BACK_LAUNCH * t)
+		height_list.append(top_y - 0.5 * CASCADE_GRAVITY * t * t)
+		normal_list.append((forward3 * CASCADE_GRAVITY * t + Vector3.UP * CASCADE_BACK_LAUNCH).normalized())
+	var rows: int = along_list.size()
+	var points: Array[Vector3] = []
+	var uvs: Array[Vector2] = []
+	var travelled: float = 0.0
+	for r: int in rows:
+		if r > 0:
+			travelled += Vector2(along_list[r] - along_list[r - 1], height_list[r] - height_list[r - 1]).length()
+		for c: int in columns + 1:
+			var across: float = a0 + (a1 - a0) * float(c) / float(columns)
+			var w: Vector2 = to_world.call(across, along_list[r])
+			points.append(Vector3(w.x, height_list[r], w.y))
+			uvs.append(Vector2(across - a0, travelled))
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for r: int in rows - 1:
+		for c: int in columns:
+			var i0: int = r * (columns + 1) + c
+			var quad: Array[int] = [i0, i0 + 1, i0 + columns + 2, i0 + columns + 1]
+			var order: Array[int] = [0, 1, 2, 0, 2, 3]
+			var face: Vector3 = (points[quad[1]] - points[quad[0]]).cross(points[quad[2]] - points[quad[0]])
+			if face.dot(normal_list[r] + normal_list[r + 1]) < 0.0:
+				order = [0, 2, 1, 0, 3, 2]   # al revés que la cortina: la cara visible mira al lago
+			for k: int in order:
+				var index: int = quad[k]
+				@warning_ignore("integer_division")
+				tool.set_normal(-normal_list[index / (columns + 1)])
+				tool.set_uv(uvs[index])
+				tool.add_vertex(points[index])
+	var mesh: ArrayMesh = tool.commit()
+	var material := ShaderMaterial.new()
+	material.shader = CASCADE_BACK_SHADER
+	mesh.surface_set_material(0, material)
+	var back := MeshInstance3D.new()
+	back.name = "CascadeBack"
+	back.mesh = mesh
+	back.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(back)
 
 
 ## Partículas blancas de la cascada: salpicaduras (pequeñas, rápidas) o bruma (grandes, lentas y muy suaves).
