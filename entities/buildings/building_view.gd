@@ -237,6 +237,8 @@ var _bite_closed: bool = false
 var _store_logs: Array[Node3D] = []
 ## Talador (sesión 32): una madeja de esparto en el sitio de cada tronco, para cuando guarda fibra.
 var _store_bundles: Array[Node3D] = []
+## Lo mismo con los haces de juncos (sesión 46), tras los de esparto.
+var _store_rushes: Array[Node3D] = []
 ## Solo rueda hidráulica: la rueda que gira, su sentido (las paletas de abajo van con la corriente),
 ## dónde salpica (local al modelo, ya del lado por el que salen del agua) y el modelo.
 var _wheel: Node3D = null
@@ -716,9 +718,8 @@ func _paint_store_fill(item: ItemData) -> void:
 const BUNDLE_SCALE: float = 1.7
 
 
-func _make_store_bundle(log_node: Node3D) -> Node3D:
-	var fiber: ItemData = _fiber_item()
-	var mesh: Mesh = ItemModels.mesh_for(fiber) if fiber != null else null
+func _make_store_bundle(log_node: Node3D, item: ItemData) -> Node3D:
+	var mesh: Mesh = ItemModels.mesh_for(item) if item != null else null
 	if mesh == null or log_node.get_parent() == null:
 		return null
 	var bundle := MeshInstance3D.new()
@@ -732,12 +733,19 @@ func _make_store_bundle(log_node: Node3D) -> Node3D:
 
 static var _wood_cache: ItemData = null
 static var _fiber_cache: ItemData = null
+static var _rush_cache: ItemData = null
 
 
 static func _wood_item() -> ItemData:
 	if _wood_cache == null:
 		_wood_cache = Content.find_item(&"wood")
 	return _wood_cache
+
+
+static func _rush_item() -> ItemData:
+	if _rush_cache == null:
+		_rush_cache = Content.find_item(&"rush")
+	return _rush_cache
 
 
 static func _fiber_item() -> ItemData:
@@ -1096,7 +1104,8 @@ func _setup_machine_visuals(model: Node3D) -> void:
 			break
 		log_node.visible = false # bandejas vacías hasta que tale algo
 		_store_logs.append(log_node)
-		_store_bundles.append(_make_store_bundle(log_node))
+		_store_bundles.append(_make_store_bundle(log_node, _fiber_item()))
+		_store_rushes.append(_make_store_bundle(log_node, _rush_item()))
 		log_index += 1
 	_setup_workbench(model)
 
@@ -1193,10 +1202,14 @@ func _update_machine_visuals(delta: float) -> void:
 		var logs: int = mini(ceili(float(placed.output.get_total(_wood_item())) / LOG_WOOD), _store_logs.size())
 		var bundles: int = mini(ceili(float(placed.output.get_total(_fiber_item())) / IslandState.ESPARTO_FIBER),
 				_store_logs.size() - logs)
+		var rushes: int = mini(ceili(float(placed.output.get_total(_rush_item())) / IslandState.RUSH_BUNDLES),
+				_store_logs.size() - logs - bundles)
 		for i: int in _store_logs.size():
 			_store_logs[i].visible = i < logs
 			if _store_bundles[i] != null:
 				_store_bundles[i].visible = i >= logs and i < logs + bundles
+			if _store_rushes[i] != null:
+				_store_rushes[i].visible = i >= logs + bundles and i < logs + bundles + rushes
 	if _crank != null:
 		_crank.rotation.x += CRANK_SPIN * _heat * delta
 	if _spool != null:

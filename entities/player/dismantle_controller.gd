@@ -52,7 +52,7 @@ func _ready() -> void:
 	_box_mesh.visible = false
 	add_child(_box_mesh)
 	_grid = BuildGridOverlay.new(BuildGridOverlay.Mode.OCCUPIED)
-	add_child(_grid)
+	player.add_child.call_deferred(_grid)   # del jugador, como la del modo construir (sesión 46)
 	player.build_controller.mode_changed.connect(_on_build_mode_changed)
 
 
@@ -142,19 +142,26 @@ func set_active(value: bool) -> void:
 	mode_changed.emit(active)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if not active:
 		return
+	var started: int = Time.get_ticks_usec()
+	_process_dismantle(delta)
+	PerfProbe.add(&"desmontar", Time.get_ticks_usec() - started)   # medidor temporal (sesión 46)
+
+
+func _process_dismantle(_delta: float) -> void:
 	# Lo que ya no existe (desmontado, o una partida cargada) deja de estar marcado.
 	var island: IslandState = _island()
 	for id: int in _marked.keys():
 		if not island.buildings.has(id):
 			_marked.erase(id)
 	var aim_hit: Dictionary = _aim()
-	if aim_hit.is_empty():
-		_grid.visible = false
-	else:
-		_grid.update_around(island, aim_hit["position"])
+	# Rejilla alrededor de Mira (sesión 46); la cruz solo marca su casilla.
+	var camera: Camera3D = get_viewport().get_camera_3d()
+	_grid.update_around(island, camera.global_position if camera != null else player.global_position)
+	if not aim_hit.is_empty():
+		_grid.set_aim(aim_hit["position"])
 	if _sweeping:
 		var id: int = _aimed_building_id()
 		if id != 0:

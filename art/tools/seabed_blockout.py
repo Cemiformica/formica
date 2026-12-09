@@ -6,6 +6,9 @@
 #   - shell_spiral: caracola de anillos hexagonales que se estrechan y giran en espiral, tumbada en la arena.
 #   - shell_fan: concha de abanico (vieira) con 7 costillas y las dos orejitas de la bisagra.
 #   - shell_half: almeja cerrada (dos valvas juntas, una abombada encima y otra más clara debajo). Sesión 39: antes abierta con perla.
+#     Sesión 46 (César: «un poco más grande, con más forma de concha o algún detalle que la haga parecer cosechable»): 12 cm
+#     en lugar de 8, ocho costillas radiales en cada valva, borde de la bisagra recto y la valva de abajo asomando como un
+#     labio claro (~160 triángulos).
 #   - starfish: estrella de SEIS brazos (el hexágono del emblema y del panal), con el lomo de cada brazo marcado.
 # Segunda tanda:
 #   - kelp_N: alga larga de 1,2–2,2 m: tallo curvo de paja, 8–11 hojas alargadas (láminas de una cara) y un flotador
@@ -14,6 +17,9 @@
 #     abanico vertical que se tuerce un poco fuera de su plano, sobre un tronquito, con otro abanico más pequeño girado.
 #     César: la primera versión (lámina maciza) parecía una hoja caída, y la segunda (cintas planas), un dibujo en 2D.
 #   - rock_tuft: mechón pequeño (8–12 cm) para poner encima de las piedras sumergidas.
+#   - turf_N (sesión 46, César: «otra textura parecida al césped, más pequeña pero que cubra más espacio»): mechón muy bajo
+#     (9–13 cm) de 12–14 briznas finas de 3 triángulos, en verde de césped con alguna verde azulada, para tapizar los claros
+#     entre las matas de hierba marina. Barato (unos 40 triángulos) porque se pone a miles.
 # Tercera tanda:
 #   - fish_N: pececillo de juguete de 20 cm: cuerpo facetado de sección hexagonal, cola en V y aleta dorsal. Mira a +X
 #     (Godot lo hace nadar en círculos desde el shader `seabed_fish.gdshader`, con la cola hacia -X).
@@ -64,7 +70,7 @@ PIECES = [
     ("seagrass_2", "seagrass", 14, 0.6, 9),
     ("shell_spiral", "spiral", 21, 0.11, BONE),
     ("shell_fan", "fan", 27, 0.09, SHELL_YELLOW),
-    ("shell_half", "clam", 33, 0.08, CORAL),
+    ("shell_half", "clam", 33, 0.12, CORAL),
     ("starfish", "star", 41, 0.1, STAR_RED),
     ("kelp_0", "kelp", 51, 1.3, KELP_PURPLE),
     ("kelp_1", "kelp", 57, 2.1, GRASS_TEAL),
@@ -72,6 +78,8 @@ PIECES = [
     ("gorgonian_1", "gorgonian", 66, 0.34, FAN_MAGENTA),
     ("gorgonian_2", "gorgonian", 72, 0.4, FAN_RED),
     ("rock_tuft", "tuft", 81, 0.1, None),
+    ("turf_0", "turf", 101, 0.09, 12),
+    ("turf_1", "turf", 107, 0.13, 14),
     ("fish_0", "fish", 91, 0.2, ((4, 1), (14, 1))),
     ("fish_1", "fish", 95, 0.2, ((14, 3), (14, 0))),
 ]
@@ -198,6 +206,40 @@ def seagrass(name, root, mat, rng, height, count):
     finish(name + "_foot", foot, root, mat, GRASS_FOOT)
 
 
+def turf_blade(rng, height, foot_radius):
+    # Brizna corta de una cara con solo 3 triángulos: un tramo cuadrado, un tramo hasta la punta y la punta. Sube y se
+    # arquea un poco hacia fuera (como `blade`, pero más barata: el césped marino se reparte a miles).
+    a = rng.uniform(0, math.tau)
+    out = Vector((math.cos(a), math.sin(a), 0.0))
+    foot = out * rng.uniform(0.0, foot_radius)
+    h = height * rng.uniform(0.65, 1.0)
+    reach = h * rng.uniform(0.3, 0.7)
+    width = rng.uniform(0.0075, 0.0115)
+    side_angle = a + math.pi * 0.5 + rng.uniform(-0.5, 0.5)
+    side = Vector((math.cos(side_angle), math.sin(side_angle), 0.0))
+    bm = bmesh.new()
+    base = foot
+    mid = foot + out * reach * 0.3 + Vector((0, 0, h * 0.55))
+    tip = foot + out * reach + Vector((0, 0, h))
+    l0, r0 = bm.verts.new(base - side * width), bm.verts.new(base + side * width)
+    l1, r1 = bm.verts.new(mid - side * width * 0.55), bm.verts.new(mid + side * width * 0.55)
+    top = bm.verts.new(tip)
+    bm.faces.new((l0, r0, r1, l1))
+    bm.faces.new((l1, r1, top))
+    bmesh.ops.triangulate(bm, faces=list(bm.faces))
+    return bm
+
+
+def turf(name, root, mat, rng, height, count):
+    # Mechón de césped marino: sin pie de musgo (a ras de arena) y con la mayoría de briznas en verde de césped.
+    green, teal = [], []
+    for i in range(count):
+        (teal if rng.random() < 0.3 else green).append(turf_blade(rng, height, 0.045))
+    finish(name + "_green", join(green), root, mat, GRASS_GREEN)
+    if teal:
+        finish(name + "_teal", join(teal), root, mat, GRASS_TEAL)
+
+
 # --- Conchas y estrella ---
 
 def spiral(name, root, mat, rng, size, color):
@@ -316,15 +358,43 @@ def valve(size, squash):
     return bm
 
 
+def ribbed_valve(size, squash, ribs=8, depth=0.2, hinge=-0.55):
+    # Valva con costillas (sesión 46): tres anillos de 2 × ribs vértices con cresta y valle alternos (el surco se
+    # difumina hacia la cima) y un punto arriba. La parte de atrás (y < 0) se recorta recta: es la bisagra. Abierta por abajo.
+    n = ribs * 2
+    bm = bmesh.new()
+    rings = []
+    for k in range(3):
+        a = (k / 3) * math.pi * 0.5
+        r = math.cos(a) * size
+        z = math.sin(a) * size * squash
+        groove = depth * (1.0 - k * 0.3)
+        ring = []
+        for j in range(n):
+            ang = math.tau * j / n
+            g = 1.0 - groove if j % 2 else 1.0
+            x = math.cos(ang) * r * g
+            y = max(math.sin(ang) * r * g * 0.84, hinge * r)
+            ring.append(bm.verts.new(Vector((x, y, z))))
+        rings.append(ring)
+    for a, b in zip(rings, rings[1:]):
+        for j in range(n):
+            bm.faces.new((a[j], a[(j + 1) % n], b[(j + 1) % n], b[j]))
+    top = bm.verts.new(Vector((0, 0, size * squash)))
+    for j in range(n):
+        bm.faces.new((rings[-1][j], rings[-1][(j + 1) % n], top))
+    return bm
+
+
 def clam(name, root, mat, rng, size, color):
     # Almeja CERRADA (sesión 39, César: abierta y con perla no convencía): dos valvas juntas. La de arriba, abombada y un
-    # poco más grande; la de abajo, más plana y de otro tono, asoma como un borde claro.
-    # Sin perla. Apoyada en la arena.
-    lower = valve(size * 0.96, 0.3)
+    # poco más grande; la de abajo, más plana y de otro tono, asoma como un borde claro. Sin perla. Apoyada en la arena.
+    # Sesión 46: con costillas radiales y la bisagra recta (`ribbed_valve`), para que se lea como concha cosechable.
+    lower = ribbed_valve(size * 1.0, 0.3, depth=0.14)
     bmesh.ops.scale(lower, vec=(1, 1, -1), verts=lower.verts)          # cuenco hacia arriba
     bmesh.ops.reverse_faces(lower, faces=lower.faces)
     bmesh.ops.translate(lower, vec=(0, 0, size * 0.3), verts=lower.verts)
-    upper = valve(size * 1.02, 0.55)
+    upper = ribbed_valve(size * 1.04, 0.5)
     bmesh.ops.translate(upper, vec=(0, 0, size * 0.3), verts=upper.verts)
     spin = Matrix.Rotation(rng.uniform(0, math.tau), 3, "Z")
     for bm in (upper, lower):
@@ -545,7 +615,7 @@ def fish(name, root, mat, rng, length, colors):
 
 
 BUILDERS = {"seagrass": seagrass, "spiral": spiral, "fan": fan, "clam": clam, "star": star, "kelp": kelp,
-            "gorgonian": gorgonian, "tuft": tuft, "fish": fish}
+            "gorgonian": gorgonian, "tuft": tuft, "turf": turf, "fish": fish}
 
 
 def clear_previous():

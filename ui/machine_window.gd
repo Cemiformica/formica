@@ -110,7 +110,7 @@ func _ready() -> void:
 	tabs.add_theme_constant_override("separation", 6)
 	tabs.alignment = BoxContainer.ALIGNMENT_CENTER
 	_harvest_box.add_child(tabs)
-	for target: StringName in [PlacedBuilding.HARVEST_WOOD, PlacedBuilding.HARVEST_FIBER]:
+	for target: StringName in [PlacedBuilding.HARVEST_WOOD, PlacedBuilding.HARVEST_FIBER, PlacedBuilding.HARVEST_RUSH]:
 		var item: ItemData = Content.find_item(target)
 		var tab := UiTabButton.new(tr(item.name_key) if item != null else String(target))
 		if item != null:

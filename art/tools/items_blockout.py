@@ -45,10 +45,12 @@ RHIZOME, RHIZOME_NODE = (0, 4), (0, 5)                       # rizoma del esquej
 RESIN, RESIN_LIGHT, RESIN_DARK = (6, 12), (14, 0), (6, 11)   # ámbar PULIDO (mitad derecha de la fila 6, rugosidad 0,1)
 DATE, DATE_DARK, DATE_STALK = (12, 2), (12, 3), (13, 4)      # quitina lacada: pardo rojizo oscuro y brillante
 DATE_PIT, DATE_PIT_GROOVE, PALM_LEAF = (4, 6), (4, 7), (15, 2)
+# Sesión 46: brea (pez de pino): negro pardo muy pulido, de la quitina lacada de la fila 12; agujas de pino pegadas.
+TAR = (12, 7)
 
 ITEMS = ["wood", "stone", "acorn", "copper_ore", "charcoal", "copper_ingot", "slag", "copper_coil",
         "iron_ingot", "solar_cell", "gravel", "pine_cone", "timber", "stone_tile", "fiber", "rope", "esparto_seed", "plank", "rush", "rush_cutting", "fabric",
-        "resin", "date", "date_seed"]   # al final: los de antes conservan su semilla (17 + posición)
+        "resin", "date", "date_seed", "tar"]   # al final: los de antes conservan su semilla (17 + posición)
 
 
 def swatch_uv(row: int, col: int) -> Vector:
@@ -662,6 +664,24 @@ def resin(root, mat, rng):
     _drop_shape(small, 0.022, 0.6)
     finish("resin_droplet", place(small, (0.05, 0.03, -0.0155)), RESIN_DARK, root, mat)
     finish("resin_shine_dot", blob((0.014, -0.03, 0.018), 0.006, 0.6, rng, 0.0, 1), RESIN_LIGHT, root, mat)
+
+
+def tar(root, mat, rng):
+    # Brea (sesión 46, César: se fabrica a mano con 2 de resina): una torta redonda y baja de pez negro pardo, muy
+    # pulida (quitina lacada, fila 12), con el borde caído por un lado en dos goterones. Sin más piezas: primero llevaba
+    # un manchón más claro encima (se veía granate) y dos agujas de pino (César: «líneas verdes que sobresalen»). El
+    # brillo lo da el propio material pulido. Se distingue de la resina (gota ámbar) y del carbón (rocas mates).
+    cake = bmesh.new()
+    bmesh.ops.create_icosphere(cake, subdivisions=3, radius=0.062)
+    for v in cake.verts:
+        v.co.x *= 1.0 + rng.uniform(-0.04, 0.04)
+        v.co.y *= 1.0 + rng.uniform(-0.04, 0.04)
+        v.co.z *= 0.45
+        if v.co.z < -0.013:
+            v.co.z = -0.013   # base plana, apoyada
+    finish("tar_cake", cake, TAR, root, mat)
+    finish("tar_drip_big", blob((0.06, 0.012, -0.002), 0.022, 0.6, rng, 0.05, 2), TAR, root, mat)
+    finish("tar_drip_small", blob((0.078, 0.03, -0.007), 0.011, 0.6, rng, 0.05, 2), TAR, root, mat)
 
 
 def _date_body(rng, length, radius):

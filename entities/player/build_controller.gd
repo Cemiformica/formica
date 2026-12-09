@@ -192,7 +192,7 @@ func _ready() -> void:
 	_ghost.material_override = _ghost_material
 	add_child(_ghost)
 	_grid = BuildGridOverlay.new(BuildGridOverlay.Mode.FREE)
-	add_child(_grid)
+	get_parent().add_child.call_deferred(_grid)   # del jugador: si colgara de aquí, se apagaría con el fantasma (sesión 46)
 	_area_material = _make_material(Color(1.0, 0.85, 0.2, 0.3), true)
 	_carry_blocked_material = _make_material(COLOR_BAD, true)
 	_drag_ok_material = _make_material(COLOR_OK, true)
@@ -345,12 +345,23 @@ func _unhandled_input(event: InputEvent) -> void:
 			_try_place()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	var started: int = Time.get_ticks_usec()
+	_process_build(delta)
+	PerfProbe.add(&"construir", Time.get_ticks_usec() - started)   # medidor temporal (sesión 46)
+
+
+func _process_build(_delta: float) -> void:
 	if holding_cable():
 		_grid.visible = false
 		_update_cable_preview()
 		return
 	_cable_preview.visible = false
+	# Rejilla alrededor de Mira mientras dura el modo (sesión 46); la casilla apuntada se marca más abajo con `set_aim`.
+	if active:
+		_grid.update_around(WorldState.get_island(island_id), _grid_center())
+	else:
+		_grid.visible = false
 	var building: BuildingData = get_held()
 	if building == null:
 		visible = false
@@ -395,7 +406,7 @@ func _process(_delta: float) -> void:
 		var head_offset: Vector2i = PlacedBuilding.head_cell_for(building, Vector2i.ZERO, rotation_steps)
 		_target_origin = GridMath.world_to_cell(hit_pos) - head_offset
 	_has_target = true
-	_grid.update_around(WorldState.get_island(island_id), hit_pos)
+	_grid.set_aim(hit_pos)
 	# Altura: la de la casilla donde quedará la construcción, no la del punto apuntado (C5.3d, César: el fantasma
 	# salía hundido o levantado según dónde apuntaras, en la orilla o sobre otra construcción).
 	var ground_y: float = WorldState.get_island(island_id).ground_y_for(building, _target_origin, rotation_steps)
@@ -585,7 +596,14 @@ func _set_active(value: bool) -> void:
 	_cable_from = 0
 	if not active:
 		visible = false
+		_grid.visible = false
 	mode_changed.emit(active)
+
+
+## Centro de la rejilla: donde está la cámara de Mira (sesión 46).
+func _grid_center() -> Vector3:
+	var camera: Camera3D = get_viewport().get_camera_3d()
+	return camera.global_position if camera != null else global_position
 
 
 func _select_slot(index: int) -> void:

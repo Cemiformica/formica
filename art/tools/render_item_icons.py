@@ -12,9 +12,9 @@ VIEW_DIR = Vector((0.55, -1.0, 0.75)).normalized()  # del objeto hacia la cámar
 OUT_DIR = bpy.path.abspath("//../../assets/textures/icons/")
 # Ítems pulidos (sesión 43): el cielo gris azulado de la escena se reflejaba en su contorno como una línea clara. Al
 # fotografiarlos se baja la fuerza del cielo; la luz principal es el sol, así que se ven como los demás.
-GLOSSY_ITEMS = {"resin": 0.25, "date": 0.35}
+GLOSSY_ITEMS = {"resin": 0.25, "date": 0.35, "tar": 0.25}   # sesión 46: la brea, negra y pulida
 ITEMS = ["wood", "stone", "acorn", "copper_ore", "charcoal", "copper_ingot", "slag", "copper_coil",
-        "iron_ingot", "solar_cell", "gravel", "pine_cone", "timber", "stone_tile", "plank", "resin", "date", "date_seed"]
+        "iron_ingot", "solar_cell", "gravel", "pine_cone", "timber", "stone_tile", "plank", "resin", "date", "date_seed", "tar"]
 
 
 def _mesh_points(root: bpy.types.Object) -> list:

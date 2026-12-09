@@ -26,7 +26,9 @@ func _process(delta: float) -> void:
 	_accumulator += delta
 	var steps: int = 0
 	while _accumulator >= TICK and steps < MAX_STEPS_PER_FRAME:
+		var started: int = Time.get_ticks_usec()
 		_step()
+		PerfProbe.add(&"simulación", Time.get_ticks_usec() - started)   # medidor temporal (sesión 46)
 		_accumulator -= TICK
 		steps += 1
 	if steps == MAX_STEPS_PER_FRAME:
@@ -96,17 +98,18 @@ func _step_machine(placed: PlacedBuilding) -> void:
 ## Talador (B2.7, D-069): si en su área hay un árbol maduro y cabe la madera, avanza; al completar
 ## `harvest_time` tala el primero que encuentra (sin semilla) y deja la madera en su salida.
 ## El tocón rebrota solo, así que no hace falta replantar. Con la fibra elegida (sesión 32), lo mismo con las matas de
-## esparto maduras: las cosecha (2 fibra, sin semilla) y queda el rebrote.
+## esparto maduras: las cosecha (2 fibra, sin semilla) y queda el rebrote. Con los juncos (sesión 46, D-328), lo mismo con
+## las matas de juncos maduras (2 haces, sin esqueje).
 func _step_harvester(island: IslandState, placed: PlacedBuilding) -> void:
-	var fiber: bool = placed.harvest_target == PlacedBuilding.HARVEST_FIBER
+	var crop_id: StringName = placed.harvest_target
 	var target: Vector2i = Vector2i.ZERO
 	var found: bool = false
 	for cell: Vector2i in placed.get_harvest_cells():
-		if island.nature.has(cell) and (island.nature[cell].is_ripe_esparto() if fiber else island.nature[cell].is_mature_tree()):
+		if island.nature.has(cell) and _is_harvestable(island.nature[cell], crop_id):
 			target = cell
 			found = true
 			break
-	var crop: Dictionary[ItemData, int] = _esparto_fiber() if fiber else _tree_wood()
+	var crop: Dictionary[ItemData, int] = _crop_for(crop_id)
 	if not found or not placed.output_fits(crop):
 		return
 	if placed.data.output_capacity > 0:
@@ -115,7 +118,13 @@ func _step_harvester(island: IslandState, placed: PlacedBuilding) -> void:
 				return # bandejas llenas (D-092): espera a que la cinta (o E) se lo lleve
 	placed.progress += TICK
 	if placed.progress + EPSILON >= placed.data.harvest_time:
-		var gained: Dictionary[ItemData, int] = island.harvest_esparto(target, false) if fiber else island.chop_tree(target, false)
+		var gained: Dictionary[ItemData, int]
+		if crop_id == PlacedBuilding.HARVEST_FIBER:
+			gained = island.harvest_esparto(target, false)
+		elif crop_id == PlacedBuilding.HARVEST_RUSH:
+			gained = island.harvest_rush(target, false)
+		else:
+			gained = island.chop_tree(target, false)
 		for item: ItemData in gained:
 			placed.output.add_item(item, gained[item])
 		placed.progress = 0.0
@@ -132,6 +141,24 @@ func _step_extractor(placed: PlacedBuilding) -> void:
 	if placed.progress + EPSILON >= placed.data.extract_time:
 		placed.output.add_item(placed.vein_item, 1)
 		placed.progress = 0.0
+
+
+## ¿Está lista para cosechar esta planta con lo que cosecha el talador (`crop_id`)?
+func _is_harvestable(state: NatureState, crop_id: StringName) -> bool:
+	if crop_id == PlacedBuilding.HARVEST_FIBER:
+		return state.is_ripe_esparto()
+	if crop_id == PlacedBuilding.HARVEST_RUSH:
+		return state.is_ripe_rush()
+	return state.is_mature_tree()
+
+
+## Lo que da cada planta cosechada según lo que cosecha el talador.
+func _crop_for(crop_id: StringName) -> Dictionary[ItemData, int]:
+	if crop_id == PlacedBuilding.HARVEST_FIBER:
+		return _esparto_fiber()
+	if crop_id == PlacedBuilding.HARVEST_RUSH:
+		return _rush_bundles()
+	return _tree_wood()
 
 
 ## Madera que da un árbol talado, preparada una sola vez (B2.9: antes se creaba en cada paso).
@@ -152,6 +179,16 @@ func _esparto_fiber() -> Dictionary[ItemData, int]:
 	if _esparto_fiber_cache.is_empty():
 		_esparto_fiber_cache[Content.find_item(&"fiber")] = IslandState.ESPARTO_FIBER
 	return _esparto_fiber_cache
+
+
+## Haces que da una mata de juncos cosechada por el talador (sesión 46), preparada una sola vez.
+var _rush_bundles_cache: Dictionary[ItemData, int] = {}
+
+
+func _rush_bundles() -> Dictionary[ItemData, int]:
+	if _rush_bundles_cache.is_empty():
+		_rush_bundles_cache[Content.find_item(&"rush")] = IslandState.RUSH_BUNDLES
+	return _rush_bundles_cache
 
 
 ## Pasa un ítem de una salida a la entrada conectada, si hay algo listo y el destino lo acepta.

@@ -19,6 +19,7 @@ extends Node3D
 ##     (`seabed_fish.gdshader`) y se apartan de Mira. Los mueve `FishSchools` (vagan y se relevan fuera de la vista).
 ## Nada a más de MAX_DEPTH de hondura, ni junto a la boca del río ni junto al embarcadero. Las algas largas nunca asoman
 ## fuera del agua: si no caben, se hacen más bajas o no se ponen.
+## Sesión 46: césped marino (`turf_*`) por debajo de las matas altas, en las mismas zonas (pradera de la playa y frente a la roca).
 ## Dónde tocar: las constantes de abajo (densidades, zonas, tamaños) y `PIECES`.
 
 const SEABED_SCENE: PackedScene = preload("res://assets/models/props/seabed.glb")
@@ -44,8 +45,11 @@ const PIECES: Dictionary = {
 	"gorgonian_1": {"stiffness": 0.75, "scale": Vector2(0.9, 1.6), "bias": 1.5},
 	"gorgonian_2": {"stiffness": 0.75, "scale": Vector2(0.9, 1.5), "bias": 1.5},
 	"rock_tuft": {"stiffness": 0.4, "scale": Vector2(0.9, 1.6), "bias": 1.0},
+	"turf_0": {"stiffness": 0.3, "scale": Vector2(0.8, 1.3), "bias": 1.0},
+	"turf_1": {"stiffness": 0.3, "scale": Vector2(0.8, 1.3), "bias": 1.0},
 }
 const GRASS_PIECES: Array[String] = ["seagrass_0", "seagrass_1", "seagrass_2"]
+const TURF_PIECES: Array[String] = ["turf_0", "turf_1"]
 const SHELL_PIECES: Array[String] = ["shell_spiral", "shell_fan", "shell_half", "starfish"]
 const KELP_PIECES: Array[String] = ["kelp_0", "kelp_1"]
 const GORGONIAN_PIECES: Array[String] = ["gorgonian_0", "gorgonian_1", "gorgonian_2"]
@@ -112,6 +116,12 @@ const ROCK_GRASS_CHANCE: float = 0.12
 const GRASS_CLUMP_CHANCE: float = 0.07
 const GRASS_CLUMP_SIZE: Vector2i = Vector2i(3, 6)
 const GRASS_CLUMP_RADIUS: float = 0.55
+## Sesión 46 (César: «otra textura parecida al césped, más pequeña pero que cubra más espacio bajo el agua»): césped marino,
+## mechones muy bajos (`turf_0` y `turf_1`) que tapizan los claros. Entran con el mismo ruido de las manchas pero desde
+## un umbral más bajo (TURF_PATCH), así rodean las matas altas y llegan más lejos; TURF_PER_CELL mechones por casilla como
+## mucho, con la probabilidad de la pradera (`amount`, o `fade` frente a la roca) y el borde de la mancha más ralo.
+const TURF_PATCH: float = 0.28
+const TURF_PER_CELL: int = 4
 const STONE_CHANCE: float = 0.14
 const STONE_KELP_CHANCE: float = 0.6
 const STONE_TUFT_CHANCE: float = 0.7
@@ -236,11 +246,12 @@ func _fill_beach_cell(layout: IslandLayout, cell: Vector2i, steps: int, rng: Ran
 	if patch < GRASS_PATCH_THRESHOLD:
 		if rng.randf() < GRASS_CLUMP_CHANCE * amount:
 			_place_grass_clump(layout, cell, rng, placed)
-		return
-	var inside: float = smoothstep(GRASS_PATCH_THRESHOLD, GRASS_PATCH_THRESHOLD + 0.12, patch)   # borde de la mancha, más ralo
-	for k: int in GRASS_PER_CELL:
-		if rng.randf() < amount * inside:
-			_try_place(layout, cell, _pick(GRASS_PIECES, rng), rng, placed)
+	else:
+		var inside: float = smoothstep(GRASS_PATCH_THRESHOLD, GRASS_PATCH_THRESHOLD + 0.12, patch)   # borde de la mancha, más ralo
+		for k: int in GRASS_PER_CELL:
+			if rng.randf() < amount * inside:
+				_try_place(layout, cell, _pick(GRASS_PIECES, rng), rng, placed)
+	_place_turf(layout, cell, patch, amount, rng, placed)   # al final: lo de antes no cambia de sitio
 
 
 func _fill_rock_cell(layout: IslandLayout, cell: Vector2i, steps: int, rng: RandomNumberGenerator,
@@ -268,6 +279,20 @@ func _fill_rock_cell(layout: IslandLayout, cell: Vector2i, steps: int, rng: Rand
 				_try_place(layout, cell, _pick(GRASS_PIECES, rng), rng, placed)
 	if steps <= 3 and rng.randf() < SHELL_CHANCE_ROCK:
 		_try_place(layout, cell, _pick(SHELL_PIECES, rng), rng, placed)
+	_place_turf(layout, cell, patch, fade, rng, placed)
+
+
+## Césped marino de la casilla (sesión 46): hasta TURF_PER_CELL mechones bajos donde el ruido de las manchas pasa de
+## TURF_PATCH, más ralos en el borde, y según `amount` (lo llena que está la franja de pradera o lo que se aclara frente a
+## la roca).
+func _place_turf(layout: IslandLayout, cell: Vector2i, patch: float, amount: float, rng: RandomNumberGenerator,
+		placed: Dictionary[String, Array]) -> void:
+	var cover: float = smoothstep(TURF_PATCH, TURF_PATCH + 0.12, patch) * amount
+	if cover <= 0.0:
+		return
+	for k: int in TURF_PER_CELL:
+		if rng.randf() < cover:
+			_try_place(layout, cell, _pick(TURF_PIECES, rng), rng, placed)
 
 
 ## Un grupo de matas de hierba marina juntas alrededor de un punto de la casilla (sesión 45).

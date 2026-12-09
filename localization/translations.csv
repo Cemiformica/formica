@@ -114,6 +114,7 @@ PROP_DATE_PALM_YOUNG,Palmera joven,Palmera jove,Young date palm
 PROP_DATE_PALM_SPROUT,Brote de palmera,Brot de palmera,Palm sprout
 PROP_DATE_PALM_STUMP,Tocón de palmera,Soca de palmera,Palm stump
 ITEM_RESIN,Resina,Resina,Resin
+ITEM_TAR,Brea,Brea,Pine tar
 ITEM_DATE,Dátil,Dàtil,Date
 ITEM_DATE_SEED,Semilla de palmera,Llavor de palmera,Palm seed
 HINT_SHAKE,Sacudir,Sacsejar,Shake
@@ -200,7 +201,7 @@ HINT_LIGHT_ON,Encender,Encendre,Light
 HINT_LIGHT_OFF,Apagar,Apagar,Put out
 REPAIR_LIGHT_LANTERN,Candil,Gresol,Oil lamp
 REPAIR_LIGHT_HEARTH,Fogón,Fogó,Hearth
-WINDOW_RATES,Por minuto,Per minut,Per minute
+WINDOW_RATES,Producción,Producció,Output
 RATE_BELT_MAX,Hasta %s,Fins a %s,Up to %s
 TAB_ALL,Todo,Tot,All
 TAB_COMPONENTS,Componentes,Components,Components

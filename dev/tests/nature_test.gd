@@ -167,6 +167,26 @@ func _ready() -> void:
 	var fiber_copy: PlacedBuilding = PlacedBuilding.from_data(JSON.parse_string(JSON.stringify(fiber_cutter.to_data())))
 	_check("guarda lo que cosecha", fiber_copy != null and fiber_copy.harvest_target == PlacedBuilding.HARVEST_FIBER)
 
+	# 4c) Talador de juncos (sesión 46, D-328): con los juncos elegidos, cosecha las matas maduras, sin esqueje, y deja el resto.
+	var rush_cutter: PlacedBuilding = island.place(cutter_data, Vector2i(70, 0))
+	rush_cutter.harvest_target = PlacedBuilding.HARVEST_RUSH
+	var rush_cells: Array[Vector2i] = rush_cutter.get_harvest_cells()
+	island.add_rush(rush_cells[0])
+	island.add_rush(rush_cells[1])
+	island.add_esparto(rush_cells[2])
+	var rush_solar: PlacedBuilding = island.place(solar_data, Vector2i(74, 0))
+	island.add_cable(rush_solar.id, rush_cutter.id)
+	Simulation.advance(6.0)
+	_check("talador de juncos: 2 matas → 4 haces, sin fibra, esqueje ni madera", rush_cutter.output.get_total(rush_item) == 4
+			and rush_cutter.output.get_total(fiber) == 0 and rush_cutter.output.get_total(rush_cutting) == 0
+			and rush_cutter.output.get_total(wood) == 0)
+	_check("deja los rebrotes y el esparto maduro", island.nature[rush_cells[0]].is_rush() and not island.nature[rush_cells[0]].is_ripe_rush()
+			and island.nature[rush_cells[2]].is_ripe_esparto())
+	var rush_cutter_copy: PlacedBuilding = PlacedBuilding.from_data(JSON.parse_string(JSON.stringify(rush_cutter.to_data())))
+	_check("guarda que cosecha juncos", rush_cutter_copy != null and rush_cutter_copy.harvest_target == PlacedBuilding.HARVEST_RUSH)
+	var rush_rates: Dictionary = rush_cutter.rates_per_minute(island)
+	_check("ritmo del talador de juncos: sale el haz, no la madera", rush_rates["out"].has(rush_item) and not rush_rates["out"].has(wood))
+
 	# 5) Guardar y cargar la naturaleza: fase y tiempo.
 	var restored := IslandState.new()
 	restored.load_data(JSON.parse_string(JSON.stringify(island.to_data())))
