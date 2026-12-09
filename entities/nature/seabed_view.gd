@@ -97,12 +97,20 @@ const GORGONIAN_CHANCE_BEACH: float = 0.03
 ## Frente a la roca: hasta qué casilla hay vida, y la probabilidad por casilla de cada cosa. Junto a cada piedra, alguna
 ## alga larga (STONE_KELP_CHANCE) y un mechón encima (STONE_TUFT_CHANCE).
 const ROCK_ZONE: int = 6
+## Sesión 44 (César: el mar a los pies de los acantilados se veía vacío): la vegetación (no las piedras ni las conchas)
+## llega hasta ROCK_PLANT_ZONE casillas, aclarándose desde ROCK_ZONE; la hierba marina sale en manchas (el mismo ruido que
+## la pradera de la playa, a partir de ROCK_GRASS_PATCH) con ROCK_GRASS_PER_CELL matas por casilla, y algas y gorgonias
+## suben. Más abajo, ROCK_GRASS_CHANCE es la hierba suelta que ya había fuera de las manchas.
+const ROCK_PLANT_ZONE: int = 10
+const ROCK_GRASS_PATCH: float = 0.42
+const ROCK_GRASS_PER_CELL: int = 3
+const ROCK_GRASS_PATCH_CHANCE: float = 0.55
 const ROCK_GRASS_CHANCE: float = 0.12
 const STONE_CHANCE: float = 0.14
 const STONE_KELP_CHANCE: float = 0.6
 const STONE_TUFT_CHANCE: float = 0.7
-const ROCK_KELP_CHANCE: float = 0.12
-const ROCK_GORGONIAN_CHANCE: float = 0.1
+const ROCK_KELP_CHANCE: float = 0.28
+const ROCK_GORGONIAN_CHANCE: float = 0.16
 ## Probabilidad de concha o estrella por casilla de arena de playa fuera del agua (pocas, César).
 const SAND_SHELL_CHANCE: float = 0.05
 ## Lo que se hunde cada pieza en la arena (m, por su escala), para que no flote en las pendientes. Las conchas y estrellas
@@ -183,7 +191,7 @@ func build(layout: IslandLayout) -> void:
 				if steps >= BANK_STEPS.x and steps <= BANK_STEPS.y:
 					bank_spots.append(cell)
 			else:
-				_fill_rock_cell(layout, cell, steps, rng, placed, stones)
+				_fill_rock_cell(layout, cell, steps, rng, noise, placed, stones)
 	# Arena de la playa, fuera del agua.
 	for y: int in layout.size.y:
 		for x: int in layout.size.x:
@@ -228,17 +236,26 @@ func _fill_beach_cell(layout: IslandLayout, cell: Vector2i, steps: int, rng: Ran
 
 
 func _fill_rock_cell(layout: IslandLayout, cell: Vector2i, steps: int, rng: RandomNumberGenerator,
-		placed: Dictionary[String, Array], stones: Dictionary[String, Array]) -> void:
-	if steps > ROCK_ZONE:
+		noise: FastNoiseLite, placed: Dictionary[String, Array], stones: Dictionary[String, Array]) -> void:
+	if steps > ROCK_PLANT_ZONE:
 		return
-	if rng.randf() < STONE_CHANCE:
+	# Hasta ROCK_ZONE, todo como antes; de ahí a ROCK_PLANT_ZONE solo vegetación, cada vez más rala.
+	var fade: float = 1.0 - smoothstep(float(ROCK_ZONE), float(ROCK_PLANT_ZONE), float(steps))
+	if steps <= ROCK_ZONE and rng.randf() < STONE_CHANCE:
 		_place_stone(layout, cell, rng, placed, stones)
-	if rng.randf() < ROCK_KELP_CHANCE:
+	if rng.randf() < ROCK_KELP_CHANCE * fade:
 		_try_place(layout, cell, _pick(KELP_PIECES, rng), rng, placed)
-	if rng.randf() < ROCK_GORGONIAN_CHANCE:
+	if rng.randf() < ROCK_GORGONIAN_CHANCE * fade:
 		_try_place(layout, cell, _pick(GORGONIAN_PIECES, rng), rng, placed)
-	if rng.randf() < ROCK_GRASS_CHANCE:
+	if rng.randf() < ROCK_GRASS_CHANCE * fade:
 		_try_place(layout, cell, _pick(GRASS_PIECES, rng), rng, placed)
+	# Manchas de hierba marina (borde más ralo), como la pradera de la playa.
+	var patch: float = noise.get_noise_2d(float(cell.x), float(cell.y)) * 0.5 + 0.5
+	if patch >= ROCK_GRASS_PATCH:
+		var inside: float = smoothstep(ROCK_GRASS_PATCH, ROCK_GRASS_PATCH + 0.12, patch)
+		for k: int in ROCK_GRASS_PER_CELL:
+			if rng.randf() < ROCK_GRASS_PATCH_CHANCE * inside * fade:
+				_try_place(layout, cell, _pick(GRASS_PIECES, rng), rng, placed)
 	if steps <= 3 and rng.randf() < SHELL_CHANCE_ROCK:
 		_try_place(layout, cell, _pick(SHELL_PIECES, rng), rng, placed)
 

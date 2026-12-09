@@ -93,6 +93,15 @@ uniform float detail_fade_end = 500.0;
 // Distancia (m) en la que las ondas pequeñas pasan a ser grandes.
 uniform float wave_far_start = 12.0;
 uniform float wave_far_end = 45.0;
+// Entre qué ciclos por píxel se funde el detalle (ver `detail_visible`): subir los dos = más detalle de lejos, con más
+// riesgo de parpadeo; bajarlos = más liso y estable.
+uniform vec2 pixel_fade = vec2(0.4, 1.0);
+// Rugosidad del agua natural a lo lejos (sesión 44): cuando un píxel ocupa de `glint_blur_from` (1 m) a `glint_blur_to` (4 m) metros de
+// agua, el reflejo pasa de 0,05 a esta rugosidad, y el destello del sol se ensancha en lugar de brillar y apagarse
+// píxel a píxel. 0,05 = apagado.
+uniform float far_roughness : hint_range(0.05, 0.6) = 0.25;
+uniform float glint_blur_from = 1.0;
+uniform float glint_blur_to = 4.0;
 
 // Olas de Gerstner (C9, D-208, D-246): cuatro olas suaves. Los números salen de `WaterWaves` (GDScript), que los
 // pasa a estos uniformes y repite la misma fórmula para que el código del juego sepa a qué altura está el agua.
@@ -144,27 +153,40 @@ float streaks(vec2 p, vec2 dir) {
 	return smoothstep(0.72, 0.82, value_noise(q));
 }
 
+// Cuánto se ve de un ruido de `freq` ciclos por metro, según los metros que ocupa un píxel del agua (`px`, de `fwidth`).
+// Con más de ~0,5 ciclos por píxel el ruido ya no se puede dibujar y vibra al moverse (sesión 44, agua lejana, César):
+// se desvanece entre `pixel_fade.x` y `pixel_fade.y` ciclos por píxel (0,4 y 1,0: más suave que 0,15 y 0,45, que apagaba
+// el mar a 20 m con la vista rasante), sea cual sea la distancia o el ángulo. 1 = se ve entero. Los ruidos de valor de
+// abajo pasan la mitad de su escala como `freq`: un ruido a `escala` tiene unos `escala / 2` ciclos por metro.
+float detail_visible(float freq, float px) {
+	return 1.0 - smoothstep(pixel_fade.x, pixel_fade.y, px * freq);
+}
+
 // Suma una ola de Gerstner: `disp` acumula el desplazamiento del punto y `grad` la pendiente (para la normal).
-void add_wave(vec4 wave, vec2 p, float t, inout vec3 disp, inout vec3 grad) {
+// `weight` (0 a 1) multiplica su amplitud: 1 en la malla; en la normal de cada píxel, lo que deja ver `detail_visible`.
+void add_wave(vec4 wave, vec2 p, float t, float weight, inout vec3 disp, inout vec3 grad) {
 	vec2 d = normalize(wave.xy);
 	float k = 6.2831853 / wave.z;
 	float phase = k * dot(d, p) - sqrt(9.8 * k) * wave_speed * t;
 	float c = cos(phase);
 	float s = sin(phase);
-	disp.xz += d * (wave_steepness * wave.w * c);
-	disp.y += wave.w * s;
-	grad.xz += d * (k * wave.w * c);
-	grad.y += wave_steepness * k * wave.w * s;
+	float amp = wave.w * weight;
+	disp.xz += d * (wave_steepness * amp * c);
+	disp.y += amp * s;
+	grad.xz += d * (k * amp * c);
+	grad.y += wave_steepness * k * amp * s;
 }
 
 // Desplazamiento y normal (en el mundo) del agua que en reposo está en `p` (x y z del mundo).
-void waves_at(vec2 p, float t, out vec3 disp, out vec3 wave_normal) {
+// `px` son los metros que ocupa un píxel (0 = la malla, sin recortar): las olas más cortas que dos píxeles se funden, en
+// vez de dibujarse con aliasing (sesión 44, mar lejano: con la vista rasante ya ocurría a unos 60 m).
+void waves_at(vec2 p, float t, float px, out vec3 disp, out vec3 wave_normal) {
 	vec3 grad = vec3(0.0);
 	disp = vec3(0.0);
-	add_wave(wave_0, p, t, disp, grad);
-	add_wave(wave_1, p, t, disp, grad);
-	add_wave(wave_2, p, t, disp, grad);
-	add_wave(wave_3, p, t, disp, grad);
+	add_wave(wave_0, p, t, px > 0.0 ? detail_visible(1.0 / wave_0.z, px) : 1.0, disp, grad);
+	add_wave(wave_1, p, t, px > 0.0 ? detail_visible(1.0 / wave_1.z, px) : 1.0, disp, grad);
+	add_wave(wave_2, p, t, px > 0.0 ? detail_visible(1.0 / wave_2.z, px) : 1.0, disp, grad);
+	add_wave(wave_3, p, t, px > 0.0 ? detail_visible(1.0 / wave_3.z, px) : 1.0, disp, grad);
 	wave_normal = normalize(vec3(-grad.x, 1.0 - grad.y, -grad.z));
 }
 
@@ -176,13 +198,6 @@ vec2 caustic_point(vec2 w) {
 float caustic_net(vec2 q, float t) {
 	float c = glints(q * 1.3 + vec2(t * 0.05, -t * 0.03), t);
 	return max(c, glints(q * 0.9 + 21.0 - vec2(t * 0.04, t * 0.06), t * 0.8) * 0.6);
-}
-
-// Cuánto se ve de un ruido de `freq` ciclos por metro, según los metros que ocupa un píxel del agua (`px`, de `fwidth`).
-// Con más de ~0,5 ciclos por píxel el ruido ya no se puede dibujar y vibra al moverse (sesión 44, agua lejana, César):
-// se desvanece entre 0,15 y 0,45 ciclos por píxel, sea cual sea la distancia o el ángulo de la mirada. 1 = se ve entero.
-float detail_visible(float freq, float px) {
-	return 1.0 - smoothstep(0.15, 0.45, px * freq);
 }
 
 // Una capa de ondas a una escala (las pequeñas cerca, las grandes lejos).
@@ -211,7 +226,7 @@ void vertex() {
 	wave_amount = COLOR.b * (1.0 - smoothstep(wave_fade_start, wave_fade_end, view_distance));
 	vec3 disp;
 	vec3 unused_normal;
-	waves_at(start.xz, water_time, disp, unused_normal);
+	waves_at(start.xz, water_time, 0.0, disp, unused_normal);
 	// La malla del agua no se gira ni se escala: el desplazamiento del mundo vale en su espacio.
 	VERTEX += disp * wave_amount;
 	// Debajo del chorro de la cascada, el agua hierve: olas pequeñas y rápidas.
@@ -283,10 +298,10 @@ void fragment() {
 	// La normal de las olas de Gerstner, del punto en reposo que ocupa este píxel, más el ruido suave de las ondas.
 	vec3 unused_disp;
 	vec3 swell_normal;
-	waves_at(rest_pos.xz, water_time, unused_disp, swell_normal);
+	waves_at(rest_pos.xz, water_time, px, unused_disp, swell_normal);
 	swell_normal = normalize(mix(vec3(0.0, 1.0, 0.0), swell_normal, wave_amount));
 	vec3 swell_view = normalize((VIEW_MATRIX * vec4(swell_normal, 0.0)).xyz);
-	NORMAL = normalize(swell_view + (VIEW_MATRIX * vec4(vec3(n1 - 0.5, 0.0, n2 - 0.5) * wave_strength * ripples * near, 0.0)).xyz);
+	NORMAL = normalize(swell_view + (VIEW_MATRIX * vec4(vec3(n1 - 0.5, 0.0, n2 - 0.5) * wave_strength * ripples * near * detail_visible(mix(0.65, 0.15, far), px), 0.0)).xyz);
 
 	// Brillos que se deslizan, más en lo poco hondo (solo en el estilo de juguete).
 	if (!natural) {
@@ -297,7 +312,7 @@ void fragment() {
 	// Corriente: líneas alargadas que avanzan río abajo, más fuertes donde corre más (más suaves en el natural).
 	if (speed > 0.001) {
 		float s = mix(streaks(pa, dir), streaks(pb, dir), blend);
-		color = mix(color, foam_color, s * (natural ? 0.25 : 0.4) * smoothstep(0.0, 0.4, speed) * near * detail_visible(2.2, px));
+		color = mix(color, foam_color, s * (natural ? 0.25 : 0.4) * smoothstep(0.0, 0.4, speed) * near * detail_visible(1.1, px));
 	}
 
 	// Rápidos del cauce de la cascada (UV2.x): el agua se enturbia y se llena de espuma que corre a la velocidad de la
@@ -340,10 +355,10 @@ void fragment() {
 	float foam_depth = max(min(foam_width, foam_reach * look_tan), 0.01);
 	float breath = sin(TIME * 1.3 + p.x * 0.4 + p.y * 0.3) * foam_breath * (foam_depth / foam_width);
 	// El borde de la espuma, con un ruido grande: así no sigue en línea recta los triángulos de la orilla (sesión 37).
-	float shore_wobble = (value_noise(p * 0.8 + 3.7) - 0.5) * foam_depth * 0.9 + (value_noise(p * 2.6) - 0.5) * foam_depth * 0.4 * detail_visible(2.6, px);
+	float shore_wobble = (value_noise(p * 0.8 + 3.7) - 0.5) * foam_depth * 0.9 + (value_noise(p * 2.6) - 0.5) * foam_depth * 0.4 * detail_visible(1.3, px);
 	float edge = 1.0 - smoothstep(0.0, max(foam_depth + breath + shore_wobble, 0.005), thickness);
 	// De lejos, el ruido de la espuma se funde en su valor medio (0,5): la franja sigue ahí, sin parpadear.
-	float foam_noise = mix(0.5, mix(value_noise(pa * 3.0), value_noise(pb * 3.0), blend), detail_visible(3.0, px));
+	float foam_noise = mix(0.5, mix(value_noise(pa * 3.0), value_noise(pb * 3.0), blend), detail_visible(1.5, px));
 	float foam_shape = edge * (0.65 + foam_noise * 0.7);
 	float foam = natural ? smoothstep(0.35, 0.6, foam_shape) * 0.85 : step(0.45, foam_shape);
 	color = mix(color, foam_color, foam);
@@ -373,7 +388,7 @@ void fragment() {
 	// poder desplazar lo que se ve. Si algo tapa el agua en el punto torcido (una roca, la hierba), no se tuerce.
 	vec2 shift_a = vec2(value_noise(p * 1.6 + vec2(TIME * 0.21, 0.0)), value_noise(p * 1.6 + vec2(17.0, TIME * 0.18))) - 0.5;
 	vec2 shift_b = vec2(value_noise(p * 2.3 - vec2(TIME * 0.17, 9.0)), value_noise(p * 2.3 - vec2(5.0, TIME * 0.23) + 31.0)) - 0.5;
-	float refract_amount = refraction_strength * smoothstep(0.0, 0.6, thickness) * near * detail_visible(2.3, px);
+	float refract_amount = refraction_strength * smoothstep(0.0, 0.6, thickness) * near * detail_visible(1.15, px);
 	vec2 refracted_uv = clamp(SCREEN_UV + (shift_a + shift_b) * refract_amount, vec2(0.002), vec2(0.998));
 	float refracted_depth = texture(depth_texture, refracted_uv).r;
 	vec4 refracted_view = INV_PROJECTION_MATRIX * vec4(refracted_uv * 2.0 - 1.0, refracted_depth, 1.0);
@@ -426,7 +441,7 @@ void fragment() {
 	}
 	ALPHA = COLOR.a;
 	// En el natural, más liso: el sol saca destellos pequeños de las olas en lugar de una mancha.
-	ROUGHNESS = natural ? 0.05 : 0.12;
+	ROUGHNESS = natural ? mix(0.05, far_roughness, smoothstep(glint_blur_from, glint_blur_to, px)) : 0.12;
 	SPECULAR = natural ? 0.75 * alpha : 0.6 * alpha;
 	METALLIC = 0.0;
 }
