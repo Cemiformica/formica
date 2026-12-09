@@ -178,6 +178,13 @@ float caustic_net(vec2 q, float t) {
 	return max(c, glints(q * 0.9 + 21.0 - vec2(t * 0.04, t * 0.06), t * 0.8) * 0.6);
 }
 
+// Cuánto se ve de un ruido de `freq` ciclos por metro, según los metros que ocupa un píxel del agua (`px`, de `fwidth`).
+// Con más de ~0,5 ciclos por píxel el ruido ya no se puede dibujar y vibra al moverse (sesión 44, agua lejana, César):
+// se desvanece entre 0,15 y 0,45 ciclos por píxel, sea cual sea la distancia o el ángulo de la mirada. 1 = se ve entero.
+float detail_visible(float freq, float px) {
+	return 1.0 - smoothstep(0.15, 0.45, px * freq);
+}
+
 // Una capa de ondas a una escala (las pequeñas cerca, las grandes lejos).
 float waves(vec2 p, float scale, float seed) {
 	return value_noise(p * scale + vec2(TIME * 0.2, TIME * 0.17) * (seed > 0.0 ? vec2(0.0, 1.0) : vec2(1.0, 0.0)) + seed);
@@ -219,6 +226,9 @@ void fragment() {
 	vec3 mesh_normal = NORMAL;   // la de la malla: en la caída, la de la curva
 	float falling = smoothstep(0.0, fall_blend, UV2.y);
 	vec2 p = world_pos.xz;
+	// Metros del agua que ocupa un píxel (sesión 44): cuanto más lejos o más rasante, más grande. Va antes de cualquier
+	// `discard` para que las derivadas sean fiables.
+	float px = max(length(fwidth(p)), 0.0001);
 	vec2 flow = UV * flow_visual;
 	float speed = length(flow);
 	vec2 dir = speed > 0.001 ? flow / speed : vec2(0.0, 1.0);
@@ -287,7 +297,7 @@ void fragment() {
 	// Corriente: líneas alargadas que avanzan río abajo, más fuertes donde corre más (más suaves en el natural).
 	if (speed > 0.001) {
 		float s = mix(streaks(pa, dir), streaks(pb, dir), blend);
-		color = mix(color, foam_color, s * (natural ? 0.25 : 0.4) * smoothstep(0.0, 0.4, speed) * near);
+		color = mix(color, foam_color, s * (natural ? 0.25 : 0.4) * smoothstep(0.0, 0.4, speed) * near * detail_visible(2.2, px));
 	}
 
 	// Rápidos del cauce de la cascada (UV2.x): el agua se enturbia y se llena de espuma que corre a la velocidad de la
@@ -330,9 +340,10 @@ void fragment() {
 	float foam_depth = max(min(foam_width, foam_reach * look_tan), 0.01);
 	float breath = sin(TIME * 1.3 + p.x * 0.4 + p.y * 0.3) * foam_breath * (foam_depth / foam_width);
 	// El borde de la espuma, con un ruido grande: así no sigue en línea recta los triángulos de la orilla (sesión 37).
-	float shore_wobble = (value_noise(p * 0.8 + 3.7) - 0.5) * foam_depth * 0.9 + (value_noise(p * 2.6) - 0.5) * foam_depth * 0.4;
+	float shore_wobble = (value_noise(p * 0.8 + 3.7) - 0.5) * foam_depth * 0.9 + (value_noise(p * 2.6) - 0.5) * foam_depth * 0.4 * detail_visible(2.6, px);
 	float edge = 1.0 - smoothstep(0.0, max(foam_depth + breath + shore_wobble, 0.005), thickness);
-	float foam_noise = mix(value_noise(pa * 3.0), value_noise(pb * 3.0), blend);
+	// De lejos, el ruido de la espuma se funde en su valor medio (0,5): la franja sigue ahí, sin parpadear.
+	float foam_noise = mix(0.5, mix(value_noise(pa * 3.0), value_noise(pb * 3.0), blend), detail_visible(3.0, px));
 	float foam_shape = edge * (0.65 + foam_noise * 0.7);
 	float foam = natural ? smoothstep(0.35, 0.6, foam_shape) * 0.85 : step(0.45, foam_shape);
 	color = mix(color, foam_color, foam);
@@ -362,7 +373,7 @@ void fragment() {
 	// poder desplazar lo que se ve. Si algo tapa el agua en el punto torcido (una roca, la hierba), no se tuerce.
 	vec2 shift_a = vec2(value_noise(p * 1.6 + vec2(TIME * 0.21, 0.0)), value_noise(p * 1.6 + vec2(17.0, TIME * 0.18))) - 0.5;
 	vec2 shift_b = vec2(value_noise(p * 2.3 - vec2(TIME * 0.17, 9.0)), value_noise(p * 2.3 - vec2(5.0, TIME * 0.23) + 31.0)) - 0.5;
-	float refract_amount = refraction_strength * smoothstep(0.0, 0.6, thickness) * near;
+	float refract_amount = refraction_strength * smoothstep(0.0, 0.6, thickness) * near * detail_visible(2.3, px);
 	vec2 refracted_uv = clamp(SCREEN_UV + (shift_a + shift_b) * refract_amount, vec2(0.002), vec2(0.998));
 	float refracted_depth = texture(depth_texture, refracted_uv).r;
 	vec4 refracted_view = INV_PROJECTION_MATRIX * vec4(refracted_uv * 2.0 - 1.0, refracted_depth, 1.0);
