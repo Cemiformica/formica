@@ -11,6 +11,12 @@ const PATH: String = "user://settings.cfg"
 ## Nombres de las opciones (también son las claves del archivo), por sección del archivo.
 const GRAPHICS_OPTIONS: Array[StringName] = [&"fullscreen", &"vsync", &"msaa", &"smaa", &"shadow_quality", &"render_scale"]
 const AUDIO_OPTIONS: Array[StringName] = [&"music_volume", &"sfx_volume", &"ambient_volume"]
+const CONTROLS_OPTIONS: Array[StringName] = [&"mouse_sensitivity"]
+## Sensibilidad del ratón en décimas del valor base de `Player.mouse_sensitivity` (sesión 42, César): 10 = 100 %,
+## 1 = 10 %, 20 = 200 %. La barra de los ajustes recorre MOUSE_SENS_MIN..MOUSE_SENS_MAX.
+const MOUSE_SENS_MIN: int = 1
+const MOUSE_SENS_MAX: int = 20
+const MOUSE_SENS_UNIT: float = 10.0
 ## Volumen en pasos de 10 %: 0 = silencio, 10 = 100 %.
 const VOLUME_STEPS: int = 10
 ## Ganancia base de cada bus (mezcla, C1.8): con la barra al máximo el bus suena a esta fracción. César
@@ -37,6 +43,7 @@ var render_scale: int = 2 ## índice en RENDER_SCALES (100 %)
 var music_volume: int = 7 ## en décimas: 7 = 70 % (bus «Music»)
 var sfx_volume: int = 10 ## en décimas: 10 = 100 % (bus «SFX»)
 var ambient_volume: int = 7 ## en décimas: 7 = 70 % (bus «Ambient», sesión 32)
+var mouse_sensitivity: int = 10 ## en décimas del valor base: 10 = 100 % (sesión 42)
 
 
 func _ready() -> void:
@@ -48,13 +55,21 @@ func _ready() -> void:
 
 ## Cambia una opción (nombre de OPTIONS), la aplica y la guarda.
 func set_option(option: StringName, value: Variant) -> void:
-	if not GRAPHICS_OPTIONS.has(option) and not AUDIO_OPTIONS.has(option):
+	if not GRAPHICS_OPTIONS.has(option) and not AUDIO_OPTIONS.has(option) and not CONTROLS_OPTIONS.has(option):
 		push_warning("Settings: opción desconocida %s" % option)
 		return
 	set(option, value)
 	_clamp_values()
-	apply()
+	if CONTROLS_OPTIONS.has(option):
+		changed.emit()   # no toca la ventana ni el render: así la barra se arrastra sin tirones
+	else:
+		apply()
 	_save()
+
+
+## Cuánto se multiplica la sensibilidad base del ratón (1,0 = tal como viene; sesión 42).
+func mouse_sensitivity_factor() -> float:
+	return float(mouse_sensitivity) / MOUSE_SENS_UNIT
 
 
 ## Aplica todas las opciones a la ventana, al render y a las luces del sol.
@@ -113,7 +128,7 @@ func _load() -> void:
 	var file := ConfigFile.new()
 	if file.load(PATH) != OK:
 		return # primera vez: valores por defecto
-	for option: StringName in GRAPHICS_OPTIONS + AUDIO_OPTIONS:
+	for option: StringName in GRAPHICS_OPTIONS + AUDIO_OPTIONS + CONTROLS_OPTIONS:
 		var current: Variant = get(option)
 		var stored: Variant = file.get_value(_section(option), String(option), current)
 		if typeof(stored) == typeof(current):
@@ -123,7 +138,7 @@ func _load() -> void:
 
 func _save() -> void:
 	var file := ConfigFile.new()
-	for option: StringName in GRAPHICS_OPTIONS + AUDIO_OPTIONS:
+	for option: StringName in GRAPHICS_OPTIONS + AUDIO_OPTIONS + CONTROLS_OPTIONS:
 		file.set_value(_section(option), String(option), get(option))
 	var error: Error = file.save(PATH)
 	if error != OK:
@@ -131,6 +146,8 @@ func _save() -> void:
 
 
 func _section(option: StringName) -> String:
+	if CONTROLS_OPTIONS.has(option):
+		return "controls"
 	return "audio" if AUDIO_OPTIONS.has(option) else "graphics"
 
 
@@ -138,6 +155,7 @@ func _clamp_values() -> void:
 	music_volume = clampi(music_volume, 0, VOLUME_STEPS)
 	sfx_volume = clampi(sfx_volume, 0, VOLUME_STEPS)
 	ambient_volume = clampi(ambient_volume, 0, VOLUME_STEPS)
+	mouse_sensitivity = clampi(mouse_sensitivity, MOUSE_SENS_MIN, MOUSE_SENS_MAX)
 	msaa = clampi(msaa, 0, MSAA_LEVELS.size() - 1)
 	shadow_quality = clampi(shadow_quality, 0, SHADOW_LEVELS.size() - 1)
 	render_scale = clampi(render_scale, 0, RENDER_SCALES.size() - 1)

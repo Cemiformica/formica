@@ -7,6 +7,9 @@ extends CanvasLayer
 var _panel: UiWindow
 ## Desplegable de cada opción: nombre de la opción → OptionButton.
 var _buttons: Dictionary[StringName, OptionButton] = {}
+## Barra de cada opción de mando y su etiqueta con el valor (sesión 42).
+var _sliders: Dictionary[StringName, HSlider] = {}
+var _slider_values: Dictionary[StringName, Label] = {}
 
 
 func _ready() -> void:
@@ -55,6 +58,10 @@ func _build() -> void:
 	_add_row(grid, &"music_volume", "SETTINGS_MUSIC_VOLUME", volumes)
 	_add_row(grid, &"sfx_volume", "SETTINGS_SFX_VOLUME", volumes)
 	_add_row(grid, &"ambient_volume", "SETTINGS_AMBIENT_VOLUME", volumes)
+	column.add_child(UiSection.new(tr("SETTINGS_CONTROLS")))
+	grid = _make_grid()
+	column.add_child(grid)
+	_add_slider(grid, &"mouse_sensitivity", "SETTINGS_MOUSE_SENSITIVITY", Settings.MOUSE_SENS_MIN, Settings.MOUSE_SENS_MAX)
 	var hint := _make_label("SETTINGS_CLOSE_HINT")
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.modulate = Color(1.0, 1.0, 1.0, 0.6)
@@ -82,6 +89,28 @@ func _add_row(grid: GridContainer, option: StringName, label_key: String, choice
 	_buttons[option] = button
 
 
+## Una fila con barra: nombre traducido, barra y el valor en %. El valor se guarda en pasos enteros (décimas del base).
+func _add_slider(grid: GridContainer, option: StringName, label_key: String, min_step: int, max_step: int) -> void:
+	grid.add_child(_make_label(label_key))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var slider := HSlider.new()
+	slider.min_value = min_step
+	slider.max_value = max_step
+	slider.step = 1.0
+	slider.custom_minimum_size = Vector2(130.0, 0.0)
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.value_changed.connect(_on_slider_changed.bind(option))
+	row.add_child(slider)
+	var value_label := Label.new()
+	value_label.custom_minimum_size.x = 48.0
+	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(value_label)
+	grid.add_child(row)
+	_sliders[option] = slider
+	_slider_values[option] = value_label
+
+
 func _make_label(key: String) -> Label:
 	var label := Label.new()
 	label.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
@@ -94,6 +123,19 @@ func _refresh() -> void:
 	for option: StringName in _buttons:
 		var value: Variant = Settings.get(option)
 		_buttons[option].select(int(value))
+	for option: StringName in _sliders:
+		var step: int = int(Settings.get(option))
+		_sliders[option].set_value_no_signal(step)   # sin señal: no se vuelve a guardar al abrir
+		_show_slider_value(option, step)
+
+
+func _on_slider_changed(value: float, option: StringName) -> void:
+	Settings.set_option(option, int(value))
+	_show_slider_value(option, int(value))
+
+
+func _show_slider_value(option: StringName, step: int) -> void:
+	_slider_values[option].text = "%d %%" % roundi(float(step) / Settings.MOUSE_SENS_UNIT * 100.0)
 
 
 func _on_item_selected(index: int, option: StringName) -> void:

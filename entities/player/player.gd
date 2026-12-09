@@ -210,8 +210,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	# Mirar con el ratón (solo con el ratón capturado).
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var motion := event as InputEventMouseMotion
-		rotate_y(-motion.relative.x * mouse_sensitivity) # horizontal: gira todo el cuerpo
-		head.rotate_x(-motion.relative.y * mouse_sensitivity) # vertical: solo la cabeza
+		var sensitivity: float = mouse_sensitivity * Settings.mouse_sensitivity_factor() # la barra de los ajustes (sesión 42)
+		rotate_y(-motion.relative.x * sensitivity) # horizontal: gira todo el cuerpo
+		head.rotate_x(-motion.relative.y * sensitivity) # vertical: solo la cabeza
 		var max_pitch: float = deg_to_rad(max_pitch_degrees)
 		head.rotation.x = clampf(head.rotation.x, -max_pitch, max_pitch)
 

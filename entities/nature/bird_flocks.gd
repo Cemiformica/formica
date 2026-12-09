@@ -48,6 +48,13 @@ var flyover_height: Vector2 = Vector2(22.0, 32.0)
 var flyover_reach: float = 260.0
 var flyover_duration: Vector2 = Vector2(30.0, 40.0)
 var flyover_bird_scale: float = 0.45
+## Sesión 42 (César: las aves no deben acercarse tanto como para verles la silueta; y luego habrá barcos): el centro de
+## cada bandada se mantiene a `keep_distance` m o más de la cámara. Si su camino pasa más cerca, se desvía despacio
+## (`keep_smoothing`, por segundo: más bajo = curva más suave) en vez de cruzar. Es margen: la nube y la V se extienden
+## unas decenas de metros, y como seguro el shader encoge hasta hacer desaparecer a cada ave que aun así esté cerca
+## (`near_fade_start` / `near_fade_end`). No afecta a la danza ni al paso por encima (descartados, dejan el código).
+var keep_distance: float = 200.0
+var keep_smoothing: float = 0.6
 
 var _center: Vector2 = Vector2.ZERO
 var _timer: float = 0.0
@@ -105,8 +112,27 @@ func _process(delta: float) -> void:
 			grow_edge = 0.06
 		else:
 			node.position = from.lerp(to, part)
+		if bool(group["keep"]):
+			node.position += _keep_away_offset(group, node.position, delta)
 		var grow: float = smoothstep(0.0, grow_edge, part) * (1.0 - smoothstep(1.0 - grow_edge, 1.0, part))
 		node.set_instance_shader_parameter("flock_grow", grow)
+
+
+## Cuánto hay que apartar el centro de la bandada (en `at`) para que quede a `keep_distance` de la cámara. La separación
+## se suaviza con el tiempo, así la bandada curva en vez de dar un salto. Sin cámara, no aparta.
+func _keep_away_offset(group: Dictionary, at: Vector3, delta: float) -> Vector3:
+	var wanted: Vector3 = Vector3.ZERO
+	var camera: Camera3D = get_viewport().get_camera_3d() if is_inside_tree() else null
+	if camera != null:
+		var away: Vector3 = at - to_local(camera.global_position)
+		var gap: float = away.length()
+		if gap < keep_distance:
+			var direction: Vector3 = away / gap if gap > 0.001 else Vector3.RIGHT
+			wanted = direction * (keep_distance - gap)
+	var push: Vector3 = group.get("push", Vector3.ZERO)
+	push = push.lerp(wanted, 1.0 - exp(-keep_smoothing * delta))
+	group["push"] = push
+	return push
 
 
 func _spawn_flock() -> void:
@@ -171,7 +197,10 @@ func _add_flock(from: Vector3, to: Vector3, flock_duration: float, extra: Dictio
 	node.set_instance_shader_parameter("flock_heading", (to - from).normalized())
 	node.set_instance_shader_parameter("flock_grow", 0.0)
 	node.set_instance_shader_parameter("flock_scale", float(extra.get("scale", 1.0)))
-	var group := {"node": node, "from": from, "to": to, "elapsed": 0.0, "duration": flock_duration}
+	# La danza y el paso por encima son a propósito cercanos: no se apartan ni se encogen.
+	var keep: bool = not extra.has("center") and not extra.has("scale")
+	node.set_instance_shader_parameter("flock_keep", 1.0 if keep else 0.0)
+	var group := {"node": node, "from": from, "to": to, "elapsed": 0.0, "duration": flock_duration, "keep": keep}
 	group.merge(extra)
 	_groups.append(group)
 

@@ -15,6 +15,8 @@ instance uniform float flock_seed = 0.0;
 instance uniform vec3 flock_heading = vec3(1.0, 0.0, 0.0);
 // Tamaño de las aves de esta bandada (sesión 39): 1 lejos; menos en las que pasan por encima, a su tamaño real.
 instance uniform float flock_scale = 1.0;
+// Sesión 42: 1 = esta bandada no debe verse de cerca (la mayoría); 0 = danza y paso por encima, que sí.
+instance uniform float flock_keep = 1.0;
 
 // Tan lejos, un ave real no llega ni a un píxel: estas miden `bird_size` m de punta a punta para que se vean como motas.
 uniform float bird_size = 2.6;
@@ -27,6 +29,10 @@ uniform vec3 haze_color : source_color = vec3(0.78, 0.85, 0.92);
 uniform float haze_start = 140.0;
 uniform float haze_end = 520.0;
 uniform float haze_max : hint_range(0.0, 1.0) = 0.5;
+// Sesión 42 (César: que no se les vea la silueta): cada ave más cerca de `near_fade_start` m de la cámara se encoge hasta
+// desaparecer en `near_fade_end`. Es el seguro; `BirdFlocks.keep_distance` ya desvía las bandadas antes.
+uniform float near_fade_start = 140.0;
+uniform float near_fade_end = 100.0;
 uniform float flap_speed = 9.0;
 uniform float flap_amount = 0.7;
 // Nube: radio (m) y lo deprisa que cambia de forma.
@@ -91,7 +97,9 @@ void vertex() {
 	// De cara a la cámara.
 	vec3 right = INV_VIEW_MATRIX[0].xyz;
 	vec3 up = INV_VIEW_MATRIX[1].xyz;
-	VERTEX = center + p * flock_grow + (right * shape.x + up * shape.y) * bird_size * flock_scale * flock_grow;
+	vec3 bird = center + p * flock_grow;
+	float close_fade = mix(1.0, smoothstep(near_fade_end, near_fade_start, distance(bird, CAMERA_POSITION_WORLD)), flock_keep);
+	VERTEX = bird + (right * shape.x + up * shape.y) * bird_size * flock_scale * flock_grow * close_fade;
 	v_haze = smoothstep(haze_start, haze_end, distance(VERTEX, CAMERA_POSITION_WORLD)) * haze_max;
 }
 

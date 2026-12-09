@@ -54,6 +54,7 @@ const ESPARTO_RIPE_VARIANTS: int = 2         # esparto_0, esparto_1
 const ESPARTO_STIFFNESS: float = 0.25        # hojas finas: se doblan bastante (0 = junco, 1 = arbusto)
 const ESPARTO_REACH: float = 1.0             # se ve el doble de lejos que el césped: es algo que se recoge
 const ESPARTO_SINK: float = 0.03             # algo hundida, para que no flote en las cuestas suaves
+const ESPARTO_RIPE_COLLISION_HEIGHT: float = 1.1   # altura del choque de la mata madura (m): llega a las espigas
 const FIBER_COLOR: Color = Color(0.72, 0.68, 0.38)   # las briznas que saltan al cortarla
 ## Mata de juncos (sesión 40): las mismas piezas `reeds_*` que eran decorativas, ahora cosechables; el rebrote es la
 ## misma pieza, más baja. Sin choque con el jugador: solo los toca el rayo de interactuar (capa propia).
@@ -184,7 +185,8 @@ func refresh() -> void:
 		_add_esparto(piece, seed_value)
 		_visual.position.y = -ESPARTO_SINK
 		_shape.radius = 0.3
-		_shape.height = 0.55 if ripe else 0.2
+		# Sesión 42: la madura se ve sobre todo por las espigas (hasta ~1,1 m); el choque llega a ellas para poder recoger mirándolas.
+		_shape.height = ESPARTO_RIPE_COLLISION_HEIGHT if ripe else 0.2
 		(get_child(0) as CollisionShape3D).position.y = _shape.height * 0.5
 		return
 	var species: String = MODEL_PREFIX.get(state.species, "a")

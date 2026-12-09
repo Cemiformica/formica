@@ -368,50 +368,50 @@ def clover(name, root, mat, rng, height, leaves):
         finish(name + "_lucky", join(lucky), root, mat, LEAF, smooth=False)
 
 
-def esparto_blade(rng, height, foot_radius, droop):
+def esparto_blade(rng, height, foot_radius, droop, radius=0.026):
     # Hoja de esparto: sube recta y se vence hacia fuera al final, como una fuente. Las de fuera (lean alto) salen más
     # tumbadas y largas; las del centro, más derechas.
     a = rng.uniform(0, math.tau)
     out = Vector((math.cos(a), math.sin(a), 0.0))
     foot = out * rng.uniform(0.0, foot_radius)
-    lean = rng.uniform(0.35, 1.0)
+    lean = rng.uniform(0.15, 1.0) ** 0.8   # sesión 42: más hojas derechas en el centro, la mata se lee más llena
     h = height * rng.uniform(0.75, 1.0) * (1.15 - 0.35 * lean)
     reach = height * (0.35 + 0.75 * lean)
     points = [foot + out * reach * t ** 1.3 + Vector((0, 0, h * (1.0 - (1.0 - t) ** 2) - h * droop * lean * t ** 3))
               for t in (0.0, 0.35, 0.7, 1.0)]
-    return tube(points, 0.016, 0.0015, 3)
+    return tube(points, radius, 0.002, 3)
 
 
 def esparto_spike(rng, height, seeds, tips, stalks):
     # Espiga alta: tallo de paja y cinco husos blanco roto que se estrechan; los últimos se vencen un poco hacia fuera.
     a = rng.uniform(0, math.tau)
     out = Vector((math.cos(a), math.sin(a), 0.0))
-    foot = out * rng.uniform(0.02, 0.06)
-    h = height * rng.uniform(1.5, 1.8)
-    top = foot + out * rng.uniform(0.12, 0.22) + Vector((0, 0, h))
+    foot = out * rng.uniform(0.02, 0.05)
+    h = height * rng.uniform(1.5, 1.85)
+    top = foot + out * rng.uniform(0.08, 0.2) + Vector((0, 0, h))
     mid = foot + out * 0.03 + Vector((0, 0, h * 0.6))
-    stalks.append(tube([foot, mid, top], 0.007, 0.005, 3))
+    stalks.append(tube([foot, mid, top], 0.010, 0.007, 3))
     d = (top - mid).normalized()
     bend = (d + out * 0.35).normalized()
     pos = top - d * 0.04
     for k in range(5):
         dk = d.lerp(bend, k / 4).normalized()
         s = bmesh.new()
-        bmesh.ops.create_cone(s, cap_ends=True, segments=6, radius1=0.032 - k * 0.0045, radius2=0.006, depth=0.085)
+        bmesh.ops.create_cone(s, cap_ends=True, segments=6, radius1=0.05 - k * 0.0065, radius2=0.01, depth=0.11)
         bmesh.ops.transform(s, matrix=dk.to_track_quat("Z", "Y").to_matrix().to_4x4(), verts=s.verts)
         bmesh.ops.translate(s, vec=pos + dk * 0.04, verts=s.verts)
         (tips if k == 4 else seeds).append(s)
-        pos = pos + dk * 0.062
+        pos = pos + dk * 0.08
 
 
 def esparto(name, root, mat, rng, height, ripe):
     fresh, dark, dry, stalks, seeds, tips = [], [], [], [], [], []
-    for i in range(rng.randint(36, 40)):
-        blade = esparto_blade(rng, height, 0.1, 0.55)
+    for i in range(rng.randint(50, 54) if ripe else rng.randint(26, 28)):   # sesión 42: antes 36–40
+        blade = esparto_blade(rng, height, 0.07, 0.55)
         r = rng.random()
         (dry if r < 0.22 else dark if r < 0.5 else fresh).append(blade)
     if ripe:
-        for i in range(rng.randint(3, 4)):
+        for i in range(rng.randint(4, 5)):
             esparto_spike(rng, height, seeds, tips, stalks)
     finish(name + "_fresh", join(fresh), root, mat, ESPARTO_FRESH)
     finish(name + "_dark", join(dark), root, mat, ESPARTO_DARK)

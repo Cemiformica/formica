@@ -241,3 +241,5 @@ BUILDING_FARM_PLOT,Parcela de cultivo,Parcel·la de conreu,Farm plot
 WINDOW_HARVEST,Cosecha,Collita,Harvest
 WINDOW_HARVEST_WAIT,Vacía la salida para cosechar lo nuevo,Buida la sortida per collir el nou,Empty the output to harvest the new crop
 SETTINGS_AMBIENT_VOLUME,Volumen del ambiente,Volum de l'ambient,Ambience volume
+SETTINGS_CONTROLS,Controles,Controls,Controls
+SETTINGS_MOUSE_SENSITIVITY,Sensibilidad del ratón,Sensibilitat del ratolí,Mouse sensitivity
