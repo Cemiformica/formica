@@ -157,6 +157,15 @@ func placement_problem(data: BuildingData, origin: Vector2i, rotation: int = 0) 
 	return ""
 
 
+## ¿Está libre esta casilla para construir? Suelo construible del plano y nada encima: ni construcción, ni árbol o planta,
+## ni veta, ni agua, ni estructura por reparar, ni roca caída. La usa la rejilla del modo construir (`BuildGridOverlay`).
+func is_cell_free_to_build(cell: Vector2i) -> bool:
+	if layout != null and (not layout.has_cell(cell) or not layout.can_build(cell) or layout.has_debris(cell)):
+		return false
+	return get_at(cell) == null and not nature.has(cell) and not _vein_cells.has(cell) and not water.has(cell) \
+			and not _repair_cells.has(cell)
+
+
 ## Coloca una construcción. Devuelve la nueva `PlacedBuilding`, o null si no cabe.
 ## `turn`: solo cajas logísticas, lado de la salida (0 = recta, 1 = derecha, 2 = izquierda).
 func place(data: BuildingData, origin: Vector2i, rotation: int = 0, flipped: bool = false, turn: int = 0) -> PlacedBuilding:

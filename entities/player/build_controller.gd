@@ -101,6 +101,8 @@ var _output_material: StandardMaterial3D
 var _port_markers: Array[MeshInstance3D] = []
 ## Losas translúcidas que marcan el área de un talador en el fantasma (B2.7b).
 var _area_markers: Array[MeshInstance3D] = []
+## Rejilla traslúcida de casillas libres alrededor de donde se apunta (sesión 44).
+var _grid: BuildGridOverlay
 var _area_material: StandardMaterial3D
 var _has_target: bool = false
 var _target_origin: Vector2i = Vector2i.ZERO
@@ -189,6 +191,8 @@ func _ready() -> void:
 	_ghost.mesh = _ghost_box
 	_ghost.material_override = _ghost_material
 	add_child(_ghost)
+	_grid = BuildGridOverlay.new(BuildGridOverlay.Mode.FREE)
+	add_child(_grid)
 	_area_material = _make_material(Color(1.0, 0.85, 0.2, 0.3), true)
 	_carry_blocked_material = _make_material(COLOR_BAD, true)
 	_drag_ok_material = _make_material(COLOR_OK, true)
@@ -343,6 +347,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(_delta: float) -> void:
 	if holding_cable():
+		_grid.visible = false
 		_update_cable_preview()
 		return
 	_cable_preview.visible = false
@@ -390,6 +395,7 @@ func _process(_delta: float) -> void:
 		var head_offset: Vector2i = PlacedBuilding.head_cell_for(building, Vector2i.ZERO, rotation_steps)
 		_target_origin = GridMath.world_to_cell(hit_pos) - head_offset
 	_has_target = true
+	_grid.update_around(WorldState.get_island(island_id), hit_pos)
 	# Altura: la de la casilla donde quedará la construcción, no la del punto apuntado (C5.3d, César: el fantasma
 	# salía hundido o levantado según dónde apuntaras, en la orilla o sobre otra construcción).
 	var ground_y: float = WorldState.get_island(island_id).ground_y_for(building, _target_origin, rotation_steps)

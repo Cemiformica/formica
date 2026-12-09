@@ -35,6 +35,8 @@ var _boxing: bool = false
 var _box_start: Vector2i
 var _box_end: Vector2i
 var _box_mesh: MeshInstance3D
+## Rejilla roja suave de las casillas ocupadas alrededor de donde se apunta (sesión 44).
+var _grid: BuildGridOverlay
 
 
 func _ready() -> void:
@@ -49,6 +51,8 @@ func _ready() -> void:
 	_box_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_box_mesh.visible = false
 	add_child(_box_mesh)
+	_grid = BuildGridOverlay.new(BuildGridOverlay.Mode.OCCUPIED)
+	add_child(_grid)
 	player.build_controller.mode_changed.connect(_on_build_mode_changed)
 
 
@@ -134,6 +138,7 @@ func set_active(value: bool) -> void:
 		_sweeping = false
 		_boxing = false
 		_box_mesh.visible = false
+		_grid.visible = false
 	mode_changed.emit(active)
 
 
@@ -145,6 +150,11 @@ func _process(_delta: float) -> void:
 	for id: int in _marked.keys():
 		if not island.buildings.has(id):
 			_marked.erase(id)
+	var aim_hit: Dictionary = _aim()
+	if aim_hit.is_empty():
+		_grid.visible = false
+	else:
+		_grid.update_around(island, aim_hit["position"])
 	if _sweeping:
 		var id: int = _aimed_building_id()
 		if id != 0:
