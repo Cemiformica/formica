@@ -11,12 +11,14 @@ const PATH: String = "user://settings.cfg"
 ## Nombres de las opciones (también son las claves del archivo), por sección del archivo.
 const GRAPHICS_OPTIONS: Array[StringName] = [&"fullscreen", &"vsync", &"msaa", &"smaa", &"shadow_quality", &"render_scale"]
 const AUDIO_OPTIONS: Array[StringName] = [&"music_volume", &"sfx_volume", &"ambient_volume"]
-const CONTROLS_OPTIONS: Array[StringName] = [&"mouse_sensitivity"]
-## Sensibilidad del ratón en décimas del valor base de `Player.mouse_sensitivity` (sesión 42, César): 10 = 100 %,
-## 1 = 10 %, 20 = 200 %. La barra de los ajustes recorre MOUSE_SENS_MIN..MOUSE_SENS_MAX.
-const MOUSE_SENS_MIN: int = 1
-const MOUSE_SENS_MAX: int = 20
-const MOUSE_SENS_UNIT: float = 10.0
+const CONTROLS_OPTIONS: Array[StringName] = [&"mouse_sensitivity_percent"]
+## Sensibilidad del ratón en % (sesión 43, César): la barra va de MOUSE_SENS_MIN a MOUSE_SENS_MAX en pasos de
+## MOUSE_SENS_STEP, y el 80 % (MOUSE_SENS_REFERENCE) equivale al valor base de `Player.mouse_sensitivity`, es decir,
+## a la sensibilidad que había hasta la sesión 42. Dónde tocar: MOUSE_SENS_REFERENCE si el valor base cambia de sitio.
+const MOUSE_SENS_MIN: int = 10
+const MOUSE_SENS_MAX: int = 100
+const MOUSE_SENS_STEP: int = 5
+const MOUSE_SENS_REFERENCE: float = 80.0
 ## Volumen en pasos de 10 %: 0 = silencio, 10 = 100 %.
 const VOLUME_STEPS: int = 10
 ## Ganancia base de cada bus (mezcla, C1.8): con la barra al máximo el bus suena a esta fracción. César
@@ -43,7 +45,7 @@ var render_scale: int = 2 ## índice en RENDER_SCALES (100 %)
 var music_volume: int = 7 ## en décimas: 7 = 70 % (bus «Music»)
 var sfx_volume: int = 10 ## en décimas: 10 = 100 % (bus «SFX»)
 var ambient_volume: int = 7 ## en décimas: 7 = 70 % (bus «Ambient», sesión 32)
-var mouse_sensitivity: int = 10 ## en décimas del valor base: 10 = 100 % (sesión 42)
+var mouse_sensitivity_percent: int = 80 ## en %: 80 = la sensibilidad base de siempre (sesión 43)
 
 
 func _ready() -> void:
@@ -67,9 +69,9 @@ func set_option(option: StringName, value: Variant) -> void:
 	_save()
 
 
-## Cuánto se multiplica la sensibilidad base del ratón (1,0 = tal como viene; sesión 42).
+## Cuánto se multiplica la sensibilidad base del ratón (1,0 con la barra al 80 %; sesión 43).
 func mouse_sensitivity_factor() -> float:
-	return float(mouse_sensitivity) / MOUSE_SENS_UNIT
+	return float(mouse_sensitivity_percent) / MOUSE_SENS_REFERENCE
 
 
 ## Aplica todas las opciones a la ventana, al render y a las luces del sol.
@@ -155,7 +157,7 @@ func _clamp_values() -> void:
 	music_volume = clampi(music_volume, 0, VOLUME_STEPS)
 	sfx_volume = clampi(sfx_volume, 0, VOLUME_STEPS)
 	ambient_volume = clampi(ambient_volume, 0, VOLUME_STEPS)
-	mouse_sensitivity = clampi(mouse_sensitivity, MOUSE_SENS_MIN, MOUSE_SENS_MAX)
+	mouse_sensitivity_percent = clampi(mouse_sensitivity_percent, MOUSE_SENS_MIN, MOUSE_SENS_MAX)
 	msaa = clampi(msaa, 0, MSAA_LEVELS.size() - 1)
 	shadow_quality = clampi(shadow_quality, 0, SHADOW_LEVELS.size() - 1)
 	render_scale = clampi(render_scale, 0, RENDER_SCALES.size() - 1)

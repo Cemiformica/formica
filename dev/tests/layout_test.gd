@@ -323,8 +323,34 @@ func _ready() -> void:
 		for cell: Vector2i in alba.cells_of("T") + alba.cells_of("t"):
 			if not alba.is_steep(cell):
 				expected += 1
+		# Palmeras salvajes (sesión 43): en la arena seca, nunca pegadas, apartadas de las reparaciones; unas con dátiles.
+		var palms: int = 0
+		var palms_with_dates: int = 0
+		var palms_ok: bool = true
+		for cell: Vector2i in isle.nature:
+			var state: NatureState = isle.nature[cell]
+			if not state.is_palm():
+				continue
+			palms += 1
+			if state.has_ripe_fruit():
+				palms_with_dates += 1
+			if not alba.is_dry_beach(cell) or isle.repair_site_at(cell) != null:
+				palms_ok = false
+			for dy: int in range(-1, 2):
+				for dx: int in range(-1, 2):
+					var near := cell + Vector2i(dx, dy)
+					if near != cell and isle.nature.has(near) and isle.nature[near].is_palm():
+						palms_ok = false
 		_check("Isla Alba: un árbol por cada T y cada t que no sea empinada", planted == expected
-				and isle.nature.size() - isle.rush_count() == expected)   # más las matas de juncos (sesión 40)
+				and isle.nature.size() - isle.rush_count() - palms == expected)   # más los juncos (sesión 40) y las palmeras
+		_check("Isla Alba: palmeras salvajes en la arena seca, sin tocarse (%d, %d con dátiles)" % [palms, palms_with_dates],
+				palms_ok and palms >= 12 and palms_with_dates > 0 and palms_with_dates < palms)
+		var wild_pines_low: int = 0
+		for cell: Vector2i in alba.cells_of("t"):
+			if isle.nature.has(cell) and isle.nature[cell].species == NatureState.PINE \
+					and alba.height(cell) < NatureState.UPLAND_HEIGHT:
+				wild_pines_low += 1
+		_check("Isla Alba: ningún pino salvaje en lo bajo (solo en la ladera y arriba)", wild_pines_low == 0)
 		_check("Isla Alba: las arboledas, enteras (están en llano)", alba.cells_of("T").all(func(c: Vector2i) -> bool: return not alba.is_steep(c)))
 		var m_corner: Vector2i = alba.cells_of("M")[0]
 		_check("Isla Alba: una sola veta de malaquita, en su sitio", isle.veins.size() == 1 and isle.veins.has(m_corner)

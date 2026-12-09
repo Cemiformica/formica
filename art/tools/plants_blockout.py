@@ -3,7 +3,9 @@
 #     panal), con tallos y dos o tres hojas al pie. Una por color: amarillo, rosa arcilla y crema.
 #   - fern_N: helecho de 30–50 cm: una roseta de frondas curvas hechas de foliolos en rombo, a la sombra de rocas y árboles.
 #   - bush_N: arbusto redondo de 0,5–1,2 m: bolas facetadas como la copa del frondoso, pero bajo y ancho.
-#   - reeds_N: mata de juncos de 0,8–1,3 m para la orilla del río y del lago: hojas finas que se arquean y alguna espiga.
+#   - reeds_N: mata de juncos de 0,8–1,3 m para la orilla del río y del lago, que se recoge (sesión 40): hojas finas que se
+#     arquean (verde, verde oscuro y alguna seca) y 4 o 5 tallos altos con una mazorca parda que avisa de lejos de que
+#     está madura (sesión 43, como el esparto en la 42). reeds_cut es el rebrote corto, sin mazorcas.
 #   - clover_3 / clover_4: matita de tréboles de 6–10 cm (César: especial para él). Se comporta como el césped (lo reparte
 #     el mismo sistema, con viento, empuje y sin salir bajo lo construido). En clover_4, uno de los tréboles tiene CUATRO
 #     hojas: Godot pone muchas menos matas de esta que de la de tres.
@@ -34,6 +36,9 @@ LEAF_LIGHT, LEAF, LEAF_MID, LEAF_DARK, LEAF_DEEP = (2, 1), (2, 2), (2, 3), (2, 4
 STEM = (2, 4)
 WOOD_DARK = (0, 5)
 SPIKE = (0, 4)
+# Juncos (sesión 43): hojas (verde, verde oscuro, seca), tallo de la mazorca, mazorca parda y su punta.
+REED_FRESH, REED_DARK, REED_DRY = (2, 3), (2, 5), (1, 3)
+REED_STALK, REED_HEAD, REED_TIP = (2, 4), (0, 5), (0, 3)
 # Flores: (pétalo, centro).
 FLOWER_COLORS = {"yellow": ((6, 1), (6, 3)), "pink": ((4, 0), (6, 2)), "cream": ((1, 0), (6, 2))}
 # Esparto: hojas (verde, verde oscuro, paja seca), tallo de la espiga y espiga blanco roto con la punta más clara, como
@@ -56,6 +61,7 @@ PIECES = [
     ("bush_2", "bush", 44, 1.15, None),
     ("reeds_0", "reeds", 51, 0.9, None),
     ("reeds_1", "reeds", 58, 1.25, None),
+    ("reeds_cut", "reeds", 55, 0.35, False),
     ("clover_3", "clover", 61, 0.08, 3),
     ("clover_4", "clover", 67, 0.08, 4),
     ("esparto_0", "esparto", 81, 0.6, True),
@@ -300,30 +306,54 @@ def bush(name, root, mat, rng, height, _extra):
         finish("%s_ball_%d" % (name, i), bm, root, mat, color, smooth=False)
 
 
-def reeds(name, root, mat, rng, height, _extra):
-    blades, spikes, stalks = [], [], []
-    count = rng.randint(13, 17)
-    for i in range(count):
+def reeds(name, root, mat, rng, height, ripe):
+    # Sesión 43 (César: que se lea como cosechable, como el esparto): unas 30 hojas en lugar de 13–17 y 4–5 tallos con
+    # una mazorca parda grande. `ripe` False = el rebrote (reeds_cut): hojas cortas y ninguna mazorca.
+    ripe = ripe is not False
+    fresh, dark, dry, stalks, heads, tips = [], [], [], [], [], []
+    for i in range(rng.randint(29, 33) if ripe else rng.randint(16, 18)):
         a = rng.uniform(0, math.tau)
         d = rng.uniform(0.0, 0.2)
         foot = Vector((math.cos(a) * d, math.sin(a) * d, 0.0))
         out = Vector((math.cos(a), math.sin(a), 0.0))
-        h = height * rng.uniform(0.55, 1.0)
-        arch = rng.uniform(0.05, 0.25) * h
-        points = [foot + out * arch * (t * t) + Vector((0, 0, h * t)) for t in (0.0, 0.35, 0.7, 1.0)]
-        blades.append(tube(points, 0.018, 0.002, 3))
-    for i in range(rng.randint(1, 2)):
-        a = rng.uniform(0, math.tau)
-        foot = Vector((math.cos(a) * 0.05, math.sin(a) * 0.05, 0.0))
-        top = foot + Vector((0, 0, height * 1.05))
-        stalks.append(tube([foot, top], 0.007, 0.005, 4))
-        s = bmesh.new()
-        bmesh.ops.create_cone(s, cap_ends=True, segments=6, radius1=0.022, radius2=0.022, depth=0.14)
-        bmesh.ops.translate(s, vec=top - Vector((0, 0, 0.09)), verts=s.verts)
-        spikes.append(s)
-    finish(name + "_blades", join(blades), root, mat, rng.choice((LEAF_MID, LEAF_DARK)))
-    finish(name + "_stalks", join(stalks), root, mat, STEM)
-    finish(name + "_spikes", join(spikes), root, mat, WOOD_DARK, smooth=False)
+        lean = rng.uniform(0.1, 1.0)
+        h = height * rng.uniform(0.6, 1.0) * (1.1 - 0.25 * lean)
+        arch = (0.05 + 0.3 * lean) * h
+        points = [foot + out * arch * (t * t) + Vector((0, 0, h * t - arch * 0.3 * t ** 3)) for t in (0.0, 0.35, 0.7, 1.0)]
+        blade = tube(points, 0.02, 0.002, 3)
+        r = rng.random()
+        (dry if r < 0.15 else dark if r < 0.5 else fresh).append(blade)
+    if ripe:
+        start = rng.uniform(0, math.tau)
+        count = rng.randint(4, 5)
+        for i in range(count):
+            a = start + math.tau * i / count + rng.uniform(-0.4, 0.4)   # repartidos alrededor, no en un manojo
+            out = Vector((math.cos(a), math.sin(a), 0.0))
+            foot = out * rng.uniform(0.02, 0.08)
+            top = foot + out * rng.uniform(0.12, 0.28) + Vector((0, 0, height * rng.uniform(1.0, 1.45)))
+            mid = foot + out * 0.02 + Vector((0, 0, (top.z) * 0.55))
+            stalks.append(tube([foot, mid, top], 0.009, 0.006, 4))
+            # Mazorca: prisma hexagonal grueso un poco por debajo de la punta, y la punta fina por encima.
+            d = (top - mid).normalized()
+            rot = d.to_track_quat("Z", "Y").to_matrix().to_4x4()
+            head = bmesh.new()
+            bmesh.ops.create_cone(head, cap_ends=True, segments=6, radius1=0.04, radius2=0.036, depth=0.2)
+            bmesh.ops.transform(head, matrix=rot, verts=head.verts)
+            bmesh.ops.translate(head, vec=top - d * 0.14, verts=head.verts)
+            heads.append(head)
+            tip = bmesh.new()
+            bmesh.ops.create_cone(tip, cap_ends=True, segments=4, radius1=0.008, radius2=0.002, depth=0.1)
+            bmesh.ops.transform(tip, matrix=rot, verts=tip.verts)
+            bmesh.ops.translate(tip, vec=top + d * 0.01, verts=tip.verts)
+            tips.append(tip)
+    finish(name + "_fresh", join(fresh), root, mat, REED_FRESH)
+    finish(name + "_dark", join(dark), root, mat, REED_DARK)
+    if dry:
+        finish(name + "_dry", join(dry), root, mat, REED_DRY)
+    if stalks:
+        finish(name + "_stalks", join(stalks), root, mat, REED_STALK)
+        finish(name + "_heads", join(heads), root, mat, REED_HEAD, smooth=False)
+        finish(name + "_tips", join(tips), root, mat, REED_TIP, smooth=False)
 
 
 def heart(center, direction, size, lift):

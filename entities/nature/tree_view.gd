@@ -21,12 +21,14 @@ extends Interactable
 ## mordedora) y queda el rebrote; rebrote: la barrena la arranca (2 golpes, 1 fibra, libera la casilla).
 
 const NATURE_SCENE: PackedScene = preload("res://assets/models/props/nature.glb")
-## Modelos de cada especie en `nature.glb` (a = frondoso: el roble; b = pino de hexágonos).
-const MODEL_PREFIX: Dictionary[StringName, String] = {NatureState.OAK: "a", NatureState.PINE: "b"}
+## Modelos de cada especie en `nature.glb` (a = frondoso: el roble; b = pino de hexágonos; c = palmera datilera, sesión 43).
+## Las cocoteras y las bananeras de la isla tropical usarán las letras siguientes.
+const MODEL_PREFIX: Dictionary[StringName, String] = {NatureState.OAK: "a", NatureState.PINE: "b", NatureState.DATE_PALM: "c"}
 ## Nombre visible por especie y fase.
 const NAME_KEYS: Dictionary = {
 	NatureState.OAK: {"mature": "PROP_OAK", "young": "PROP_OAK_YOUNG", "sprout": "PROP_OAK_SPROUT", "stump": "PROP_OAK_STUMP"},
 	NatureState.PINE: {"mature": "PROP_PINE", "young": "PROP_PINE_YOUNG", "sprout": "PROP_PINE_SPROUT", "stump": "PROP_PINE_STUMP"},
+	NatureState.DATE_PALM: {"mature": "PROP_DATE_PALM", "young": "PROP_DATE_PALM_YOUNG", "sprout": "PROP_DATE_PALM_SPROUT", "stump": "PROP_DATE_PALM_STUMP"},
 }
 const SCALE_MIN: float = 0.9
 const SCALE_MAX: float = 1.1
@@ -36,6 +38,9 @@ const SCALE_MAX: float = 1.1
 const PHASE_SCALE: Dictionary = {
 	"a": {"mature": Vector2(1.25, 1.6), "young": Vector2(1.15, 1.3), "sprout": Vector2.ONE, "stump": Vector2(1.5, 1.5)},
 	"b": {"mature": Vector2(1.0, 1.75), "young": Vector2(1.0, 1.4), "sprout": Vector2.ONE, "stump": Vector2(1.5, 1.5)},
+	# Palmera (sesión 43, César: algo más alta que el resto y unas más que otras): sus tres modelos maduros miden 3,3, 4 y
+	# 4,6 m; con esto, unos 5,3, 6,3 y 7,3 m (robles 3,8–4,7 y pinos 4,9–5,3).
+	"c": {"mature": Vector2(1.2, 1.6), "young": Vector2(1.15, 1.4), "sprout": Vector2.ONE, "stump": Vector2(1.4, 1.4)},
 }
 ## Choque de cada fase con su tamaño ya aplicado: alto y radio, en metros.
 const COLLISION: Dictionary = {
@@ -45,6 +50,7 @@ const COLLISION: Dictionary = {
 const MODELS: Dictionary = {
 	"a": {"mature": 3, "young": 2, "sprout": 1, "stump": 1},
 	"b": {"mature": 2, "young": 1, "sprout": 1, "stump": 1},
+	"c": {"mature": 3, "young": 2, "sprout": 1, "stump": 1},
 }
 const ROCK_VARIANTS: int = 3
 ## Esparto (sesión 32): piezas de `plants.glb`, material de las plantas y cómo lo mueve el viento.
@@ -56,12 +62,15 @@ const ESPARTO_REACH: float = 1.0             # se ve el doble de lejos que el c�
 const ESPARTO_SINK: float = 0.03             # algo hundida, para que no flote en las cuestas suaves
 const ESPARTO_RIPE_COLLISION_HEIGHT: float = 1.1   # altura del choque de la mata madura (m): llega a las espigas
 const FIBER_COLOR: Color = Color(0.72, 0.68, 0.38)   # las briznas que saltan al cortarla
-## Mata de juncos (sesión 40): las mismas piezas `reeds_*` que eran decorativas, ahora cosechables; el rebrote es la
-## misma pieza, más baja. Sin choque con el jugador: solo los toca el rayo de interactuar (capa propia).
+## Mata de juncos (sesión 40): las mismas piezas `reeds_*` que eran decorativas, ahora cosechables. Desde la sesión 43
+## (César: que se lea como cosechable, como el esparto) la madura lleva mazorcas pardas y el rebrote tiene su propia pieza,
+## `reeds_cut`, sin mazorcas. Sin choque con el jugador: solo los toca el rayo de interactuar (capa propia).
 const RUSH_PIECES: Array[String] = ["reeds_0", "reeds_1"]
+const RUSH_SPROUT_PIECE: String = "reeds_cut"
+## Alto del choque de la mata madura (m): llega a las mazorcas, para recogerla mirándolas (como el esparto, D-367).
+const RUSH_RIPE_COLLISION_HEIGHT: float = 1.3
 const RUSH_STIFFNESS: float = 0.05
 const RUSH_REACH: float = 1.0                # como el esparto: es algo que se recoge, se ve de más lejos
-const RUSH_SPROUT_SCALE: float = 0.35
 const RUSH_SCALE_MIN: float = 0.8
 const RUSH_SCALE_MAX: float = 1.2
 const RUSH_COLOR: Color = Color(0.42, 0.62, 0.3)     # las hebras que saltan al cortarlos
@@ -170,12 +179,12 @@ func refresh() -> void:
 	if state.is_rush():
 		var rush_ripe: bool = state.is_ripe_rush()
 		display_name_key = "PROP_RUSH" if rush_ripe else "PROP_RUSH_SPROUT"
-		_add_rush(RUSH_PIECES[(seed_value >> 5) % RUSH_PIECES.size()], seed_value)
+		_add_rush(RUSH_PIECES[(seed_value >> 5) % RUSH_PIECES.size()] if rush_ripe else RUSH_SPROUT_PIECE, seed_value)
 		var rush_scale: float = lerpf(RUSH_SCALE_MIN, RUSH_SCALE_MAX, float((seed_value >> 7) % 101) / 100.0)
-		_visual.scale = Vector3.ONE * rush_scale * (1.0 if rush_ripe else RUSH_SPROUT_SCALE)
+		_visual.scale = Vector3.ONE * rush_scale
 		_visual.position.y = -ESPARTO_SINK
 		_shape.radius = 0.28
-		_shape.height = 0.9 if rush_ripe else 0.3
+		_shape.height = RUSH_RIPE_COLLISION_HEIGHT if rush_ripe else 0.3
 		(get_child(0) as CollisionShape3D).position.y = _shape.height * 0.5
 		return
 	if state.is_esparto():
@@ -201,9 +210,12 @@ func refresh() -> void:
 	display_name_key = NAME_KEYS.get(state.species, NAME_KEYS[NatureState.OAK])[phase]
 	var phase_scale: Vector2 = PHASE_SCALE[species][phase]
 	_visual.scale = Vector3(phase_scale.x, phase_scale.y, phase_scale.x) * size
-	var variants: int = MODELS[species][phase]
-	_add_model("tree_%s_%s_%d" % [species, phase, (seed_value >> 5) % variants],
-			wood_tint_for(seed_value, phase == "young"), leaf_tint_for(seed_value))
+	var variant: int = (seed_value >> 5) % int(MODELS[species][phase])
+	var wood_tint: Vector3 = wood_tint_for(seed_value, phase == "young")
+	_add_model("tree_%s_%s_%d" % [species, phase, variant], wood_tint, leaf_tint_for(seed_value))
+	if state.has_ripe_fruit():
+		# Dátiles (sesión 43): pieza aparte hecha para la copa de esa variante; se redibuja al madurar y al cosecharlos.
+		_add_model("tree_%s_dates_%d" % [species, variant], wood_tint)
 	var collision: Vector2 = COLLISION[phase]
 	_shape.radius = collision.y
 	_shape.height = collision.x
@@ -229,6 +241,11 @@ func use(_by: Node) -> void:
 	if state.is_mature_tree():
 		preview = {Content.find_item(&"wood"): IslandState.TREE_WOOD,
 				Content.find_item(NatureState.SEED_ITEMS[state.species]): 1}
+		# Para no perder nada con la mochila justa, se cuenta lo máximo que puede dar (resina y dátiles, sesión 43).
+		if state.species == NatureState.PINE:
+			preview[Content.find_item(&"resin")] = 1
+		if state.has_ripe_fruit():
+			preview[Content.find_item(&"date")] = NatureState.DATES_PER_HARVEST
 	elif state.is_stump():
 		preview = {Content.find_item(&"wood"): IslandState.STUMP_WOOD}
 	if preview.is_empty():
@@ -367,6 +384,12 @@ func interact(by: Node) -> void:
 			_shake = 0.6
 			DustPuff.spawn(self, global_position + Vector3(0.0, 0.35, 0.0), FIBER_COLOR, true)
 			_give(island.harvest_esparto(cell, true), by)
+	elif state.has_ripe_fruit():
+		# Sacudir una palmera con dátiles (sesión 43, César): da los dátiles y no se tala.
+		var dates: Dictionary[ItemData, int] = {Content.find_item(&"date"): NatureState.DATES_PER_HARVEST}
+		if _fits(dates):
+			_shake = 1.0
+			_give(island.shake_palm(cell), by)
 
 
 ## ¿Cabe `items` en la mochila? Si no, avisa de que está llena.
@@ -385,8 +408,7 @@ func _give(gained: Dictionary[ItemData, int], by: Node) -> void:
 		pop_at = by.work_point()
 	for item: ItemData in gained:
 		inventory.add_item(item, gained[item])
-		ItemPop.spawn(get_parent(), item, pop_at)   # lo recogido salta hacia la barra (C3)
-		PickupFeed.notify(item, gained[item])
+		ItemPop.spawn(get_parent(), item, pop_at)   # lo recogido salta hacia la barra (C3); el aviso lo pone PickupFeed
 
 
 ## Talar pide la mordedora y arrancar un tocón, la barrena (C3, César). Las rocas, con la E.
@@ -429,11 +451,13 @@ func get_use_hint_key() -> String:
 	return ""
 
 
-## Qué hace la E aquí: recoger las rocas (C3).
+## Qué hace la E aquí: recoger las rocas (C3) y sacudir las palmeras con dátiles (sesión 43).
 func get_interact_hint_key() -> String:
 	var state: NatureState = island.nature.get(cell, null) if island != null else null
 	if state != null and state.is_ripe_mat():
 		return "HINT_HARVEST"
+	if state != null and state.has_ripe_fruit():
+		return "HINT_SHAKE"   # palmera con dátiles (sesión 43)
 	return "HINT_PICK_UP" if state != null and (state.is_rock() or state.is_sticks()) else ""
 
 

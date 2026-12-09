@@ -99,8 +99,8 @@ BUILD_HINT_CABLE_SLACK,Cable normal,Cable normal,Slack cable
 BUILD_HINT_CABLE_TAUT,Cable tenso,Cable tens,Taut cable
 BUILD_HINT_CANCEL,Cancelar,Cancel·lar,Cancel
 BUILD_HINT_HELD,En la mano: %s,A la mà: %s,Holding: %s
-ITEM_ACORN,Bellota,Gla,Acorn
-ITEM_PINE_CONE,Piña,Pinya,Pine cone
+ITEM_ACORN,Semilla de roble,Llavor de roure,Oak seed
+ITEM_PINE_CONE,Semilla de pino,Llavor de pi,Pine seed
 PROP_OAK,Roble,Roure,Oak
 PROP_OAK_YOUNG,Roble joven,Roure jove,Young oak
 PROP_OAK_SPROUT,Brote de roble,Brot de roure,Oak sprout
@@ -109,6 +109,14 @@ PROP_PINE,Pino,Pi,Pine
 PROP_PINE_YOUNG,Pino joven,Pi jove,Young pine
 PROP_PINE_SPROUT,Brote de pino,Brot de pi,Pine sprout
 PROP_PINE_STUMP,Tocón de pino,Soca de pi,Pine stump
+PROP_DATE_PALM,Palmera datilera,Palmera datilera,Date palm
+PROP_DATE_PALM_YOUNG,Palmera joven,Palmera jove,Young date palm
+PROP_DATE_PALM_SPROUT,Brote de palmera,Brot de palmera,Palm sprout
+PROP_DATE_PALM_STUMP,Tocón de palmera,Soca de palmera,Palm stump
+ITEM_RESIN,Resina,Resina,Resin
+ITEM_DATE,Dátil,Dàtil,Date
+ITEM_DATE_SEED,Semilla de palmera,Llavor de palmera,Palm seed
+HINT_SHAKE,Sacudir,Sacsejar,Shake
 DISMANTLE_TITLE,Desmontar %d construcciones,Desmuntar %d construccions,Dismantle %d buildings
 DISMANTLE_REFUND,Recuperas:,Recuperes:,You get back:
 DISMANTLE_NO_SPACE,No cabe en el inventario,No hi cap a l'inventari,Not enough inventory space
@@ -160,7 +168,7 @@ ITEM_FIBER,Esparto,Espart,Esparto
 ITEM_ROPE,Cuerda,Corda,Rope
 ITEM_ESPARTO_SEED,Semilla de esparto,Llavor d'espart,Esparto seed
 ITEM_RUSH,Juncos,Joncs,Rushes
-ITEM_RUSH_CUTTING,Esqueje de junco,Esqueix de jonc,Rush cutting
+ITEM_RUSH_CUTTING,Semilla de junco,Llavor de jonc,Rush seed
 ITEM_FABRIC,Tejido,Teixit,Woven mat
 REPAIR_TEST_RUIN,Ruina de prueba,Ruïna de prova,Test ruin
 REPAIR_SHELTER,Refugio,Refugi,Shelter

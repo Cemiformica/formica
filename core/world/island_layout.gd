@@ -991,6 +991,25 @@ func _compute_natural_build() -> void:
 					_natural_build[cell.y * size.x + cell.x] = 0
 
 
+## Casillas de margen con el agua para que una palmera crezca en la playa (sesión 43): la arena seca, no la mojada.
+const PALM_SEA_CLEAR: int = 2
+
+
+## ¿Es arena seca (playa a `PALM_SEA_CLEAR` casillas o más del mar, el río o el lago)? Ahí crecen las palmeras (sesión 43).
+func is_dry_beach(cell: Vector2i) -> bool:
+	if not has_cell(cell) or ground(cell) != Ground.BEACH:
+		return false
+	for dy: int in range(-PALM_SEA_CLEAR, PALM_SEA_CLEAR + 1):
+		for dx: int in range(-PALM_SEA_CLEAR, PALM_SEA_CLEAR + 1):
+			var other := Vector2i(cell.x + dx, cell.y + dy)
+			if not has_cell(other):
+				return false   # al borde del plano ya es mar
+			var g: Ground = ground(other)
+			if g == Ground.SEA or g == Ground.WATER or g == Ground.FALL:
+				return false
+	return true
+
+
 ## ¿Es tierra (se anda y se puede plantar)? Ni mar, ni agua, ni cascada, ni un objeto que la tape.
 func is_land(cell: Vector2i) -> bool:
 	var g: Ground = ground(cell)

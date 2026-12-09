@@ -1,35 +1,35 @@
 class_name PickupFeed
 extends CanvasLayer
-## Avisos de lo que se acaba de recoger (C3, César: si no miras la barra, no te enteras). Arriba a la
-## izquierda (César): una línea por ítem con su icono y «+1 Mineral de cobre». Si llega más del mismo ítem mientras su
-## línea sigue a la vista, la suma («+3») y la vuelve a resaltar. Cada línea se va apagando a los SHOW_TIME
-## segundos; como mucho MAX_LINES.
-## Uso: `add_child(PickupFeed.new())` una vez (el sandbox); desde cualquier sitio, `PickupFeed.notify(ítem, n)`.
+## Avisos de lo que se acaba de recoger (C3, César: si no miras la barra, no te enteras). A la izquierda, a media
+## altura (sesión 43, César; antes arriba): una línea por ítem con su icono y «+1 Mineral de cobre». Si llega más del
+## mismo ítem mientras su línea sigue a la vista, la suma («+3») y la vuelve a resaltar. Cada línea se va apagando a
+## los SHOW_TIME segundos; como mucho MAX_LINES.
+## Avisa de TODO lo que entra en la mochila (sesión 43, César): vigila los totales de `WorldState.player_inventory` y
+## enseña lo que sube (talar, picar, recoger, sacar de una máquina o un almacén, fabricar, desmontar…). Mover cosas
+## dentro de la mochila no cambia los totales y no avisa; cargar o empezar partida tampoco (señal `Inventory.loaded`).
+## Uso: `add_child(PickupFeed.new())` una vez (lo monta `GameHud`).
 
 const SHOW_TIME: float = 2.5
 const FADE_TIME: float = 0.5
 const MAX_LINES: int = 5
 const ICON_SIZE: Vector2 = Vector2(30, 30)
-
-static var _instance: PickupFeed = null
+## Dónde empieza la lista: a la izquierda, un poco por encima de la mitad de la pantalla, y crece hacia abajo.
+const LEFT: float = 24.0
+const ABOVE_CENTER: float = 60.0
 
 var _column: VBoxContainer
 var _lines: Dictionary = {}   # ítem → {"box", "label", "amount", "time"}
-
-
-## Avisa de que la jugadora ha recogido `amount` de `item` (no hace nada si no hay avisos en pantalla).
-static func notify(item: ItemData, amount: int) -> void:
-	if _instance != null and is_instance_valid(_instance) and item != null and amount > 0:
-		_instance._add(item, amount)
+## Totales de la mochila la última vez que cambió (ítem → cantidad): lo que sube es lo que se ha recogido.
+var _totals: Dictionary[ItemData, int] = {}
 
 
 func _ready() -> void:
 	layer = 4
-	_instance = self
 	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	margin.add_theme_constant_override("margin_left", 24)
-	margin.add_theme_constant_override("margin_top", 24)
+	margin.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+	margin.offset_left = LEFT
+	margin.offset_top = -ABOVE_CENTER
+	margin.grow_vertical = Control.GROW_DIRECTION_END
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(margin)
 	_column = VBoxContainer.new()
@@ -37,11 +37,44 @@ func _ready() -> void:
 	_column.add_theme_constant_override("separation", 4)
 	_column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_child(_column)
+	var inventory: Inventory = WorldState.player_inventory
+	_totals = _count(inventory)
+	inventory.changed.connect(_on_inventory_changed)
+	inventory.loaded.connect(_on_inventory_loaded)
 
 
 func _exit_tree() -> void:
-	if _instance == self:
-		_instance = null
+	var inventory: Inventory = WorldState.player_inventory
+	if inventory.changed.is_connected(_on_inventory_changed):
+		inventory.changed.disconnect(_on_inventory_changed)
+	if inventory.loaded.is_connected(_on_inventory_loaded):
+		inventory.loaded.disconnect(_on_inventory_loaded)
+
+
+## La mochila ha cambiado: avisa de cada ítem que ha subido.
+func _on_inventory_changed() -> void:
+	var now: Dictionary[ItemData, int] = _count(WorldState.player_inventory)
+	for item: ItemData in now:
+		var gained: int = now[item] - _totals.get(item, 0)
+		if gained > 0:
+			_add(item, gained)
+	_totals = now
+
+
+## Cargar o empezar partida: lo que haya ahora es el punto de partida, no algo recogido.
+func _on_inventory_loaded() -> void:
+	_totals = _count(WorldState.player_inventory)
+	for item: ItemData in _lines.keys():
+		_remove(item)
+
+
+## Total de cada ítem en `inventory`.
+static func _count(inventory: Inventory) -> Dictionary[ItemData, int]:
+	var totals: Dictionary[ItemData, int] = {}
+	for stack: ItemStack in inventory.slots:
+		if stack != null:
+			totals[stack.item] = totals.get(stack.item, 0) + stack.amount
+	return totals
 
 
 func _add(item: ItemData, amount: int) -> void:

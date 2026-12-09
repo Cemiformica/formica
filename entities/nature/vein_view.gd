@@ -130,8 +130,7 @@ func use(_by: Node) -> void:
 	if _hits >= data.hits_per_item:
 		_hits = 0
 		inventory.add_item(data.item, 1)
-		ItemPop.spawn(get_parent(), data.item, at)   # el mineral salta hacia la barra (C3)
-		PickupFeed.notify(data.item, 1)
+		ItemPop.spawn(get_parent(), data.item, at)   # el mineral salta hacia la barra (C3); el aviso lo pone PickupFeed
 		var sound := AudioStreamPlayer3D.new()
 		sound.stream = YIELD_SOUND
 		sound.bus = &"SFX"

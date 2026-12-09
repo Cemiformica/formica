@@ -40,6 +40,8 @@ var _links_dirty: bool = true
 var _dropping: bool = false
 ## Madera que dan los árboles (B2.7, D-057); la semilla depende de la especie (NatureState.SEED_ITEMS).
 const TREE_WOOD: int = 4
+## Probabilidad de resina al talar un pino a mano; se puede cambiar en las pruebas (sesión 43).
+var resin_chance: float = NatureState.PINE_RESIN_CHANCE
 const STUMP_WOOD: int = 1
 ## Rocas (B2.8, D-057): piedra que dan, cada cuánto aparece una y cuántas puede haber a la vez.
 ## Se recogen de una sola E y dan 1 de piedra (César, D-090); por eso aparecen más a menudo y caben
@@ -407,7 +409,10 @@ func load_data(data: Dictionary) -> void:
 			if not NatureState.SEED_ITEMS.has(species):
 				species = &""
 			if add_tree(cell, stage as NatureState.Stage, species):
-				nature[cell].timer = clampf(float(entry.get("t", 0.0)), 0.0, NatureState.STAGE_TIME)
+				# La palmera madura cuenta hasta dar dátiles (`DATE_FRUIT_TIME`); el resto de árboles, hasta la siguiente fase.
+				nature[cell].timer = clampf(float(entry.get("t", 0.0)), 0.0, maxf(NatureState.STAGE_TIME, NatureState.DATE_FRUIT_TIME))
+				if nature[cell].is_palm() and stage == NatureState.Stage.MATURE:
+					nature[cell].fruit = bool(entry.get("f", false))
 			else:
 				push_warning("IslandState: árbol en casilla ocupada ignorado: %s" % str(entry))
 	var cable_list: Variant = data.get("cables", [])
@@ -792,6 +797,94 @@ const WILD_ESPARTO_SEED: int = 3232                       # siempre los mismos s
 var _wild_esparto_pending: bool = false
 
 
+## Palmeras datileras salvajes (sesión 43, César): en una partida nueva, en grupitos sobre la arena seca de la playa
+## (`IslandLayout.is_dry_beach`), apartadas del embarcadero y de las demás reparaciones y fuera de la tierra pisada.
+## Dos palmeras nunca quedan pegadas (sus copas son anchas). Unas ya tienen dátiles, otras van contando y alguna es
+## joven. Dónde tocar: estos valores.
+const WILD_PALM_GROVES: int = 7
+const WILD_PALM_PER_GROVE: Vector2i = Vector2i(2, 4)   # palmeras por grupo (mínimo, máximo)
+const WILD_PALM_SPREAD: int = 3                        # radio del grupo (casillas)
+const WILD_PALM_GAP: int = 10                          # distancia mínima entre grupos
+const WILD_PALM_REPAIR_CLEAR: int = 3                  # casillas libres alrededor del embarcadero, el refugio…
+const WILD_PALM_FRUIT_CHANCE: float = 0.6              # maduras que empiezan con dátiles
+const WILD_PALM_YOUNG_CHANCE: float = 0.15             # en cada grupo, salvo la primera, alguna joven
+const WILD_PALM_SEED: int = 4343                       # siempre los mismos sitios en cada partida nueva
+
+
+## ¿Puede crecer aquí una palmera salvaje?
+func _wild_palm_spot(cell: Vector2i) -> bool:
+	if layout == null or not layout.is_dry_beach(cell) or not _is_free_ground(cell) or layout.wear(cell) > 0.2:
+		return false
+	for dy: int in range(-1, 2):
+		for dx: int in range(-1, 2):
+			var other := Vector2i(cell.x + dx, cell.y + dy)
+			if nature.has(other) and nature[other].is_palm():
+				return false
+	for dy: int in range(-WILD_PALM_REPAIR_CLEAR, WILD_PALM_REPAIR_CLEAR + 1):
+		for dx: int in range(-WILD_PALM_REPAIR_CLEAR, WILD_PALM_REPAIR_CLEAR + 1):
+			if _repair_cells.has(Vector2i(cell.x + dx, cell.y + dy)):
+				return false
+	return true
+
+
+## Reparte las palmeras salvajes en grupitos por la playa y devuelve cuántas puso (como `place_wild_esparto`).
+func place_wild_palms() -> int:
+	if layout == null:
+		return 0
+	var palm_rng := RandomNumberGenerator.new()
+	palm_rng.seed = WILD_PALM_SEED
+	var candidates: Array[Vector2i] = []
+	for y: int in layout.size.y:
+		for x: int in layout.size.x:
+			if _wild_palm_spot(Vector2i(x, y)):
+				candidates.append(Vector2i(x, y))
+	for i: int in range(candidates.size() - 1, 0, -1):
+		var j: int = palm_rng.randi_range(0, i)
+		var swap: Vector2i = candidates[i]
+		candidates[i] = candidates[j]
+		candidates[j] = swap
+	var centers: Array[Vector2i] = []
+	for spot: Vector2i in candidates:
+		if centers.size() >= WILD_PALM_GROVES:
+			break
+		var apart: bool = true
+		for other: Vector2i in centers:
+			if Vector2(spot - other).length() < WILD_PALM_GAP:
+				apart = false
+				break
+		if apart:
+			centers.append(spot)
+	var count: int = 0
+	for center: Vector2i in centers:
+		var wanted: int = palm_rng.randi_range(WILD_PALM_PER_GROVE.x, WILD_PALM_PER_GROVE.y)
+		var spots: Array[Vector2i] = [center]
+		for dy: int in range(-WILD_PALM_SPREAD, WILD_PALM_SPREAD + 1):
+			for dx: int in range(-WILD_PALM_SPREAD, WILD_PALM_SPREAD + 1):
+				if (dx != 0 or dy != 0) and palm_rng.randf() < 0.5:
+					spots.append(center + Vector2i(dx, dy))
+		var placed_here: int = 0
+		for spot: Vector2i in spots:
+			if placed_here >= wanted:
+				break
+			if not _wild_palm_spot(spot):
+				continue
+			var young: bool = placed_here > 0 and palm_rng.randf() < WILD_PALM_YOUNG_CHANCE
+			var stage: NatureState.Stage = NatureState.Stage.YOUNG if young else NatureState.Stage.MATURE
+			if not add_tree(spot, stage, NatureState.DATE_PALM):
+				continue
+			var state: NatureState = nature[spot]
+			if young:
+				state.timer = palm_rng.randf_range(0.0, NatureState.STAGE_TIME)
+			elif palm_rng.randf() < WILD_PALM_FRUIT_CHANCE:
+				state.fruit = true
+			else:
+				state.timer = palm_rng.randf_range(0.0, NatureState.DATE_FRUIT_TIME)   # cada una, a su ritmo
+			nature_changed.emit(spot)
+			placed_here += 1
+			count += 1
+	return count
+
+
 ## ¿Puede crecer aquí una mata salvaje? Césped libre que no estorbe al construir (fuera de lo construible).
 func _wild_esparto_spot(cell: Vector2i) -> bool:
 	return is_lawn(cell) and _is_free_ground(cell) and (layout == null or not layout.can_build(cell))
@@ -878,7 +971,17 @@ func can_plant_seed(cell: Vector2i) -> bool:
 func can_plant_species(cell: Vector2i, species: StringName) -> bool:
 	if species == NatureState.RUSH:
 		return can_plant_rush(cell)
+	if species == NatureState.DATE_PALM:
+		return can_plant_palm(cell)
 	return can_plant_seed(cell)
+
+
+## ¿Puede crecer aquí una palmera datilera? Solo en arena seca (sesión 43, César): suelo libre de playa a
+## `IslandLayout.PALM_SEA_CLEAR` casillas o más del agua. Sin plano, cualquier suelo libre (pruebas).
+func can_plant_palm(cell: Vector2i) -> bool:
+	if not _is_free_ground(cell):
+		return false
+	return layout == null or layout.is_dry_beach(cell)
 
 
 ## ¿Puede crecer aquí un esqueje de junco? Una parcela libre, o suelo libre a `RUSH_PLANT_WATER_REACH` casillas del agua dulce.
@@ -888,32 +991,68 @@ func can_plant_rush(cell: Vector2i) -> bool:
 	return _is_free_ground(cell) and layout != null and layout.is_near_fresh_water(cell, RUSH_PLANT_WATER_REACH)
 
 
-## Planta un árbol en la fase indicada. `species` vacía = árbol salvaje (la especie la decide su casilla).
+## Especie de un árbol salvaje en esta casilla (sesión 43): pinos solo en la ladera y la parte alta del plano; sin plano,
+## la regla de siempre.
+func _wild_species_at(cell: Vector2i) -> StringName:
+	if layout == null:
+		return NatureState.wild_species(cell)
+	return NatureState.zoned_wild_species(cell, layout.height(cell) >= NatureState.UPLAND_HEIGHT)
+
+
+## Planta un árbol en la fase indicada. `species` vacía = árbol salvaje (la especie la decide su casilla y su zona).
 ## Devuelve false si la casilla tiene una construcción o ya hay algo.
 func add_tree(cell: Vector2i, stage: NatureState.Stage = NatureState.Stage.MATURE, species: StringName = &"") -> bool:
 	if not can_plant(cell):
 		return false
 	if species == &"":
-		species = NatureState.wild_species(cell)
+		species = _wild_species_at(cell)
 	nature[cell] = NatureState.new(NatureState.Kind.TREE, stage, species)
 	nature_changed.emit(cell)
 	return true
 
 
-## Tala un árbol maduro: queda un tocón (que rebrotará solo). Devuelve lo que da: 4 de madera y,
-## a mano, 1 semilla de su especie (bellota o piña, C1.9); el talador no da semilla. Diccionario vacío si
-## ahí no hay un árbol maduro.
+## Tala un árbol maduro: queda un tocón (que rebrotará solo). Devuelve lo que da: 4 de madera (de cualquier especie) y,
+## a mano, 1 semilla de su especie (bellota, piña o semilla de palmera, C1.9), 1 de resina con probabilidad
+## `resin_chance` si es un pino y los dátiles si es una palmera con fruto (sesión 43, César). El talador solo da madera:
+## la semilla, la resina y los dátiles se quedan sin dar. Diccionario vacío si ahí no hay un árbol maduro.
 func chop_tree(cell: Vector2i, with_seed: bool) -> Dictionary[ItemData, int]:
 	var result: Dictionary[ItemData, int] = {}
 	if not nature.has(cell) or not nature[cell].is_mature_tree():
 		return result
-	nature[cell].stage = NatureState.Stage.STUMP
-	nature[cell].timer = 0.0
+	var state: NatureState = nature[cell]
+	var had_fruit: bool = state.has_ripe_fruit()
+	state.stage = NatureState.Stage.STUMP
+	state.timer = 0.0
+	state.fruit = false
 	result[Content.find_item(&"wood")] = TREE_WOOD
 	if with_seed:
-		var seed_item: ItemData = Content.find_item(NatureState.SEED_ITEMS[nature[cell].species])
+		var seed_item: ItemData = Content.find_item(NatureState.SEED_ITEMS[state.species])
 		if seed_item != null:
 			result[seed_item] = 1
+		if state.species == NatureState.PINE and randf() < resin_chance:
+			var resin: ItemData = Content.find_item(&"resin")
+			if resin != null:
+				result[resin] = 1
+		if had_fruit:
+			var date: ItemData = Content.find_item(&"date")
+			if date != null:
+				result[date] = NatureState.DATES_PER_HARVEST
+	nature_changed.emit(cell)
+	return result
+
+
+## Sacude una palmera con dátiles a punto: da `DATES_PER_HARVEST` y no se talla; los vuelve a dar pasado `DATE_FRUIT_TIME`.
+## Diccionario vacío si ahí no hay una palmera con fruto.
+func shake_palm(cell: Vector2i) -> Dictionary[ItemData, int]:
+	var result: Dictionary[ItemData, int] = {}
+	if not nature.has(cell) or not nature[cell].has_ripe_fruit():
+		return result
+	var date: ItemData = Content.find_item(&"date")
+	if date == null:
+		return result
+	nature[cell].fruit = false
+	nature[cell].timer = 0.0
+	result[date] = NatureState.DATES_PER_HARVEST
 	nature_changed.emit(cell)
 	return result
 
@@ -1447,6 +1586,7 @@ func populate_from_layout() -> int:
 				trees += 1
 	_wild_esparto_pending = true   # las matas de esparto, cuando el terreno diga dónde hay césped (`set_lawn`)
 	place_layout_rush()
+	place_wild_palms()   # después del embarcadero y las demás reparaciones: se apartan de ellas
 	return trees
 
 

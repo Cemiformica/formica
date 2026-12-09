@@ -61,7 +61,7 @@ func _build() -> void:
 	column.add_child(UiSection.new(tr("SETTINGS_CONTROLS")))
 	grid = _make_grid()
 	column.add_child(grid)
-	_add_slider(grid, &"mouse_sensitivity", "SETTINGS_MOUSE_SENSITIVITY", Settings.MOUSE_SENS_MIN, Settings.MOUSE_SENS_MAX)
+	_add_slider(grid, &"mouse_sensitivity_percent", "SETTINGS_MOUSE_SENSITIVITY", Settings.MOUSE_SENS_MIN, Settings.MOUSE_SENS_MAX, Settings.MOUSE_SENS_STEP)
 	var hint := _make_label("SETTINGS_CLOSE_HINT")
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.modulate = Color(1.0, 1.0, 1.0, 0.6)
@@ -89,15 +89,15 @@ func _add_row(grid: GridContainer, option: StringName, label_key: String, choice
 	_buttons[option] = button
 
 
-## Una fila con barra: nombre traducido, barra y el valor en %. El valor se guarda en pasos enteros (décimas del base).
-func _add_slider(grid: GridContainer, option: StringName, label_key: String, min_step: int, max_step: int) -> void:
+## Una fila con barra: nombre traducido, barra y el valor en %. El valor se guarda como porcentaje entero.
+func _add_slider(grid: GridContainer, option: StringName, label_key: String, min_step: int, max_step: int, step_size: int) -> void:
 	grid.add_child(_make_label(label_key))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	var slider := HSlider.new()
 	slider.min_value = min_step
 	slider.max_value = max_step
-	slider.step = 1.0
+	slider.step = float(step_size)
 	slider.custom_minimum_size = Vector2(130.0, 0.0)
 	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	slider.value_changed.connect(_on_slider_changed.bind(option))
@@ -135,7 +135,7 @@ func _on_slider_changed(value: float, option: StringName) -> void:
 
 
 func _show_slider_value(option: StringName, step: int) -> void:
-	_slider_values[option].text = "%d %%" % roundi(float(step) / Settings.MOUSE_SENS_UNIT * 100.0)
+	_slider_values[option].text = "%d %%" % step
 
 
 func _on_item_selected(index: int, option: StringName) -> void:

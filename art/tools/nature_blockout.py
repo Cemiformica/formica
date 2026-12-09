@@ -1,6 +1,10 @@
 # Naturaleza (B3.7, pieza 10, D-097): árboles por fases con variantes, tocones, rocas y palos (C3).
 #   A — «frondoso»: tronco hexagonal con raíces y copa de bolas facetadas en verdes vecinos (el más común).
 #   B — «pino de hexágonos»: conos hexagonales apilados y girados (eco del hexágono de la colonia).
+#   C — «palmera datilera» (sesión 43): tronco recto de barriles hexagonales apilados y girados, copa compacta de
+#       frondas rígidas en verde grisáceo y racimos de dátiles naranja que cuelgan bajo la copa (pieza aparte,
+#       `tree_c_dates_N`, que Godot pone encima solo cuando hay fruto). Las cocoteras y bananeras de la isla tropical
+#       serán D y E: tronco fino y curvo con frondas largas caídas, y pseudotallo con hojas anchas.
 # Cada pieza sale de una SEMILLA: cambiarla da otra variante con la misma receta. Cada pieza va en su
 # propio vacío raíz; al exportar, cada una se une en una sola malla con su nombre (Godot elige especie y
 # variante según la casilla, D-097).
@@ -29,6 +33,14 @@ LEAVES_B = [(2, 4), (2, 5), (2, 6)]
 SPROUT = (2, 1)
 STONE, STONE_DARK, STONE_LIGHT = (1, 4), (1, 5), (1, 3)
 MOSS = (2, 4)
+# Palmera datilera (sesión 43). Tronco en madera curtida (fila 11: la corteza de juguete del shader solo vale para la
+# fila 0, y aquí las marcas las dan las anillas del modelo), frondas en musgos secos (fila 15, verde grisáceo que se
+# distingue de los robles y los pinos), restos de hojas en paja (fila 13) y dátiles en ámbar (fila 6).
+PALM_TRUNK = [(11, 3), (11, 2)]
+PALM_BASE = (11, 4)
+PALM_STRAW = (13, 4)
+PALM_FROND = [(15, 3), (15, 2), (15, 4)]
+PALM_DATE = [(6, 4), (6, 5)]
 
 # (nombre, función, semilla). El nombre es el que buscará Godot.
 PIECES = [
@@ -42,6 +54,16 @@ PIECES = [
     ("tree_b_mature_1", "tree_b_mature", 30),
     ("tree_b_young_0", "tree_b_young", 4),
     ("tree_b_sprout_0", "tree_b_sprout", 6),
+    ("tree_c_mature_0", "tree_c_mature", 14),
+    ("tree_c_mature_1", "tree_c_mature", 33),
+    ("tree_c_mature_2", "tree_c_mature", 52),
+    ("tree_c_young_0", "tree_c_young", 8),
+    ("tree_c_young_1", "tree_c_young", 19),
+    ("tree_c_sprout_0", "tree_c_sprout", 3),
+    ("tree_c_stump_0", "stump_c", 12),
+    ("tree_c_dates_0", "tree_c_dates", 14),   # misma semilla que su palmera: mismo tronco, misma copa
+    ("tree_c_dates_1", "tree_c_dates", 33),
+    ("tree_c_dates_2", "tree_c_dates", 52),
     ("tree_a_stump_0", "stump_a", 3),
     ("tree_b_stump_0", "stump_b", 9),
     ("rock_0", "rock", 5),
@@ -327,6 +349,194 @@ def sticks_crooked(name: str, root, mat, rng: random.Random) -> None:
     finish(name + "_moss", blob(pts[2] + Vector((0, 0, r * 0.7)), 0.055, 0.35, rng, 0.12), MOSS, root, mat)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# C — Palmera datilera (sesión 43)
+# ---------------------------------------------------------------------------------------------------------------
+
+# Tres alturas de palmera madura (sesión 43, César: más altas que el resto y unas más que otras): ~3,5, ~4 y ~4,6 m con la copa.
+# Tres siluetas de palmera madura: (rango de altura del tronco, inclinación, frondas, largo de fronda, caída).
+# Cada una sale de su semilla; `palm_shape` es lo primero que saca del azar, así los dátiles (`tree_c_dates_N`, misma
+# semilla) caen justo bajo la copa de su palmera.
+C_SHAPES = [((2.9, 3.05), 0.16, 12, 1.2, 0.55), ((3.4, 3.6), 0.24, 13, 1.3, 0.70), ((3.95, 4.15), 0.36, 11, 1.2, 0.5)]
+
+
+def palm_shape(name: str, rng: random.Random):
+    (h_min, h_max), lean_mag, count, length, droop = C_SHAPES[int(name[-1]) % len(C_SHAPES)]
+    h = rng.uniform(h_min, h_max)
+    a = rng.uniform(0, math.tau)
+    lean = Vector((math.cos(a), math.sin(a), 0.0)) * lean_mag
+    return h, lean, count, length, droop
+
+
+def add_prism(bm, sides: int, r0: float, r1: float, z0: float, z1: float, c0=(0.0, 0.0), c1=(0.0, 0.0), angle: float = 0.0):
+    # Prisma (o tronco de cono) dentro de `bm`, con el centro de abajo en c0 y el de arriba en c1.
+    bottom, top = [], []
+    for i in range(sides):
+        a = angle + math.tau * i / sides
+        bottom.append(bm.verts.new((c0[0] + r0 * math.cos(a), c0[1] + r0 * math.sin(a), z0)))
+        top.append(bm.verts.new((c1[0] + r1 * math.cos(a), c1[1] + r1 * math.sin(a), z1)))
+    bm.faces.new(list(reversed(bottom)))
+    bm.faces.new(top)
+    for i in range(sides):
+        j = (i + 1) % sides
+        bm.faces.new((bottom[i], bottom[j], top[j], top[i]))
+
+
+def palm_trunk(name: str, root, mat, h: float, lean: Vector, r_base: float, r_top: float, segments: int) -> None:
+    # Barriles hexagonales apilados, cada uno girado 30° respecto al de abajo y algo más ancho por el medio:
+    # la silueta rugosa de las marcas de las hojas viejas (hexágonos, eco de la colonia). Dos colores alternos.
+    even, odd = bmesh.new(), bmesh.new()
+    for i in range(segments):
+        z0, z1 = h * i / segments, h * (i + 1) / segments
+        def off(z):
+            return (lean.x * (z / h) ** 1.6, lean.y * (z / h) ** 1.6)
+        ra = r_base + (r_top - r_base) * (z0 / h)
+        rb = r_base + (r_top - r_base) * (z1 / h)
+        target = even if i % 2 == 0 else odd
+        add_prism(target, 6, ra * 1.12, rb * 0.92, z0, z1, off(z0), off(z1), math.radians(30 * (i % 2)))
+    for bm in (even, odd):
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    finish(name + "_trunk_a", even, PALM_TRUNK[0], root, mat)
+    finish(name + "_trunk_b", odd, PALM_TRUNK[1], root, mat)
+    # Pie un poco ensanchado, más oscuro.
+    foot = bmesh.new()
+    add_prism(foot, 6, r_base * 1.55, r_base * 1.15, -0.05, 0.16, angle=math.radians(15))
+    bmesh.ops.recalc_face_normals(foot, faces=foot.faces)
+    finish(name + "_foot", foot, PALM_BASE, root, mat)
+
+
+def frond(base: Vector, yaw: float, pitch: float, length: float, droop: float, width: float, teeth: int = 3,
+          thick: float = 0.035, fold: float = 0.4):
+    # Fronda pinnada de juguete: un nervio con cresta arriba y foliolos a los dos lados, caídos hacia abajo (`fold`:
+    # sección en V invertida, como las hojas de palmera de verdad). El borde hace dientes, uno por foliolo. Sale con
+    # `pitch` y se arquea hacia abajo con `droop` (con droop alto la punta acaba por debajo de la base: cuelga).
+    # Forma (sesión 43, César: parecían lechugas): pecíolo desnudo al principio, lo más ancho hacia el 40 % y punta fina.
+    hdir = Vector((math.cos(yaw), math.sin(yaw), 0.0))
+    side = Vector((-hdir.y, hdir.x, 0.0))
+    cp, sp = math.cos(pitch), math.sin(pitch)
+
+    def pos(t):
+        return base + hdir * (length * t * cp) + Vector((0.0, 0.0, length * t * sp - droop * length * t * t * 0.5))
+
+    def profile(t):
+        if t < 0.12:
+            return 0.12
+        u = (t - 0.12) / 0.88
+        return 0.12 + 0.88 * (u / 0.4 if u < 0.4 else ((1.0 - u) / 0.6) ** 0.75)
+
+    bm = bmesh.new()
+    count = teeth * 2
+    top, left, right = [], [], []
+    for s in range(count + 1):
+        t = s / count
+        p = pos(t)
+        tang = (pos(min(1.0, t + 0.02)) - pos(max(0.0, t - 0.02))).normalized()
+        up = tang.cross(side).normalized()
+        if s == count:
+            tip = bm.verts.new(p)
+            break
+        w = width * profile(t) * (1.0 if s % 2 == 0 else 0.6)
+        drop = up * (thick * 0.3 + w * fold)
+        top.append(bm.verts.new(p + up * thick))
+        left.append(bm.verts.new(p + side * w - drop))
+        right.append(bm.verts.new(p - side * w - drop))
+    last = count - 1
+    for i in range(last):
+        j = i + 1
+        bm.faces.new((top[i], left[i], left[j], top[j]))
+        bm.faces.new((top[i], top[j], right[j], right[i]))
+        bm.faces.new((left[i], right[i], right[j], left[j]))
+    bm.faces.new((top[last], left[last], tip))
+    bm.faces.new((top[last], tip, right[last]))
+    bm.faces.new((left[last], right[last], tip))
+    bm.faces.new((top[0], right[0], left[0]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
+# Coronas de frondas (sesión 43): (parte de las frondas, inclinación al salir, largo, arqueo, ancho).
+# Un par de hojas nuevas casi verticales en el centro; el resto, todas de largo parecido, que se arquean y cuelgan:
+# las de arriba hacia fuera y las de abajo, más caídas. `droop` de cada silueta (C_SHAPES) escala el arqueo.
+CROWN_RINGS = [(0.0, 74.0, 0.5, 0.4, 0.45), (0.45, 50.0, 1.1, 1.35, 1.0), (0.55, 24.0, 1.1, 1.7, 0.95)]
+
+
+def palm_crown(name: str, root, mat, rng: random.Random, center: Vector, count: int, length: float, droop: float,
+               width: float, teeth: int = 3, upright: float = 1.0) -> None:
+    # Cuello de hojas viejas (paja): un anillo hexagonal bajo las frondas.
+    collar = bmesh.new()
+    add_prism(collar, 6, 0.17 * length, 0.11 * length, center.z - 0.12, center.z + 0.02, (center.x, center.y), (center.x, center.y), math.radians(15))
+    bmesh.ops.recalc_face_normals(collar, faces=collar.faces)
+    finish(name + "_collar", collar, PALM_STRAW, root, mat)
+    droop_scale = droop / 0.6
+    k = 0
+    for ring, (share, pitch, len_factor, ring_droop, width_factor) in enumerate(CROWN_RINGS):
+        n = 2 if share == 0.0 else max(3, round(count * share))
+        offset = rng.uniform(0, math.tau)
+        for i in range(n):
+            yaw = offset + math.tau * (i + 0.5 * (ring % 2)) / n + rng.uniform(-0.15, 0.15)
+            bm = frond(center, yaw, math.radians(pitch * (upright if ring == 0 else 1.0)) + rng.uniform(-0.08, 0.08),
+                       length * len_factor * rng.uniform(0.9, 1.08), ring_droop * droop_scale * rng.uniform(0.85, 1.15),
+                       width * width_factor, teeth)
+            finish("%s_frond_%d" % (name, k), bm, PALM_FROND[k % len(PALM_FROND)], root, mat)
+            k += 1
+
+
+def tree_c_mature(name: str, root, mat, rng: random.Random) -> None:
+    h, lean, count, length, droop = palm_shape(name, rng)
+    palm_trunk(name, root, mat, h, lean, 0.165, 0.12, 8)
+    palm_crown(name, root, mat, rng, Vector((lean.x, lean.y, h - 0.05)), count, length, droop, 0.27, 4)
+
+
+def tree_c_young(name: str, root, mat, rng: random.Random) -> None:
+    h = rng.uniform(0.95, 1.15)
+    lean = Vector((rng.uniform(-0.05, 0.05), rng.uniform(-0.05, 0.05), 0.0))
+    palm_trunk(name, root, mat, h, lean, 0.105, 0.08, 4)
+    palm_crown(name, root, mat, rng, Vector((lean.x, lean.y, h - 0.03)), 9, 0.7, 0.35, 0.17, 4, 0.9)
+
+
+def tree_c_sprout(name: str, root, mat, rng: random.Random) -> None:
+    # Brotes de palmera: un manojito de hojas finas y rígidas, como una pequeña hierba.
+    finish(name + "_stem", prism(6, 0.035, 0.028, 0.0, 0.07), PALM_TRUNK[1], root, mat)
+    for k in range(5):
+        a = math.tau * k / 5 + rng.uniform(-0.2, 0.2)
+        bm = frond(Vector((0.0, 0.0, 0.06)), a, math.radians(rng.uniform(48, 66)), rng.uniform(0.25, 0.33), 0.25, 0.04, 2, 0.012)
+        finish("%s_leaf_%d" % (name, k), bm, PALM_FROND[k % 2], root, mat)
+
+
+def stump_c(name: str, root, mat, rng: random.Random) -> None:
+    # Tocón: tres barriles del tronco (como el de la palmera madura), el corte arriba y unos restos de hojas.
+    h = 0.34
+    palm_trunk(name, root, mat, h, Vector((0.0, 0.0, 0.0)), 0.14, 0.125, 2)
+    finish(name + "_cut", prism(6, 0.115, 0.115, h - 0.005, h + 0.012, angle=math.radians(30)), WOOD_END, root, mat)
+    finish(name + "_ring", prism(6, 0.05, 0.05, h + 0.01, h + 0.017, angle=math.radians(30)), WOOD_RING, root, mat)
+    for k in range(3):
+        a = rng.uniform(0, math.tau)
+        d = Vector((math.cos(a), math.sin(a), 0.25)).normalized()
+        p0 = Vector((math.cos(a) * 0.1, math.sin(a) * 0.1, h - 0.06))
+        finish("%s_stub_%d" % (name, k), bar(p0, p0 + d * 0.13, 0.03, 0.02, 3), PALM_STRAW, root, mat)
+
+
+def tree_c_dates(name: str, root, mat, rng: random.Random) -> None:
+    # Racimos de dátiles bajo la copa de su palmera (la misma semilla da el mismo tronco y la misma inclinación).
+    # Tres racimos que cuelgan de tallos cortos: cada dátil, un prisma hexagonal alargado, naranja o naranja rojizo.
+    h, lean, _count, _length, _droop = palm_shape(name, rng)
+    center = Vector((lean.x, lean.y, h - 0.1))
+    start = rng.uniform(0, math.tau)
+    for b in range(3):
+        a = start + math.tau * b / 3 + rng.uniform(-0.25, 0.25)
+        out = Vector((math.cos(a), math.sin(a), 0.0))
+        p1 = center + out * 0.3 + Vector((0.0, 0.0, -0.2))
+        finish("%s_stalk_%d" % (name, b), bar(center + out * 0.08, p1, 0.022, 0.016, 3), PALM_STRAW, root, mat)
+        for k in range(5):
+            ka = math.tau * k / 5 + rng.uniform(-0.3, 0.3)
+            kr = rng.uniform(0.02, 0.07)
+            z = -rng.uniform(0.0, 0.16)
+            c = p1 + Vector((math.cos(ka) * kr, math.sin(ka) * kr, z))
+            dh = rng.uniform(0.08, 0.1)
+            finish("%s_date_%d_%d" % (name, b, k), prism(4, 0.034, 0.026, c.z - dh, c.z, c.x, c.y, rng.uniform(0, 1)),
+                   PALM_DATE[(b + k) % 2], root, mat)
+
+
 def clear_previous() -> None:
     for name, _func, _seed in PIECES:
         root = bpy.data.objects.get(name)
@@ -349,13 +559,18 @@ def build() -> None:
     mat = get_material()
     funcs = globals()
     # Vista previa ordenada: una fila por especie (A, B) y otra para tocones y rocas.
-    rows = {"tree_a": 0.0, "tree_b": -2.5}
+    rows = {"tree_a": 0.0, "tree_b": -2.5, "tree_c": -7.5}
     col = {}
     for name, func, seed in PIECES:
         key = "tree_a" if name.startswith("tree_a") and "stump" not in name else "tree_b" if name.startswith("tree_b") and "stump" not in name else "misc"
+        if name.startswith("tree_c") and "dates" not in name:
+            key = "tree_c"
         y = rows.get(key, -5.0)
         x = col.get(key, 0.0)
         col[key] = x + 2.0
+        if "_dates_" in name:   # los dátiles, justo sobre su palmera madura
+            twin = bpy.data.objects["tree_c_mature_" + name[-1]]
+            x, y = twin.location.x, twin.location.y
         root = bpy.data.objects.new(name, None)
         root.empty_display_type = "PLAIN_AXES"
         root.empty_display_size = 0.3

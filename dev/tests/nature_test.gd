@@ -194,6 +194,99 @@ func _ready() -> void:
 	var old_tree: NatureState = old_island.nature.get(Vector2i(12, 8), null)
 	_check("partida antigua: especie de salvaje", old_tree != null and old_tree.species == NatureState.wild_species(Vector2i(12, 8)))
 
+	# 6) Resina del pino y palmera datilera (sesión 43).
+	var resin: ItemData = Content.find_item(&"resin")
+	var date: ItemData = Content.find_item(&"date")
+	var date_seed: ItemData = Content.find_item(&"date_seed")
+	_check("contenido: resina, dátil y semilla de palmera (que planta palmeras)", resin != null and date != null and date_seed != null
+			and date_seed.plants_tree == NatureState.DATE_PALM and NatureState.SEED_ITEMS[NatureState.DATE_PALM] == &"date_seed")
+	_check("resina: 49 % de probabilidad", is_equal_approx(NatureState.PINE_RESIN_CHANCE, 0.49)
+			and is_equal_approx(island.resin_chance, 0.49))
+	island.resin_chance = 1.0
+	island.add_tree(Vector2i(52, 40), NatureState.Stage.MATURE, NatureState.PINE)
+	var lucky: Dictionary[ItemData, int] = island.chop_tree(Vector2i(52, 40), true)
+	_check("pino a mano con suerte: 4 de madera, 1 piña y 1 resina", lucky.get(wood, 0) == 4 and lucky.get(pine_cone, 0) == 1
+			and lucky.get(resin, 0) == 1 and lucky.size() == 3)
+	island.resin_chance = 0.0
+	island.add_tree(Vector2i(54, 40), NatureState.Stage.MATURE, NatureState.PINE)
+	_check("pino a mano sin suerte: sin resina", not island.chop_tree(Vector2i(54, 40), true).has(resin))
+	island.resin_chance = 1.0
+	island.add_tree(Vector2i(56, 40), NatureState.Stage.MATURE, NatureState.PINE)
+	_check("pino con el talador: solo madera", _only(island.chop_tree(Vector2i(56, 40), false), wood, 4))
+	island.add_tree(Vector2i(58, 40), NatureState.Stage.MATURE, NatureState.OAK)
+	_check("el roble nunca da resina", not island.chop_tree(Vector2i(58, 40), true).has(resin))
+	island.resin_chance = NatureState.PINE_RESIN_CHANCE
+	var resin_count: int = 0
+	var resin_trials: int = 600
+	for _i: int in resin_trials:
+		island.add_tree(Vector2i(50, 50), NatureState.Stage.MATURE, NatureState.PINE)
+		if island.chop_tree(Vector2i(50, 50), true).has(resin):
+			resin_count += 1
+		island.uproot_stump(Vector2i(50, 50))
+	_check("resina: ronda el 49 %% en %d pinos (%d)" % [resin_trials, resin_count],
+			resin_count > resin_trials * 40 / 100 and resin_count < resin_trials * 58 / 100)
+
+	var upland_pines: int = 0
+	var low_pines: int = 0
+	for x: int in 400:
+		var zone_cell := Vector2i(x, 3)
+		low_pines += 1 if NatureState.zoned_wild_species(zone_cell, false) == NatureState.PINE else 0
+		upland_pines += 1 if NatureState.zoned_wild_species(zone_cell, true) == NatureState.PINE else 0
+	_check("zonas: abajo ningún pino salvaje; arriba, algunos pero no todos", low_pines == 0 and upland_pines > 60 and upland_pines < 220)
+	_check("palmera: se planta en cualquier suelo libre sin plano, y el roble también",
+			island.can_plant_species(Vector2i(70, 8), NatureState.DATE_PALM) and island.can_plant_species(Vector2i(70, 8), NatureState.OAK))
+
+	var palm := Vector2i(52, 44)
+	island.add_tree(palm, NatureState.Stage.MATURE, NatureState.DATE_PALM)
+	_check("palmera: madura, sin dátiles al principio y bloquea la casilla", island.nature[palm].is_palm() and island.nature[palm].is_mature_tree()
+			and not island.nature[palm].has_ripe_fruit() and not island.can_place(crusher, palm))
+	_check("sacudirla sin dátiles no da nada", island.shake_palm(palm).is_empty())
+	Simulation.advance(NatureState.DATE_FRUIT_TIME - 1.0)
+	_check("un segundo antes: aún sin dátiles", not island.nature[palm].has_ripe_fruit())
+	Simulation.advance(1.0)
+	_check("%d s: dátiles a punto" % int(NatureState.DATE_FRUIT_TIME), island.nature[palm].has_ripe_fruit())
+	_check("sacudirla: solo dátiles y sigue en pie", _only(island.shake_palm(palm), date, NatureState.DATES_PER_HARVEST)
+			and island.nature[palm].is_mature_tree() and not island.nature[palm].has_ripe_fruit())
+	_check("sacudirla otra vez, enseguida: nada", island.shake_palm(palm).is_empty())
+	Simulation.advance(NatureState.DATE_FRUIT_TIME)
+	_check("vuelve a dar dátiles", island.nature[palm].has_ripe_fruit())
+	var palm_gain: Dictionary[ItemData, int] = island.chop_tree(palm, true)
+	_check("talada a mano con dátiles: 4 de madera (la de siempre), semilla y dátiles", palm_gain.get(wood, 0) == 4
+			and palm_gain.get(date_seed, 0) == 1 and palm_gain.get(date, 0) == NatureState.DATES_PER_HARVEST and palm_gain.size() == 3)
+	_check("queda un tocón de palmera sin dátiles", island.nature[palm].is_stump() and island.nature[palm].is_palm()
+			and not island.nature[palm].fruit)
+	Simulation.advance(NatureState.STAGE_TIME * 3.0)
+	_check("rebrota y madura sin dátiles", island.nature[palm].is_mature_tree() and not island.nature[palm].has_ripe_fruit())
+	var bare: Dictionary[ItemData, int] = island.chop_tree(palm, true)
+	_check("talada sin dátiles: solo madera y semilla", bare.get(wood, 0) == 4 and bare.get(date_seed, 0) == 1 and bare.size() == 2)
+	var cutter_palm := Vector2i(54, 44)
+	island.add_tree(cutter_palm, NatureState.Stage.MATURE, NatureState.DATE_PALM)
+	island.nature[cutter_palm].fruit = true
+	_check("palmera con el talador: solo madera", _only(island.chop_tree(cutter_palm, false), wood, 4))
+	island.add_tree(Vector2i(56, 44), NatureState.Stage.YOUNG, NatureState.DATE_PALM)
+	Simulation.advance(NatureState.STAGE_TIME - 1.0)
+	_check("la palmera joven no da dátiles ni se sacude", island.nature[Vector2i(56, 44)].stage == NatureState.Stage.YOUNG
+			and island.shake_palm(Vector2i(56, 44)).is_empty() and not island.nature[Vector2i(56, 44)].fruit)
+
+	# Guardar y cargar palmeras: con dátiles, madura contando y joven.
+	var palm_a := Vector2i(52, 48)
+	var palm_b := Vector2i(54, 48)
+	var palm_c := Vector2i(56, 48)
+	island.add_tree(palm_a, NatureState.Stage.MATURE, NatureState.DATE_PALM)
+	island.nature[palm_a].fruit = true
+	island.add_tree(palm_b, NatureState.Stage.MATURE, NatureState.DATE_PALM)
+	island.add_tree(palm_c, NatureState.Stage.YOUNG, NatureState.DATE_PALM)
+	Simulation.advance(30.0)
+	var palm_restored := IslandState.new()
+	palm_restored.load_data(JSON.parse_string(JSON.stringify(island.to_data())))
+	var copy_a: NatureState = palm_restored.nature.get(palm_a, null)
+	var copy_b: NatureState = palm_restored.nature.get(palm_b, null)
+	var copy_c: NatureState = palm_restored.nature.get(palm_c, null)
+	_check("cargada: la palmera con dátiles", copy_a != null and copy_a.is_palm() and copy_a.has_ripe_fruit())
+	_check("cargada: la palmera madura que aún cuenta, con su tiempo", copy_b != null and copy_b.is_palm() and copy_b.is_mature_tree()
+			and not copy_b.fruit and copy_b.timer > 0.0 and is_equal_approx(copy_b.timer, island.nature[palm_b].timer))
+	_check("cargada: la palmera joven", copy_c != null and copy_c.is_palm() and copy_c.stage == NatureState.Stage.YOUNG)
+
 	WorldState.reset()
 	Simulation.running = true
 	if _failures == 0:

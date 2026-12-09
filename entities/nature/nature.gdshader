@@ -6,7 +6,10 @@ shader_type spatial;
 // - una textura de juguete sin imágenes, como la de los acantilados (`toy_noise.gdshaderinc`): vetas de corteza en
 //   la madera (nudos de juguete con el borde marcado), manchas y motas en las hojas, motas en la piedra, y la copa más oscura por abajo que por arriba.
 // El dibujo va en coordenadas del modelo: se mueve con él (el árbol que cae se lleva su corteza).
-// En la paleta (art/tools/make_palette.py), la fila 0 es la madera, la 1 la piedra y la 2 los verdes.
+// En la paleta (art/tools/make_palette.py), la fila 0 es la madera, la 1 la piedra y la 2 los verdes. La palmera
+// (sesión 43) usa la madera curtida (fila 11) y los musgos secos (fila 15): se tiñen como la madera y las hojas, y sus
+// frondas llevan las manchas y la sombra de las hojas, pero su tronco no lleva los nudos ni los surcos (sus marcas son
+// las anillas del modelo).
 // Dónde tocar: las constantes de abajo (fuerza de cada efecto; 0 = sin él).
 
 #include "res://entities/nature/toy_noise.gdshaderinc"
@@ -70,8 +73,10 @@ void fragment() {
 	float is_wood = 1.0 - step(0.5, row);                        // fila 0
 	float is_stone = step(0.5, row) * (1.0 - step(1.5, row));    // fila 1
 	float is_leaf = step(1.5, row) * (1.0 - step(2.5, row));     // fila 2
-	vec3 tint = mix(vec3(1.0), wood_tint, is_wood);
-	tint = mix(tint, leaf_tint, is_leaf);
+	float is_palm_wood = step(10.5, row) * (1.0 - step(11.5, row));   // fila 11 (palmera)
+	float is_palm_leaf = step(14.5, row);                             // fila 15 (palmera)
+	vec3 tint = mix(vec3(1.0), wood_tint, max(is_wood, is_palm_wood));
+	tint = mix(tint, leaf_tint, max(is_leaf, is_palm_leaf));
 
 	// Nudos: casillas en (ángulo alrededor del tronco, altura). La de cada vuelta se repite (mod), así no hay costura
 	// donde el ángulo pasa de 1 a 0.
@@ -140,7 +145,7 @@ void fragment() {
 	float stone = 1.0 + (value_noise(local_pos.xz * 18.0 + local_pos.y * 11.0) - 0.5) * 2.0 * STONE_SPECKS;
 
 	float toy = mix(1.0, bark, is_wood);
-	toy = mix(toy, leaf, is_leaf);
+	toy = mix(toy, leaf, max(is_leaf, is_palm_leaf));
 	toy = mix(toy, stone, is_stone);
 
 	ALBEDO = clamp(color * tint * toy, 0.0, 1.0);

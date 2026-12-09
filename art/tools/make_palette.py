@@ -36,6 +36,7 @@ METAL = (0.35, 0.38)       # grises del Nexo
 COPPER = (0.55, 0.28)
 CRYSTAL = (0.0, 0.15)
 FIRE = (0.0, 0.5)
+AMBER_GLOSS = (0.0, 0.1)   # sesión 43: ámbar pulido (resina), la mitad derecha de la fila 6
 IRON = (0.6, 0.5)          # hierro forjado: metal oscuro, algo áspero
 RUST = (0.25, 0.8)         # óxido: casi mate, un resto de metal
 BRASS = (0.7, 0.3)
@@ -57,7 +58,7 @@ def surface(row: int, col: int) -> tuple:
 
 def alt_surface(row: int, col: int) -> tuple:
     """Acabado contrario (cols 8-15): lo mate sale pulido y lo brillante sale mate."""
-    if row == 6: return FIRE
+    if row == 6: return AMBER_GLOSS   # sesión 43: antes repetía el fuego; nadie la usaba y ahora es la de la resina
     base = surface(row, col)
     if base[0] >= 0.2:                    # metales -> metal mate
         return SATIN_METAL

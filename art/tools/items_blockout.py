@@ -41,9 +41,14 @@ ESPARTO_GREEN = (2, 4)
 RUSH_GREEN, RUSH_LIGHT, RUSH_DARK = (2, 5), (2, 4), (2, 6)   # junco (sesión 40): tallos verdes, más oscuros que el esparto
 RUSH_FLOWER, RUSH_ROOT = (0, 5), (0, 6)                      # espiguillas pardas y raíces
 RHIZOME, RHIZOME_NODE = (0, 4), (0, 5)                       # rizoma del esqueje
+# Sesión 43: resina del pino (dorada y pulida), dátiles (pardo rojizo y brillantes) y su hueso (pardo oscuro).
+RESIN, RESIN_LIGHT, RESIN_DARK = (6, 12), (14, 0), (6, 11)   # ámbar PULIDO (mitad derecha de la fila 6, rugosidad 0,1)
+DATE, DATE_DARK, DATE_STALK = (12, 2), (12, 3), (13, 4)      # quitina lacada: pardo rojizo oscuro y brillante
+DATE_PIT, DATE_PIT_GROOVE, PALM_LEAF = (4, 6), (4, 7), (15, 2)
 
 ITEMS = ["wood", "stone", "acorn", "copper_ore", "charcoal", "copper_ingot", "slag", "copper_coil",
-        "iron_ingot", "solar_cell", "gravel", "pine_cone", "timber", "stone_tile", "fiber", "rope", "esparto_seed", "plank", "rush", "rush_cutting", "fabric"]
+        "iron_ingot", "solar_cell", "gravel", "pine_cone", "timber", "stone_tile", "fiber", "rope", "esparto_seed", "plank", "rush", "rush_cutting", "fabric",
+        "resin", "date", "date_seed"]   # al final: los de antes conservan su semilla (17 + posición)
 
 
 def swatch_uv(row: int, col: int) -> Vector:
@@ -629,6 +634,95 @@ def fabric(root, mat, rng):
         length = rng.uniform(0.018, 0.03)
         fringe = place(prism(5, 0.0032, 0.0018, 0.0, length), (-x0 - 0.002, y, 0.0), Matrix.Rotation(math.radians(90), 4, "Y"))
         finish("fabric_fringe_%d" % k, fringe, RUSH_GREEN if k % 2 else RUSH_LIGHT, root, mat)
+
+
+def _drop_shape(bm, radius, tip):
+    # Da forma de gota espesa a una bola centrada en el origen: base plana, cuerpo redondo y punta suave arriba.
+    for v in bm.verts:
+        z = v.co.z / radius
+        if z < -0.55:
+            v.co.z = -0.55 * radius   # base plana, apoyada
+        elif z > 0.0:
+            narrow = 1.0 - tip * z * z
+            v.co.x *= narrow
+            v.co.y *= narrow
+            v.co.z *= 1.0 + 0.45 * tip * z
+    return bm
+
+
+def resin(root, mat, rng):
+    # Resina del pino (sesión 43, César: sin corteza, más brillante y redondeada, como una gota espesa). Una gota grande
+    # con la punta suave y una gotita al lado, en ámbar pulido (la mitad derecha de la fila 6 se hizo pulida para ella;
+    # el dorado del esmalte salía demasiado pálido), y un puntito de luz.
+    big = bmesh.new()
+    bmesh.ops.create_icosphere(big, subdivisions=3, radius=0.05)
+    finish("resin_drop", _drop_shape(big, 0.05, 0.45), RESIN, root, mat)
+    small = bmesh.new()
+    bmesh.ops.create_icosphere(small, subdivisions=2, radius=0.022)
+    _drop_shape(small, 0.022, 0.6)
+    finish("resin_droplet", place(small, (0.05, 0.03, -0.0155)), RESIN_DARK, root, mat)
+    finish("resin_shine_dot", blob((0.014, -0.03, 0.018), 0.006, 0.6, rng, 0.0, 1), RESIN_LIGHT, root, mat)
+
+
+def _date_body(rng, length, radius):
+    # Dátil: óvalo alargado (no un cilindro) con la piel algo arrugada.
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=2, radius=1.0)
+    for v in bm.verts:
+        wrinkle = 1.0 + rng.uniform(-0.06, 0.06)
+        v.co.x *= radius * wrinkle
+        v.co.y *= radius * wrinkle
+        v.co.z *= length * 0.5
+    return bm
+
+
+def date(root, mat, rng):
+    # Dátiles (sesión 43): tres óvalos alargados, pardo rojizos y brillantes como la piel del dátil (quitina lacada, fila
+    # 12), que cuelgan de un tallo corto con sus rabitos. Primero eran prismas: parecían cilindros.
+    knot = Vector((0.0, 0.0, 0.04))
+    finish("date_stalk", place(prism(4, 0.0045, 0.0035, 0.0, 0.04), knot, Matrix.Rotation(math.radians(-20), 4, "Y")),
+           DATE_STALK, root, mat)
+    start = rng.uniform(0, math.tau)
+    for k in range(3):
+        a = start + math.tau * k / 3
+        out = Vector((math.cos(a), math.sin(a), 0.0))
+        axis = (out * 0.85 + Vector((0.0, 0.0, 1.0))).normalized()   # bien abiertos: se ve cada dátil
+        top = knot + out * 0.016 - Vector((0.0, 0.0, 0.01))
+        twig = bar_between(knot, top, 0.003)
+        finish("date_twig_%d" % k, twig, DATE_STALK, root, mat)
+        center = top - axis * 0.039
+        rot = Vector((0, 0, 1)).rotation_difference(axis).to_matrix().to_4x4()
+        finish("date_fruit_%d" % k, place(_date_body(rng, 0.076, 0.0155), center, rot), DATE if k != 1 else DATE_DARK, root, mat)
+
+
+def bar_between(p0, p1, radius):
+    d = Vector(p1) - Vector(p0)
+    bm = prism(4, radius, radius, 0.0, max(d.length, 0.001))
+    rot = Vector((0, 0, 1)).rotation_difference(d.normalized()).to_matrix().to_4x4()
+    return place(bm, p0, rot)
+
+
+def date_seed(root, mat, rng):
+    # Hueso de dátil (sesión 43; César: la primera parecía una patata): fino y alargado, con las puntas romas, pardo
+    # oscuro, con el surco hondo a lo largo, y un brote de palmera pequeño (dos hojitas plegadas) en una punta.
+    pit = bmesh.new()
+    bmesh.ops.create_icosphere(pit, subdivisions=2, radius=1.0)
+    for v in pit.verts:
+        v.co.x *= 0.05
+        v.co.y *= 0.016
+        v.co.z *= 0.017
+        # Surco: hunde una franja a lo largo de la cara de arriba.
+        if v.co.z > 0.0 and abs(v.co.y) < 0.006:
+            v.co.z *= 0.55
+    tilt = Matrix.Rotation(math.radians(-25), 4, "Z")
+    finish("date_pit", place(pit, (0.0, 0.0, 0.0), tilt), DATE_PIT, root, mat)
+    groove = bar_between(tilt @ Vector((-0.038, 0.0, 0.0105)), tilt @ Vector((0.038, 0.0, 0.0105)), 0.0022)
+    finish("date_pit_groove", groove, DATE_PIT_GROOVE, root, mat)
+    tip = tilt @ Vector((-0.048, 0.0, 0.004))
+    for k, (dy, lean) in enumerate(((0.004, -25), (-0.004, -40))):
+        leaf = place(prism(3, 0.005, 0.001, 0.0, 0.045), tip + Vector((0.0, dy, 0.0)),
+                     Matrix.Rotation(math.radians(lean), 4, "Y") @ Matrix.Rotation(math.radians(20 if k else -20), 4, "X"))
+        finish("date_seed_leaf_%d" % k, leaf, PALM_LEAF, root, mat)
 
 
 def clear_previous():

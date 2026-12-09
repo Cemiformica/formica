@@ -90,12 +90,12 @@ func _show_ghost(species: StringName, at: Vector3) -> void:
 		if species == NatureState.ESPARTO:
 			_ghost.mesh = TreeView.esparto_mesh("esparto_cut")
 		elif species == NatureState.RUSH:
-			_ghost.mesh = TreeView.esparto_mesh(TreeView.RUSH_PIECES[0])
+			_ghost.mesh = TreeView.esparto_mesh(TreeView.RUSH_SPROUT_PIECE)   # el rebrote de juncos (sesión 43)
 		else:
 			_ghost.mesh = TreeView.get_model_mesh(species, "sprout")
 	_ghost.material_override = _ok_material if _can_plant else _bad_material
 	_ghost.global_position = at
-	_ghost.scale = Vector3.ONE * (TreeView.RUSH_SPROUT_SCALE if species == NatureState.RUSH else 1.0)
+	_ghost.scale = Vector3.ONE
 	_ghost.visible = _ghost.mesh != null
 
 

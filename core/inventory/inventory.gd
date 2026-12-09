@@ -7,6 +7,9 @@ extends RefCounted
 
 ## Se emite cada vez que cambia el contenido.
 signal changed
+## Se emite al sustituir todo el contenido con `load_data` (cargar o empezar partida), justo antes de `changed`: así
+## quien cuenta lo que entra (el aviso de lo recogido, sesión 43) no lo toma por algo recogido.
+signal loaded
 
 ## Ítems que se pueden meter. Vacío = cualquiera (p. ej., la entrada de una máquina solo admite su receta).
 var accepted_items: Array[ItemData] = []
@@ -318,6 +321,7 @@ func load_data(data: Array) -> void:
 		var amount: int = clampi(int(entry.get("amount", 0)), 0, item.max_stack)
 		if amount > 0:
 			slots[i] = ItemStack.new(item, amount)
+	loaded.emit()
 	changed.emit()
 
 
