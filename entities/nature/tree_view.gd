@@ -175,7 +175,9 @@ func refresh() -> void:
 		_shape.height = 0.15
 		(get_child(0) as CollisionShape3D).position.y = 0.075
 		return
-	collision_layer = RUSH_LAYER if state.is_rush() else 1
+	# Juncos y esparto (sesión 45, César): sin choque con el jugador, solo los toca el rayo de interactuar; así se apartan
+	# al pasar (shader de las plantas) en lugar de bloquear.
+	collision_layer = RUSH_LAYER if (state.is_rush() or state.is_esparto()) else 1
 	if state.is_rush():
 		var rush_ripe: bool = state.is_ripe_rush()
 		display_name_key = "PROP_RUSH" if rush_ripe else "PROP_RUSH_SPROUT"

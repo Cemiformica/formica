@@ -52,9 +52,13 @@ func _init(title: String = "", subtitle: String = "") -> void:
 	body.add_theme_constant_override("margin_right", 22)
 	body.add_theme_constant_override("margin_top", 16)
 	body.add_theme_constant_override("margin_bottom", 20)
+	# Sesión 45: el cuerpo y su contenido ocupan todo el alto de la ventana, así los separadores de las columnas llegan
+	# hasta abajo aunque la ventana tenga más alto del que pide su contenido.
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_child(body)
 	content = VBoxContainer.new()
 	content.add_theme_constant_override("separation", 10)
+	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_child(content)
 
 

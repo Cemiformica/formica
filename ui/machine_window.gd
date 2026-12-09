@@ -16,6 +16,9 @@ extends CanvasLayer
 const LEFT_WIDTH: float = 340.0
 const INFO_WIDTH: float = 360.0   # si el ritmo del horno (dos entradas y dos salidas) no cabe, la columna se ensancha sola
 const RECIPE_ICON: Vector2 = Vector2(28, 28)
+## Talador (sesión 45, César: la ventana cambiaba de tamaño al cambiar de madera a fibra): altura que se reserva para el
+## estado, que sale (p. ej. «espera a que salga lo anterior») solo tras cambiar lo que cosecha.
+const HARVEST_STATUS_HEIGHT: float = 78.0
 
 var _window: UiWindow
 var _input_box: VBoxContainer
@@ -30,6 +33,11 @@ var _recipe_box: VBoxContainer
 var _recipe_row: HBoxContainer
 var _rates_box: VBoxContainer
 var _rates_row: UiRateRow
+## Talador sin nada que producir (p. ej. esparto sin matas a su alcance): «0/min» con el icono de lo que cosecha, para que
+## el apartado «Por minuto» no desaparezca y la ventana no cambie de tamaño (sesión 45).
+var _rates_zero: HBoxContainer
+var _rates_zero_icon: TextureRect
+var _rates_zero_label: Label
 var _status_box: VBoxContainer
 var _status_row: HBoxContainer
 var _status_hex: UiHex
@@ -55,6 +63,7 @@ func _ready() -> void:
 	center.add_child(_window)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 22)
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL   # los separadores llegan hasta abajo (sesión 45)
 	_window.content.add_child(row)
 	var left := VBoxContainer.new()
 	left.custom_minimum_size.x = LEFT_WIDTH
@@ -127,6 +136,17 @@ func _ready() -> void:
 	_rates_box.add_child(UiSection.new(tr("WINDOW_RATES")))
 	_rates_row = UiRateRow.new(RECIPE_ICON, 14)
 	_rates_box.add_child(_rates_row)
+	_rates_zero = HBoxContainer.new()
+	_rates_zero.alignment = BoxContainer.ALIGNMENT_CENTER
+	_rates_zero.add_theme_constant_override("separation", 4)
+	_rates_zero_icon = SlotUI.make_icon_rect()
+	_rates_zero_icon.custom_minimum_size = RECIPE_ICON
+	_rates_zero_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_rates_zero.add_child(_rates_zero_icon)
+	_rates_zero_label = _make_label("~" + UiRateRow.rate_text(0.0), 14, UiStyle.TEXT)
+	_rates_zero.add_child(_rates_zero_label)
+	_rates_zero.visible = false
+	_rates_box.add_child(_rates_zero)
 	_info.add_child(_rates_box)
 	# Estado
 	_status_box = VBoxContainer.new()
@@ -170,6 +190,7 @@ func open_for(view: BuildingView) -> void:
 	if placed == null or placed.is_belt():
 		return
 	_view = view
+	_window.custom_minimum_size = Vector2.ZERO   # el tamaño que guarda `_process` vale solo para esta apertura
 	_window.set_title(tr(placed.data.name_key), "%d × %d" % [placed.data.size.x, placed.data.size.y])
 	var has_input: bool = placed.is_machine()
 	var has_output: bool = placed.output != null
@@ -228,6 +249,8 @@ func _process(_delta: float) -> void:
 			WindowManager.close() # la construcción ya no existe
 			return
 		_refresh()
+		# Que la ventana no encoja mientras está abierta: crece si hace falta, pero no baja (sesión 45).
+		_window.custom_minimum_size = _window.custom_minimum_size.max(_window.size)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -240,7 +263,15 @@ func _unhandled_input(event: InputEvent) -> void:
 func _refresh() -> void:
 	var placed: PlacedBuilding = _view.placed
 	var island: IslandState = _view.island
-	_rates_box.visible = _rates_row.show_for(placed, island)
+	var has_rates: bool = _rates_row.show_for(placed, island)
+	_rates_box.visible = has_rates
+	_rates_zero.visible = false
+	if placed.is_harvester() and not has_rates:
+		# Talador sin nada que dar con lo que cosecha ahora: «~0/min» en lugar de quitar el apartado.
+		var target: ItemData = Content.find_item(placed.harvest_target)
+		_rates_zero_icon.texture = target.icon if target != null else null
+		_rates_box.visible = true
+		_rates_zero.visible = true
 	var duration: float = 0.0
 	if placed.is_machine():
 		duration = placed.data.recipe.duration
@@ -274,7 +305,16 @@ func _refresh() -> void:
 			lines.append(tr("POWER_NO_POWER"))
 			ok = false
 	_status.text = "\n".join(lines)
-	_status_box.visible = not lines.is_empty()
+	if placed.is_harvester():
+		# Talador: el hueco del estado está siempre reservado (invisible si no hay nada que decir), así la ventana no
+		# cambia de tamaño al cambiar de madera a fibra.
+		_status_box.visible = true
+		_status_box.modulate.a = 1.0 if not lines.is_empty() else 0.0
+		_status_box.custom_minimum_size.y = HARVEST_STATUS_HEIGHT
+	else:
+		_status_box.visible = not lines.is_empty()
+		_status_box.modulate.a = 1.0
+		_status_box.custom_minimum_size.y = 0.0
 	var color: Color = UiStyle.GREEN if ok else UiStyle.RED
 	_status.add_theme_color_override("font_color", color)
 	_status_hex.color = color

@@ -106,6 +106,12 @@ const ROCK_GRASS_PATCH: float = 0.42
 const ROCK_GRASS_PER_CELL: int = 3
 const ROCK_GRASS_PATCH_CHANCE: float = 0.55
 const ROCK_GRASS_CHANCE: float = 0.12
+## Sesión 45 (César: la hierba marina quedaba muy separada y con muchos claros): además de las manchas, grupos sueltos de
+## GRASS_CLUMP_SIZE matas juntas (a menos de GRASS_CLUMP_RADIUS m de su centro) con GRASS_CLUMP_CHANCE de probabilidad por
+## casilla fuera de las manchas (en la playa, según lo llena que esté la franja; frente a la roca, según `fade`).
+const GRASS_CLUMP_CHANCE: float = 0.07
+const GRASS_CLUMP_SIZE: Vector2i = Vector2i(3, 6)
+const GRASS_CLUMP_RADIUS: float = 0.55
 const STONE_CHANCE: float = 0.14
 const STONE_KELP_CHANCE: float = 0.6
 const STONE_TUFT_CHANCE: float = 0.7
@@ -228,6 +234,8 @@ func _fill_beach_cell(layout: IslandLayout, cell: Vector2i, steps: int, rng: Ran
 			* (1.0 - smoothstep(float(GRASS_FULL_TO), float(GRASS_TO), float(steps)))
 	var patch: float = noise.get_noise_2d(float(cell.x), float(cell.y)) * 0.5 + 0.5
 	if patch < GRASS_PATCH_THRESHOLD:
+		if rng.randf() < GRASS_CLUMP_CHANCE * amount:
+			_place_grass_clump(layout, cell, rng, placed)
 		return
 	var inside: float = smoothstep(GRASS_PATCH_THRESHOLD, GRASS_PATCH_THRESHOLD + 0.12, patch)   # borde de la mancha, más ralo
 	for k: int in GRASS_PER_CELL:
@@ -251,6 +259,8 @@ func _fill_rock_cell(layout: IslandLayout, cell: Vector2i, steps: int, rng: Rand
 		_try_place(layout, cell, _pick(GRASS_PIECES, rng), rng, placed)
 	# Manchas de hierba marina (borde más ralo), como la pradera de la playa.
 	var patch: float = noise.get_noise_2d(float(cell.x), float(cell.y)) * 0.5 + 0.5
+	if patch < ROCK_GRASS_PATCH and rng.randf() < GRASS_CLUMP_CHANCE * fade:
+		_place_grass_clump(layout, cell, rng, placed)
 	if patch >= ROCK_GRASS_PATCH:
 		var inside: float = smoothstep(ROCK_GRASS_PATCH, ROCK_GRASS_PATCH + 0.12, patch)
 		for k: int in ROCK_GRASS_PER_CELL:
@@ -258,6 +268,17 @@ func _fill_rock_cell(layout: IslandLayout, cell: Vector2i, steps: int, rng: Rand
 				_try_place(layout, cell, _pick(GRASS_PIECES, rng), rng, placed)
 	if steps <= 3 and rng.randf() < SHELL_CHANCE_ROCK:
 		_try_place(layout, cell, _pick(SHELL_PIECES, rng), rng, placed)
+
+
+## Un grupo de matas de hierba marina juntas alrededor de un punto de la casilla (sesión 45).
+func _place_grass_clump(layout: IslandLayout, cell: Vector2i, rng: RandomNumberGenerator,
+		placed: Dictionary[String, Array]) -> void:
+	var center := Vector2(cell.x + rng.randf_range(0.2, 0.8), cell.y + rng.randf_range(0.2, 0.8))
+	var count: int = rng.randi_range(GRASS_CLUMP_SIZE.x, GRASS_CLUMP_SIZE.y)
+	for k: int in count:
+		var angle: float = rng.randf() * TAU
+		var distance: float = GRASS_CLUMP_RADIUS * sqrt(rng.randf())
+		_try_place_at(layout, center + Vector2(cos(angle), sin(angle)) * distance, _pick(GRASS_PIECES, rng), rng, placed)
 
 
 func _pick(pieces: Array[String], rng: RandomNumberGenerator) -> String:

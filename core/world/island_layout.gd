@@ -1034,6 +1034,8 @@ const WALL_FOOT_RISE: float = 0.8
 ## Parte de los pies de pared que lleva una roca caída (nunca en una explanada: ahí se construye), su tamaño y la
 ## parte que lleva otra pequeña al lado.
 const DEBRIS_CHANCE: float = 0.5
+## Casillas libres de rocas caídas alrededor de las rampas (sesión 45).
+const DEBRIS_RAMP_CLEAR: int = 2
 const DEBRIS_PAIR_CHANCE: float = 0.45
 const DEBRIS_SCALE_MIN: float = 1.4
 const DEBRIS_SCALE_MAX: float = 2.8
@@ -1095,6 +1097,11 @@ func _compute_wall_feet(drops: PackedFloat32Array) -> void:
 				continue
 			if _near_ladder(cell):
 				continue   # la escala de cuerda baja hasta el suelo (César: una cuerda se metía en una roca caída)
+			# Ni junto a las rampas ni pegada a un peñasco (sesión 45, César: junto a las hileras de la rampa de la terraza
+			# quedaban sobre el borde de las rocas o flotando; ahí el talud cuenta como pared).
+			if _distance_to(cell, "r", DEBRIS_RAMP_CLEAR) <= DEBRIS_RAMP_CLEAR \
+					or _distance_to(cell, "X", 1) <= 1 or _distance_to(cell, "K", 1) <= 1:
+				continue
 			# Nunca en una explanada (César, sesión 31: en la de arriba y en la de abajo estorbaban para construir).
 			if is_buildable(cell):
 				continue
@@ -1221,9 +1228,11 @@ func _feature_groups(ch: String) -> Array[Array]:
 	return groups
 
 
-func _add_rock(mesh: String, center: Vector2, scale: float, yaw: float, solid: bool, radius: float) -> void:
+## `skirt` false: sin el reborde de guijarros que el modelo lleva al pie (sesión 45, las hileras de las rampas).
+func _add_rock(mesh: String, center: Vector2, scale: float, yaw: float, solid: bool, radius: float,
+		skirt: bool = true) -> void:
 	rocks.append({"mesh": mesh, "position": Vector3(center.x, lowest_around(center.x, center.y, radius), center.y),
-			"yaw": yaw, "scale": scale, "solid": solid})
+			"yaw": yaw, "scale": scale, "solid": solid, "skirt": skirt})
 
 
 func _compute_rocks() -> void:
@@ -1271,21 +1280,21 @@ func _compute_rocks() -> void:
 							+ Vector2(_cell_random(outside, 60) - 0.5, _cell_random(outside, 61) - 0.5) * 0.3) \
 							.clamp(Vector2(outside) + Vector2(0.15, 0.15), Vector2(outside) + Vector2(0.85, 0.85))
 					_add_rock(MEDIUM_ROCKS[int(_cell_random(outside, 62) * 4.0) % 4], spill,
-							lerpf(0.6, 1.05, _cell_random(outside, 63)), _cell_random(outside, 64) * TAU, true, 0.3)
+							lerpf(0.6, 1.05, _cell_random(outside, 63)), _cell_random(outside, 64) * TAU, true, 0.3, false)
 				# Donde la rampa va alta, el talud es mayor: rocas más grandes como mínimo y asentadas menos abajo
 				# (César, sesión 31: el lado oeste de la rampa de la terraza quedaba vacío arriba).
 				var uphill: float = clampf(slope_drop(cell) / ROW_UPHILL_DROP, 0.0, 1.0)
 				var low_scale: float = lerpf(ROW_SCALE_MIN, ROW_UPHILL_MIN, uphill)
 				_add_rock(MEDIUM_ROCKS[int(_cell_random(cell, 22) * 4.0) % 4], spot,
 						lerpf(low_scale, ROW_SCALE_MAX, _cell_random(cell, 23)), _cell_random(cell, 24) * TAU, true,
-						lerpf(0.5, 0.25, uphill))
+						lerpf(0.5, 0.25, uphill), false)
 				if _cell_random(cell, 29) < ROW_PAIR_CHANCE:
 					var side: Vector2 = (base - spot)
 					side = side.normalized() if side.length() > 0.01 else Vector2.RIGHT.rotated(_cell_random(cell, 30) * TAU)
 					var small_spot: Vector2 = (spot + side * 0.35).clamp(Vector2(cell) + Vector2(0.15, 0.15),
 							Vector2(cell) + Vector2(0.85, 0.85))
 					_add_rock(MEDIUM_ROCKS[(int(_cell_random(cell, 22) * 4.0) + 1) % 4], small_spot,
-							lerpf(0.45, 0.7, _cell_random(cell, 47)), _cell_random(cell, 48) * TAU, true, 0.3)
+							lerpf(0.45, 0.7, _cell_random(cell, 47)), _cell_random(cell, 48) * TAU, true, 0.3, false)
 		elif group.size() == 1:
 			_add_rock(MEDIUM_ROCKS[int(_cell_random(first, 22) * 4.0) % 4], center, lerpf(1.0, 1.3, _cell_random(first, 23)),
 					yaw, true, 0.45)

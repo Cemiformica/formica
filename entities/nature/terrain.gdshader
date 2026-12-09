@@ -56,6 +56,10 @@ uniform float rock_edge = 0.03;
 // `wall_rock_up` (unos 37°). Los modelos del terreno (refugio) siguen con rock_from y rock_to.
 uniform float slope_rock_up = 0.74;
 uniform float wall_rock_up = 0.8;
+// Cuánto cuenta la cara de cada triángulo (frente a la normal suave) en las paredes del plano. 0 = nada: la roca sigue la
+// misma pendiente suave que el césped y no salen triángulos sueltos; 1 = como antes de la sesión 45 (la hierba no sube
+// por la pared, pero salían polígonos de roca de bordes rectos).
+uniform float wall_face_weight : hint_range(0.0, 1.0) = 0.0;
 // Cuánto manchan los ruidos (en las explanadas, la mitad: ahí se construye y se tiene que leer bien).
 uniform float patch_strength = 1.0;
 // Claros de tierra pisada sueltos por las explanadas, como en Solarpunk (0 = ninguno) y cuánta explanada cubren
@@ -109,10 +113,15 @@ void fragment() {
 	// Sobre todo la normal suave (con la cara del triángulo, la roca salía en triángulos, captura de César) y un poco de
 	// la cara, para que la hierba no suba por las paredes. El ruido rompe el borde entre las dos.
 	vec3 face_normal = normalize(cross(dFdy(world_pos), dFdx(world_pos)));
-	// La cara del triángulo solo cuenta donde es mucho más empinada que la normal suave (las paredes).
-	float steepness = min(world_normal.y, abs(face_normal.y) + 0.2);
-	float rock_mid = (rock_from + rock_to) * 0.5;
+	// La cara del triángulo solo cuenta donde es mucho más empinada que la normal suave (las paredes). Sesión 45
+	// (César: polígonos de roca sueltos en algunas inclinaciones, sin césped): fuera de las paredes del plano solo vale la
+	// normal suave, la misma que usa el césped (`rock_at` en `grass.gdshader`); así no salen triángulos de roca de bordes
+	// rectos. Los modelos (`object_mode`) siguen con la cara.
 	float wall_zone = smoothstep(0.12, 0.25, UV.y + (mid - 0.5) * 0.15);
+	// Segunda ronda (César: el polígono seguía): también en las paredes pesa `wall_face_weight` (0 = solo la normal suave).
+	float face_weight = object_mode ? 1.0 : wall_zone * wall_face_weight;
+	float steepness = mix(world_normal.y, min(world_normal.y, abs(face_normal.y) + 0.2), face_weight);
+	float rock_mid = (rock_from + rock_to) * 0.5;
 	rock_mid = object_mode ? rock_mid : mix(slope_rock_up, wall_rock_up, wall_zone);
 	float cliff = 1.0 - smoothstep(rock_mid - rock_edge, rock_mid + rock_edge,
 			steepness + (mid - 0.5) * 0.22 + (fine - 0.5) * 0.05);

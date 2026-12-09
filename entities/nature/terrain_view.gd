@@ -91,6 +91,11 @@ const GRASS_SLOPE_ROCK_UP: float = 0.58
 const GRASS_PATH_SLOPE_FROM: float = 0.75
 const GRASS_PATH_SLOPE_TO: float = 0.85
 const GRASS_WALL_ROCK_UP: float = 0.64
+## Sesión 45 (César: matas sueltas sobre la tierra pisada): entre qué valores de «tierra pisada» (COLOR.b del terreno) se
+## quita el césped. El shader pinta tierra desde ~0,3 (con el ruido del borde, a ratos desde ~0,15), así que quitarlo solo
+## entre 0,38 y 0,62 dejaba una franja de matas sobre tierra ya pintada. Para volver a lo de antes: 0,38 y 0,62.
+const GRASS_PATH_REMOVE_FROM: float = 0.18
+const GRASS_PATH_REMOVE_TO: float = 0.42
 const GRASS_ROCK_FADE: float = 0.04
 const GRASS_WALL_FROM: float = 0.15
 ## Objetos del plano bajo los que no crece: todos menos las arboledas y los árboles sueltos.
@@ -1140,7 +1145,7 @@ func _remove_steep_grass() -> void:
 			# Tierra pisada, solo donde el terreno la pinta: en las cuestas (`rock_to` 0,75 a 0,85 en `terrain.gdshader`)
 			# se ve hierba, así que también va césped (sesión 37, César: cuestas junto al sendero planas, sin matas).
 			var path: float = _grid_path[index] * smoothstep(GRASS_PATH_SLOPE_FROM, GRASS_PATH_SLOPE_TO, up)
-			_grid_grass[index] *= 1.0 - smoothstep(0.38, 0.62, path)
+			_grid_grass[index] *= 1.0 - smoothstep(GRASS_PATH_REMOVE_FROM, GRASS_PATH_REMOVE_TO, path)
 
 
 func _grid_height(a: int, b: int) -> float:
@@ -1501,16 +1506,18 @@ func _build_rocks(layout: IslandLayout) -> void:
 			child.queue_free()
 	if layout.rocks.is_empty():
 		return
+	# Por pieza y, aparte, las que van sin el reborde de guijarros del pie (clave «pieza|bare», sesión 45).
 	var by_piece: Dictionary[String, Array] = {}
 	for rock: Dictionary in layout.rocks:
-		if not by_piece.has(rock["mesh"]):
-			by_piece[rock["mesh"]] = []
-		by_piece[rock["mesh"]].append(rock)
+		var key: String = rock["mesh"] if rock.get("skirt", true) else String(rock["mesh"]) + BARE_SUFFIX
+		if not by_piece.has(key):
+			by_piece[key] = []
+		by_piece[key].append(rock)
 	var body := StaticBody3D.new()
 	body.name = "RocksBody"
 	add_child(body)
 	for piece: String in by_piece:
-		var mesh: Mesh = rock_mesh(piece)
+		var mesh: Mesh = _bare_rock_mesh(piece.trim_suffix(BARE_SUFFIX)) if piece.ends_with(BARE_SUFFIX) else rock_mesh(piece)
 		if mesh == null:
 			push_warning("TerrainView: falta la pieza %s en rocks.glb" % piece)
 			continue
@@ -1540,9 +1547,37 @@ func _build_rocks(layout: IslandLayout) -> void:
 			if rock["solid"]:
 				body.add_child(_rock_collision(piece, mesh, turn, factor, rock["position"]))
 		var instance := MultiMeshInstance3D.new()
-		instance.name = "Rocks_" + piece
+		instance.name = "Rocks_" + piece.replace("|", "_")
 		instance.multimesh = multi
 		add_child(instance)
+
+
+## Rocas sin reborde (sesión 45, César: en las hileras de las rampas, la roca crece hasta ×1,7 y se asienta en lo más bajo
+## del talud, y los guijarros que el modelo lleva al pie, `add_skirt()` de `rocks_blockout.py`, quedaban flotando junto a
+## la rampa). La copia sin reborde se queda solo con la superficie del material de la roca (`terrain_rock`).
+const BARE_SUFFIX: String = "|bare"
+static var _bare_rock_meshes: Dictionary[String, Mesh] = {}
+
+
+static func _bare_rock_mesh(piece: String) -> Mesh:
+	if _bare_rock_meshes.has(piece):
+		return _bare_rock_meshes[piece]
+	var source := rock_mesh(piece) as ArrayMesh
+	if source == null:
+		return rock_mesh(piece)
+	var bare := ArrayMesh.new()
+	for i: int in source.get_surface_count():
+		var material: Material = source.surface_get_material(i)
+		if material == null or not (material.resource_path.contains("terrain_rock") or material.resource_name == "terrain_rock"):
+			continue   # el reborde de guijarros (material de la paleta)
+		bare.add_surface_from_arrays(source.surface_get_primitive_type(i), source.surface_get_arrays(i))
+		bare.surface_set_material(bare.get_surface_count() - 1, material)
+	if bare.get_surface_count() == 0:
+		push_warning("TerrainView: %s no tiene superficie terrain_rock; se usa entera" % piece)
+		_bare_rock_meshes[piece] = source
+		return source
+	_bare_rock_meshes[piece] = bare
+	return bare
 
 
 ## Árbol singular (sesión 35, `Arbol-singular.md`): en el centro de las casillas `G` del plano. El montículo de
