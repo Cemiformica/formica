@@ -69,7 +69,7 @@ func _ready() -> void:
 	Content._recipes_by_id[second.id] = second
 	var mm: PlacedBuilding = island.place(multi, Vector2i(8, 0))
 	_check("multi: empieza con la primera receta", mm != null and mm.recipe == crusher.recipe)
-	_check("multi: una casilla por ingrediente de cada receta", mm.input.get_slot_count() == 2)
+	_check("multi: una sola casilla de material compartida por todas las recetas (sesión 49)", mm.input.get_slot_count() == 1)
 	var any_port := PortData.new()
 	_check("multi: admite piedra y no escoria", mm.can_accept(stone, any_port) and not mm.can_accept(slag, any_port))
 	mm.input.add_item(stone, 3)
@@ -78,6 +78,9 @@ func _ready() -> void:
 	_check("multi: no cambia a una receta que no es suya", not mm.set_recipe(RecipeData.new()))
 	mm.progress = 1.0
 	_check("multi: cambia de receta y reinicia el ciclo", mm.set_recipe(second) and mm.recipe == second and mm.progress == 0.0)
+	_check("multi: con piedra dentro de la única casilla, aún no cabe la escoria", not mm.can_accept(slag, any_port))
+	var returned: Dictionary[ItemData, int] = mm.take_unusable_input()   # como hace la ventana al cambiar de receta
+	_check("multi: al cambiar, la piedra que sobraba sale de la entrada", returned.get(stone, 0) == 2 and mm.input.get_total(stone) == 0)
 	_check("multi: ahora admite escoria y no piedra", mm.can_accept(slag, any_port) and not mm.can_accept(stone, any_port))
 	mm.input.add_item(slag, 4)
 	Simulation.advance(4.0)
@@ -85,13 +88,35 @@ func _ready() -> void:
 	mm.output.remove_item(gravel, 1)   # vaciar la salida, como pide la ventana
 	Simulation.advance(8.0)
 	_check("multi: 2 ciclos de la segunda: 2 de piedra y sin escoria", mm.output.get_total(stone) == 2 and mm.input.get_total(slag) == 0)
-	_check("multi: lo que quedaba de la primera sigue en su casilla", mm.input.get_total(stone) == 2)
 	var saved: Dictionary = mm.to_data()
 	_check("multi: guarda su receta", saved.get("recipe") == "test_crush_slag")
 	var loaded: PlacedBuilding = PlacedBuilding.from_data(saved)
 	_check("multi: al cargar vuelve con su receta", loaded != null and loaded.recipe == second)
-	var plain: PlacedBuilding = island.place(crusher, Vector2i(12, 0))
+	var single: BuildingData = crusher.duplicate() as BuildingData
+	single.recipes = []   # la trituradora real tiene tres recetas desde la sesión 48
+	var plain: PlacedBuilding = island.place(single, Vector2i(12, 0))
 	_check("una receta: sin clave 'recipe' en el guardado y sin pestañas", not plain.to_data().has("recipe") and plain.selectable_recipes().size() == 1)
+	var real: PlacedBuilding = island.place(crusher, Vector2i(20, 0))
+	_check("trituradora real: una sola casilla de entrada con sus tres recetas", real != null and real.selectable_recipes().size() == 3 and real.input.get_slot_count() == 1)
+
+	# 6) Casillas por función (sesión 49, César): horno con una casilla de material y una de combustible.
+	var ore: ItemData = Content.find_item(&"copper_ore")
+	var charcoal: ItemData = Content.find_item(&"charcoal")
+	var crushed_slag: ItemData = Content.find_item(&"crushed_slag")
+	var resmelt: RecipeData = Content.find_recipe(&"resmelt_slag")
+	var furnace: PlacedBuilding = island.place(Content.find_building(&"furnace"), Vector2i(16, 0))
+	_check("horno: se coloca", furnace != null)
+	if furnace != null:
+		_check("horno: dos casillas de entrada (material y combustible)", furnace.input.get_slot_count() == 2)
+		furnace.input.add_item(charcoal, 10)
+		furnace.input.add_item(ore, 5)
+		_check("horno: el mineral va a la casilla de material", furnace.input.slots[0] != null and furnace.input.slots[0].item == ore)
+		_check("horno: el carbón va a la casilla del combustible", furnace.input.slots[1] != null and furnace.input.slots[1].item == charcoal)
+		var unit: Dictionary[ItemData, int] = {crushed_slag: 1}
+		_check("horno: la escoria triturada no cabe mientras queda mineral en la casilla", not furnace.input.can_add_all(unit))
+		_check("horno: al cambiar a refundir, sale el mineral y se queda el carbón",
+				furnace.set_recipe(resmelt) and furnace.take_unusable_input().get(ore, 0) == 5 and furnace.input.get_total(charcoal) == 10)
+		_check("horno: ahora cabe la escoria triturada", furnace.input.can_add_all(unit))
 	Content._buildings_by_id.erase(multi.id)
 	Content._recipes_by_id.erase(second.id)
 

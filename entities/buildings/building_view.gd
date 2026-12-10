@@ -189,6 +189,10 @@ var _belt_side_dirs: Array[Vector3] = []
 ## por cada lado sin girar, sus piezas ({"open", "in", "out", "closed"}, giradas hacia ese lado).
 enum BeltShape { STRAIGHT, CORNER, HUB }
 var _belt_shape: BeltShape = BeltShape.STRAIGHT
+## Giro de la banda (sesión 49): 1 curva a la izquierda, −1 a la derecha, 0 recta o cruce. Lo leen las cintas vecinas.
+var _band_turn: int = 0
+## Mallas de banda que reciben la forma de las vecinas (`back_turn`, `front_turn` del shader, sesión 49).
+var _band_meshes: Array[MeshInstance3D] = []
 var _belt_body: Node3D = null
 var _belt_corners: Dictionary[String, Dictionary] = {}
 var _belt_hub: Node3D = null
@@ -200,7 +204,12 @@ var _belt_hub_posts: Dictionary[int, Dictionary] = {}
 var _belt_hub_band: MeshInstance3D = null
 static var _hub_band_meshes: Dictionary[String, ArrayMesh] = {}
 static var _hub_seam_material: StandardMaterial3D = null
-const BELT_BAND_MATERIAL: StandardMaterial3D = preload("res://assets/materials/belt_band.tres")
+const BELT_BAND_MATERIAL: ShaderMaterial = preload("res://assets/materials/belt_band.tres")
+## Banda de las curvas (sesión 49): el mismo shader, que en ellas mide por el ángulo para no deformar el dibujo.
+const BELT_BAND_CURVE_MATERIALS: Dictionary[String, ShaderMaterial] = {
+	"left": preload("res://assets/materials/belt_band_curve_left.tres"),
+	"right": preload("res://assets/materials/belt_band_curve_right.tres"),
+}
 ## Medidas de la banda (las de conveyor_blockout.py): media anchura, altura y repeticiones por metro.
 const HUB_BAND_HALF: float = 0.19
 const HUB_BAND_Y: float = 0.125
@@ -831,6 +840,12 @@ func _setup_belt() -> void:
 		_belt_join_back = model.find_child("belt_join_back", true, false) as Node3D
 		_belt_join_front = model.find_child("belt_join_front", true, false) as Node3D
 		_show_belt_ends(false, false)
+		# Banda de rectas y curvas (sesión 49): el shader dibuja los chevrones siguiendo también a las vecinas.
+		for node: Node in model.find_children("belt_*", "MeshInstance3D", true, false):
+			var band_name: String = String(node.name)
+			if band_name == "belt_band" or band_name.begins_with("belt_join") or band_name.begins_with("belt_end") \
+					or (band_name.begins_with("belt_corner_") and band_name.get_slice("_", 3) in ["band", "join", "end"]):
+				_band_meshes.append(node as MeshInstance3D)
 		# Curvas en L y cruce (C2b): ocultos hasta que las conexiones digan qué forma tiene.
 		_belt_body = model.find_child("conveyor_body", true, false) as Node3D
 		for turn: String in ["left", "right"]:
@@ -839,6 +854,8 @@ func _setup_belt() -> void:
 				var node_name: String = "belt_corner_" + turn + ("" if key == "body" else "_" + key)
 				corner[key] = model.find_child(node_name, true, false)
 				_set_piece_visible(corner[key], false)
+				if (key == "band" or key == "join") and corner[key] is MeshInstance3D:
+					(corner[key] as MeshInstance3D).material_override = BELT_BAND_CURVE_MATERIALS[turn]
 			_belt_corners[turn] = corner
 		_belt_hub = model.find_child("belt_hub", true, false) as Node3D
 		_set_piece_visible(_belt_hub, false)
@@ -1608,6 +1625,7 @@ func _update_belt_shape(sides: Dictionary[int, int]) -> void:
 	if _belt_shape == BeltShape.CORNER:
 		quarter = (_belt_corner_entry + 2) % 4
 		turn = "left" if (PortData.PortSide.WEST + quarter) % 4 == _belt_corner_exit else "right"
+	_band_turn = 0 if turn == "" else (1 if turn == "left" else -1)
 	for key: String in _belt_corners:
 		var corner: Dictionary = _belt_corners[key]
 		var active: bool = key == turn
@@ -1642,6 +1660,19 @@ func _update_belt_shape(sides: Dictionary[int, int]) -> void:
 		_belt_hub_band.visible = hub
 		if hub:
 			_belt_hub_band.mesh = _hub_band_mesh(sides)
+
+
+## Giro de la banda de esta cinta (sesión 49): 1 curva a la izquierda, −1 a la derecha, 0 recta o cruce.
+func belt_band_turn() -> int:
+	return _band_turn if _belt_shape == BeltShape.CORNER else 0
+
+
+## Forma de las cintas de detrás y de delante (sesión 49), en el sentido de avance: 1 curva a la izquierda, −1 a la
+## derecha, 0 recta o nada. El shader de la banda prolonga su eje con ellas para que los chevrones casen en la unión.
+func set_belt_neighbors(back_turn: int, front_turn: int) -> void:
+	for mesh: MeshInstance3D in _band_meshes:
+		mesh.set_instance_shader_parameter(&"back_turn", float(back_turn))
+		mesh.set_instance_shader_parameter(&"front_turn", float(front_turn))
 
 
 ## Banda del cruce (C2b, dibujos de César), en el espacio del modelo SIN girar (norte = −Z). Cada lado

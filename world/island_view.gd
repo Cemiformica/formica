@@ -69,8 +69,8 @@ var _rebuilding: bool = false
 ## Velocidad de las cintas (casillas por segundo) y desplazamiento actual de su banda.
 var _belt_speed: float = 0.75
 var _belt_scroll: float = 0.0
-## Material compartido de la banda: es una variable porque GDScript no deja modificar propiedades de una constante.
-var _belt_material: StandardMaterial3D = preload("res://assets/materials/belt_band.tres")
+## Parámetro global del shader de la banda (sesión 49): cuánto ha avanzado (antes, `uv1_offset` del material).
+const BELT_SCROLL_PARAM: StringName = &"belt_scroll"
 
 
 func _ready() -> void:
@@ -92,7 +92,7 @@ func get_view(id: int) -> BuildingView:
 ## Hace avanzar la banda de todas las cintas a la vez (cuesta lo mismo con 1 cinta que con 1.000).
 func _process(delta: float) -> void:
 	_belt_scroll = fposmod(_belt_scroll + BELT_SCROLL_SIGN * delta * _belt_speed * BELT_TEXTURE_PER_M, 1.0)
-	_belt_material.uv1_offset = Vector3(0.0, _belt_scroll, 0.0)
+	RenderingServer.global_shader_parameter_set(BELT_SCROLL_PARAM, _belt_scroll)
 
 
 ## Borra todas las vistas y las vuelve a crear desde los datos (al empezar o al cargar una partida).
@@ -348,6 +348,27 @@ func _refresh_connections() -> void:
 		if linked.has(id):
 			ports.assign(linked[id])
 		_views[id].set_linked_ports(ports)
+	# Con todas las formas ya puestas, cada cinta recibe la de su vecina de detrás y la de delante (sesión 49).
+	for id: int in _views:
+		var view: BuildingView = _views[id]
+		if not view.placed.is_belt():
+			continue
+		var back_turn: int = 0
+		var front_turn: int = 0
+		var links_in: Array = _island.get_links_into(id)
+		var links_out: Array = _island.get_links_from(id)
+		if links_in.size() == 1:
+			back_turn = _belt_neighbor_turn(links_in[0]["from"])
+		if links_out.size() == 1:
+			front_turn = _belt_neighbor_turn(links_out[0]["to"])
+		view.set_belt_neighbors(back_turn, front_turn)
+
+
+## Giro de la banda de una cinta vecina (0 si no es una cinta o no tiene vista).
+func _belt_neighbor_turn(neighbor: PlacedBuilding) -> int:
+	if neighbor == null or not neighbor.is_belt() or not _views.has(neighbor.id):
+		return 0
+	return (_views[neighbor.id] as BuildingView).belt_band_turn()
 
 
 func _mark_port(linked: Dictionary[int, Array], building: PlacedBuilding, port: PortData) -> void:

@@ -19,6 +19,7 @@ outputs = Dictionary[ExtResource("2_itemscript"), int]({
 ExtResource("5_ingot"): 1,
 ExtResource("6_slag"): 1
 })
+fuel = ExtResource("4_charcoal")
 duration = 8.0
 name_key = "RECIPE_SMELT_COPPER"
 icon = ExtResource("7_icon")

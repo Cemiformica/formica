@@ -410,10 +410,16 @@ func _on_harvest_target(target: StringName) -> void:
 	_refresh()
 
 
-## Máquina con varias recetas: cambia la que hace (sesión 47). Lo ya guardado dentro se queda hasta usarse o sacarse.
+## Máquina con varias recetas: cambia la que hace (sesión 47). Lo que había en la entrada y la receta nueva no usa vuelve
+## a la mochila (sesión 49: las casillas se comparten y estorbaría); si no cabe, se queda donde estaba.
 func _on_recipe_chosen(chosen: RecipeData) -> void:
 	if not is_instance_valid(_view) or _view.placed == null or not _view.placed.set_recipe(chosen):
 		return
+	var returned: Dictionary[ItemData, int] = _view.placed.take_unusable_input()
+	for item: ItemData in returned:
+		var left: int = WorldState.player_inventory.add_item(item, returned[item])
+		if left > 0:
+			_view.placed.input.add_item(item, left)
 	_build_recipe(chosen)
 	_refresh()
 

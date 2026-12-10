@@ -6,6 +6,9 @@ extends Resource
 @export var id: StringName = &""
 ## Ítems que consume cada ciclo.
 @export var inputs: Dictionary[ItemData, int] = {}
+## Cuál de los `inputs` hace de combustible (sesión 49, César): va siempre a la casilla del combustible de la máquina,
+## sea cual sea la receta; el resto va a las casillas de material. Vacío = la receta no gasta combustible.
+@export var fuel: ItemData
 ## Ítems que produce cada ciclo.
 @export var outputs: Dictionary[ItemData, int] = {}
 ## Duración de un ciclo, en segundos.

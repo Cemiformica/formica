@@ -17,6 +17,7 @@ ExtResource("4_charcoal"): 1
 outputs = Dictionary[ExtResource("2_itemscript"), int]({
 ExtResource("5_ingot"): 1
 })
+fuel = ExtResource("4_charcoal")
 duration = 8.0
 name_key = "RECIPE_RESMELT_SLAG"
 icon = ExtResource("6_icon")

@@ -101,18 +101,36 @@ func _init(p_id: int, p_data: BuildingData, p_origin: Vector2i, p_rotation: int 
 		output_turn = posmod(p_turn, BuildingData.TURN_COUNT)
 	if data.recipe != null:
 		recipe = data.recipe
-		# Una casilla por ingrediente y otra por producto (con varias recetas, los de todas ellas: lo que sobre de la
-		# receta anterior se queda en su casilla y no estorba).
+		# Casillas de entrada por función, iguales para todas las recetas (sesión 49, César): una para el combustible,
+		# sea el que sea (`RecipeData.fuel`), y una por cada material de la receta (el 1.º, el 2.º…). Una máquina con
+		# una sola entrada de material tiene una sola casilla aunque tenga varias recetas. Más una casilla por producto.
 		var accepted: Array[ItemData] = []
+		var material_filters: Array = []
+		var fuel_filter: Array[ItemData] = []
 		var output_slots: int = 1
 		for option: RecipeData in selectable_recipes():
+			var material_index: int = 0
 			for ingredient: ItemData in option.inputs:
 				if not accepted.has(ingredient):
 					accepted.append(ingredient)
+				if option.fuel == ingredient:
+					if not fuel_filter.has(ingredient):
+						fuel_filter.append(ingredient)
+					continue
+				while material_filters.size() <= material_index:
+					var empty_filter: Array[ItemData] = []
+					material_filters.append(empty_filter)
+				var material_filter: Array[ItemData] = material_filters[material_index]
+				if not material_filter.has(ingredient):
+					material_filter.append(ingredient)
+				material_index += 1
 			output_slots = maxi(output_slots, option.outputs.size())
+		var filters: Array = material_filters.duplicate()
+		if not fuel_filter.is_empty():
+			filters.append(fuel_filter)   # el combustible, siempre en la última casilla
 		var any_item: Array[ItemData] = []
-		input = Inventory.new(maxi(accepted.size(), 1), accepted)
-		input.slot_items = accepted.duplicate()   # cada casilla, para su ingrediente (sesión 28)
+		input = Inventory.new(maxi(filters.size(), 1), accepted)
+		input.slot_filters = filters
 		output = Inventory.new(output_slots, any_item, false)
 	elif is_harvester() or is_extractor():
 		# Talador y extractor solo tienen salida: ahí dejan lo que sacan hasta que la cinta se lo lleva.
@@ -140,6 +158,21 @@ func set_recipe(new_recipe: RecipeData) -> bool:
 	recipe = new_recipe
 	progress = 0.0
 	return true
+
+
+## Saca de la entrada lo que la receta de ahora no usa y lo devuelve (sesión 49): con las casillas compartidas, lo que
+## sobró de la receta anterior ocuparía la casilla del material nuevo. Quien lo llama decide dónde va (la mochila).
+func take_unusable_input() -> Dictionary[ItemData, int]:
+	var taken: Dictionary[ItemData, int] = {}
+	if input == null or recipe == null:
+		return taken
+	for item: ItemData in input.accepted_items:
+		if recipe.inputs.has(item):
+			continue
+		var amount: int = input.get_total(item)
+		if amount > 0 and input.remove_item(item, amount):
+			taken[item] = amount
+	return taken
 
 
 ## Se ha movido a otro sitio (C2.5): olvida lo que dependía de dónde estaba.

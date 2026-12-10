@@ -15,10 +15,11 @@ signal loaded
 var accepted_items: Array[ItemData] = []
 ## Si es false, solo se puede sacar (p. ej., la salida de una máquina).
 var allow_insert: bool = true
-## Casillas reservadas (sesión 28, César): si no está vacío, la casilla i solo admite `slot_items[i]`. Lo usa la
-## entrada de las máquinas, una casilla por ingrediente: así un ingrediente que llega en abundancia no ocupa la casilla
-## del otro y la máquina no se atasca.
-var slot_items: Array[ItemData] = []
+## Casillas reservadas (sesión 28, César; por función desde la 49): si no está vacío, la casilla i solo admite lo que
+## lleve `slot_filters[i]`, una lista de `ItemData`. Lo usa la entrada de las máquinas: una casilla para el combustible
+## y una por cada material de la receta, compartidas por todas las recetas de la máquina (así un ingrediente que llega
+## en abundancia no ocupa la casilla del otro y la máquina no se atasca).
+var slot_filters: Array = []
 ## Casillas: null = vacía; ItemStack = ocupada.
 var slots: Array[ItemStack] = []
 
@@ -140,9 +141,11 @@ func can_insert(index: int, item: ItemData) -> bool:
 	return accepted_items.is_empty() or item in accepted_items
 
 
-## ¿Admite la casilla `index` este ítem según `slot_items`? (sin reservas, cualquiera)
+## ¿Admite la casilla `index` este ítem según `slot_filters`? (sin reservas, cualquiera)
 func _slot_allows(index: int, item: ItemData) -> bool:
-	return slot_items.is_empty() or index >= slot_items.size() or slot_items[index] == item
+	if slot_filters.is_empty() or index >= slot_filters.size():
+		return true
+	return (slot_filters[index] as Array).has(item)
 
 
 ## Mueve la pila de la casilla `from_index` a la casilla `to_index` de `target` (puede ser este mismo

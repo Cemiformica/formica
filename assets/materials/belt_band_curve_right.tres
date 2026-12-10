@@ -1,0 +1,8 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://assets/materials/belt_band.gdshader" id="1_shader"]
+
+[resource]
+resource_name = "belt_band_curve_right"
+shader = ExtResource("1_shader")
+shader_parameter/curve_turn = -1.0

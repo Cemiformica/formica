@@ -157,6 +157,31 @@ def tunnel_ring(bm, y: float) -> list:
     return faces
 
 
+def hex_strip(bm, d_in: float, d_out: float, y0: float, y1: float) -> list:
+    # Aro que rodea TODO el hexágono del bisel, separado de él entre d_in y d_out (César, sesión 49).
+    # Devuelve sus caras.
+    def path(d: float):
+        w, h = MOUTH_W + BEZEL_W, MOUTH_H + BEZEL_W
+        # Desplazar un hexágono `d` hacia fuera: las puntas se alejan d / cos 30°, los lados planos d.
+        w2, h2 = w + d / math.cos(math.radians(30)), h + d
+        k2 = w2 - h2 * math.tan(math.radians(30))
+        return [(w2, 0.0), (k2, h2), (-k2, h2), (-w2, 0.0), (-k2, -h2), (k2, -h2)]
+    rows = {}
+    for key, d in (("o", d_out), ("i", d_in)):
+        for yy in (y0, y1):
+            rows[(key, yy)] = [bm.verts.new((x, yy, HEX_Z + z)) for x, z in path(d)]
+    of, ob, inf, inb = rows[("o", y1)], rows[("o", y0)], rows[("i", y1)], rows[("i", y0)]
+    faces = []
+    for a in range(6):
+        b = (a + 1) % 6
+        faces.append(bm.faces.new((inf[a], inf[b], of[b], of[a])))   # cara de delante
+        faces.append(bm.faces.new((ob[a], ob[b], inb[b], inb[a])))   # cara de atrás
+        faces.append(bm.faces.new((of[a], of[b], ob[b], ob[a])))     # canto de fuera
+        faces.append(bm.faces.new((inb[a], inb[b], inf[b], inf[a]))) # canto de dentro
+    bmesh.ops.recalc_face_normals(bm, faces=faces)
+    return faces
+
+
 def build_port(name: str, inward: bool, arrow_color: tuple, mat) -> None:
     for child_name in ("belt_tongue_" + name.split("_")[-1],):
         old_child = bpy.data.objects.get(child_name)
@@ -226,33 +251,55 @@ def build_port(name: str, inward: bool, arrow_color: tuple, mat) -> None:
     bm = bmesh.new()
     bm.from_mesh(new_mesh)
     plug = hex_prism(bm, MOUTH_W + 0.01, MOUTH_H + 0.01, OUTER_Y - DEPTH, OUTER_Y - DEPTH + 0.03, HEX_Z)
-    # Flecha (vista desde arriba) apuntando a +Y; si es de entrada, se refleja para apuntar a −Y.
+    # Flecha v3 («flecha 2»): placa hexagonal baja sobre la tapa con TRES chevrones en fila, que apuntan a +Y
+    # (salida) o a −Y (entrada). Misma familia visual que los chevrones de la banda de la cinta.
     y_mid = OUTER_Y - DEPTH / 2
-    outline = [(-0.05, -0.095), (0.05, -0.095), (0.05, 0.0), (0.14, 0.0), (0.0, 0.095), (-0.14, 0.0), (-0.05, 0.0)]
     sign = -1.0 if inward else 1.0
-    z0, z1 = HEIGHT + 0.008, HEIGHT + 0.03
-    # Placa oscura bajo la flecha, como si la flecha estuviera encastrada en la tapa.
-    plate = box_faces(bm, (0.34, 0.24, 0.012), (0.0, y_mid, HEIGHT + 0.002))
-    low = [bm.verts.new((x, y_mid + sign * y, z0)) for x, y in outline]
-    high = [bm.verts.new((x, y_mid + sign * y, z1)) for x, y in outline]
-    arrow = [bm.faces.new(low), bm.faces.new(high)]
-    for i in range(len(outline)):
-        j = (i + 1) % len(outline)
-        arrow.append(bm.faces.new((low[i], low[j], high[j], high[i])))
+    plate_z0, plate_z1 = HEIGHT - 0.002, HEIGHT + 0.008
+    chev_z0, chev_z1 = plate_z1 - 0.002, plate_z1 + 0.012
+    pw, ph = 0.16, 0.10                      # medio ancho / medio alto de la placa hexagonal (en planta)
+    pk = pw - ph * math.tan(math.radians(30))
+    plate_outline = [(pw, 0.0), (pk, ph), (-pk, ph), (-pw, 0.0), (-pk, -ph), (pk, -ph)]
+    plate_low = [bm.verts.new((x, y_mid + y, plate_z0)) for x, y in plate_outline]
+    plate_high = [bm.verts.new((x, y_mid + y, plate_z1)) for x, y in plate_outline]
+    plate = [bm.faces.new(plate_low), bm.faces.new(plate_high)]
+    for i in range(6):
+        j = (i + 1) % 6
+        plate.append(bm.faces.new((plate_low[i], plate_low[j], plate_high[j], plate_high[i])))
+    arrow = []
+    ca, ct, cd, cstep = 0.085, 0.022, 0.04, 0.052   # medio ancho, grosor, flecha de la punta y paso entre chevrones
+    chevron = [(-ca, 0.0), (0.0, cd), (ca, 0.0), (ca, -ct), (0.0, cd - ct), (-ca, -ct)]
+    # Centrados en la placa: el trío ocupa de −ct a cd + 2·cstep respecto al primero.
+    shift = -((cd + 2 * cstep) - ct) / 2
+    for n in range(3):
+        base = shift + n * cstep
+        low = [bm.verts.new((x, y_mid + sign * (base + y), chev_z0)) for x, y in chevron]
+        high = [bm.verts.new((x, y_mid + sign * (base + y), chev_z1)) for x, y in chevron]
+        arrow.extend([bm.faces.new(low), bm.faces.new(high)])
+        for i in range(len(chevron)):
+            j = (i + 1) % len(chevron)
+            arrow.append(bm.faces.new((low[i], low[j], high[j], high[i])))
     # Seis tornillos hexagonales en las esquinas del bisel, sobre su cara hundida (no pasan de y = 0,5).
     rivets = []
     w, h = MOUTH_W + BEZEL_W / 2, MOUTH_H + BEZEL_W / 2
     k = w - h * math.tan(math.radians(30))
     for (bx, bz) in ((w, 0.0), (k, h), (-k, h), (-w, 0.0), (-k, -h), (k, -h)):
         rivets.extend(hex_rivet((bx, OUTER_Y - BEZEL_D, HEX_Z + bz), (0, 1, 0), 0.014, 0.024, bm=bm))
-    # Listón del color de la flecha en la cara exterior, encima del bisel: verde entra, ámbar sale.
-    strip = box_faces(bm, (0.5, 0.012, 0.024), (0.0, OUTER_Y, HEIGHT - 0.045))
+    # Listón del color de la flecha que rodea toda la boca, justo por fuera del bisel (César, sesión 49):
+    # verde entra, ámbar sale. Sin tocar las cantoneras ni el travesaño de abajo.
+    strip = hex_strip(bm, 0.004, 0.022, OUTER_Y - 0.006, OUTER_Y + 0.006)
     # Anillo a mitad del túnel, solo en las paredes de arriba y el techo (el suelo, libre para la lengüeta).
     ring = tunnel_ring(bm, OUTER_Y - DEPTH / 2)
-    # Cantoneras en las dos aristas verticales de delante (sobresalen 1,5 cm por los lados, no por delante).
+    # Cantoneras en las dos aristas verticales de delante: sobresalen 1,5 cm por los lados y 1 cm por delante del marco
+    # (hasta y = 0,495, sin pasar de la casilla), para que su cara frontal no quede en el mismo plano que la del marco.
     posts = []
     for sx in (-1.0, 1.0):
-        posts.extend(box_faces(bm, (0.04, 0.04, HEIGHT - 0.03), (sx * (WIDTH / 2 - 0.005), OUTER_Y - 0.02, (HEIGHT - 0.03) / 2)))
+        posts.extend(box_faces(bm, (0.04, 0.05, HEIGHT - 0.03), (sx * (WIDTH / 2 - 0.005), OUTER_Y - 0.015, (HEIGHT - 0.03) / 2)))
+    # Travesaños arriba y abajo: cierran el marco con las cantoneras. Mismo saliente lateral (1,5 cm) y frontal (1 cm).
+    # El de arriba sube 5 mm sobre la tapa para que su cara superior no coincida con la del marco.
+    bar_w = WIDTH + 0.03
+    posts.extend(box_faces(bm, (bar_w, 0.05, 0.035), (0.0, OUTER_Y - 0.015, HEIGHT - 0.0125)))
+    posts.extend(box_faces(bm, (bar_w, 0.05, 0.03), (0.0, OUTER_Y - 0.015, 0.015)))
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
 
     # 3) Colores: túnel y tapón oscuros, flecha de su color, el resto del marco gris.

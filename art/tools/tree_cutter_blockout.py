@@ -322,11 +322,28 @@ def build() -> None:
             finish("rivet_side_%d_%d" % (sx > 0, int(z * 100)),
                    hex_rivet((sx * 1.424, mid_y, z), (sx, 0, 0)), METAL_DEEP, root, mat, 0.0)
 
+    # --- Cuerpo central (sesión 49, César): bloque entre las dos bandejas, bajo la cabeza, un poco más ancho
+    # y alto que el puerto de salida (0,83 × 0,6 m) para que este encaje en él. Por detrás llega a y = −0,255:
+    # queda dentro del tapón del puerto (que llega a −0,265) y no coincide con la cara del chasis (−0,25).
+    core_x, core_y0, core_y1, core_top = 0.46, -0.255, 0.2, 0.66
+    core_mid = (core_y0 + core_y1) / 2
+    finish("core", box((2 * core_x, core_y1 - core_y0, core_top - 0.3), (0.0, core_mid, (core_top + 0.3) / 2)),
+           METAL, root, mat, 0.015)
+    # Tapa oscura con reborde naranja, como el chasis, donde se asienta el cuello.
+    finish("core_band", box((2 * core_x + 0.02, core_y1 - core_y0 + 0.012, 0.03), (0.0, core_mid, core_top - 0.04)),   # justo bajo la tapa (César)
+           ACCENT, root, mat, 0.0)
+    finish("core_top", box((2 * core_x + 0.03, core_y1 - core_y0 + 0.02, 0.035), (0.0, core_mid + 0.004, core_top + 0.005)),
+           METAL_DARK, root, mat, 0.008)
+    # Un tornillo en cada costado, mirando a las bandejas.
+    for sx in (-1.0, 1.0):
+        finish("core_bolt_%d" % (sx > 0), hex_rivet((sx * (core_x + 0.004), core_mid, 0.56), (sx, 0, 0), r=0.016, depth=0.014),
+               METAL_DEEP, root, mat, 0.0)
+
     # --- Cabeza de hormiga, en el centro, mirando a la arboleda ---
     finish("neck", prism(6, 0.24, 0.22, 0.47, 0.57, y=0.02), METAL_DARK, root, mat, 0.01)
     head = prism(6, 0.3, 0.34, 0.55, 0.98, y=0.06)
     finish("head", head, METAL, root, mat, 0.02)
-    finish("head_band", prism(6, 0.345, 0.345, 0.78, 0.83, y=0.06), ACCENT, root, mat, 0.006)
+    finish("head_band", prism(6, 0.345, 0.345, 0.7, 0.745, y=0.06), ACCENT, root, mat, 0.006)   # justo sobre la tapa del cuerpo (César)
     # Caparazón oscuro abombado sobre la cabeza, con su reborde naranja (como los almacenes, César).
     finish("head_rim", prism(6, 0.36, 0.36, 0.965, 1.0, y=0.06), ACCENT, root, mat, 0.006)
     finish("head_cap", prism(6, 0.35, 0.29, 0.995, 1.07, y=0.06), METAL_DEEP, root, mat, 0.012)
@@ -351,7 +368,7 @@ def build() -> None:
     # Emblema de la colonia pintado (crest.py) en la nuca: la cara plana de la cabeza que mira al sur (al
     # jugador, sobre el puerto de salida), entre el cuello y la franja naranja. La cabeza se ensancha al
     # subir, así que esa cara mira un poco hacia abajo: el emblema la sigue.
-    crest_z = 0.67
+    crest_z = 0.86    # en la cara de arriba de la nuca, entre la franja naranja y el reborde del caparazón (César)
     slope = 0.04 / 0.43
     apothem = (0.3 + slope * (crest_z - 0.55)) * math.cos(math.radians(30))
     crest.add_crest(finish, root, mat, (0.0, 0.06 - apothem, crest_z),
