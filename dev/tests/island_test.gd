@@ -21,7 +21,8 @@ func _ready() -> void:
 	var m2: PlacedBuilding = island.place(crusher, Vector2i(2, 0), 1, true)
 	_check("coloca dos máquinas", m1 != null and m2 != null and m1.id == 1 and m2.id == 2)
 	_check("no se monta encima", island.place(crusher, Vector2i(0, 0)) == null)
-	_check("busca por casilla", island.get_at(Vector2i(2, 0)) == m2 and island.get_at(Vector2i(1, 0)) == null)
+	# La trituradora ocupa 2 casillas (2 × 1); girada un cuarto de vuelta ocupa 1 × 2.
+	_check("busca por casilla", island.get_at(Vector2i(1, 0)) == m1 and island.get_at(Vector2i(2, 1)) == m2 and island.get_at(Vector2i(3, 0)) == null)
 	_check("es máquina con entrada y salida", m1.is_machine() and m1.input != null and m1.output != null)
 	_check("la entrada solo admite piedra", m1.input.can_insert(0, stone) and not m1.input.can_insert(0, gravel))
 	_check("en la salida no se mete nada", not m1.output.can_insert(0, gravel))
@@ -55,7 +56,8 @@ func _ready() -> void:
 		{"id": 3, "type": "crusher", "x": 0, "y": 0},
 	]})
 	_check("dañados: solo queda la válida", damaged.buildings.size() == 1 and damaged.get_at(Vector2i(0, 0)) != null)
-	_check("dañados: el siguiente id salta los usados", damaged.place(crusher, Vector2i(1, 0)).id == 2)
+	var next_placed: PlacedBuilding = damaged.place(crusher, Vector2i(2, 0)) # la primera ocupa (0,0) y (1,0)
+	_check("dañados: el siguiente id salta los usados", next_placed != null and next_placed.id == 2)
 
 	if _failures == 0:
 		print("--- IslandState: TODO OK ---")

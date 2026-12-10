@@ -11,6 +11,8 @@ LOAD_BACKUP,Partida dañada: se ha cargado la copia de seguridad,Partida malmesa
 LOAD_ERROR,La partida guardada está dañada,La partida desada està malmesa,The saved game is corrupted
 LOAD_TOO_NEW,La partida es de una versión más nueva del juego,La partida és d'una versió més nova del joc,The saved game is from a newer version
 BUILDING_CRUSHER,Trituradora,Trituradora,Crusher
+BUILDING_ASSEMBLER,Ensambladora,Muntadora,Assembler
+BUILDING_CONSTRUCTOR,Constructor,Constructor,Constructor
 BUILDING_CONVEYOR,Cinta,Cinta,Conveyor belt
 BUILD_NO_ROOM,No cabe aquí,No hi cap,No room here
 BUILD_NO_MATERIALS,Faltan materiales,Falten materials,Missing materials
@@ -91,6 +93,7 @@ BUILD_HINT_PLACE,Colocar,Col·locar,Place
 BUILD_HINT_ROTATE,Girar,Girar,Rotate
 BUILD_HINT_FLIP,Reflejar,Reflectir,Mirror
 BUILD_HINT_TURN,Cambiar entrada y salida,Canviar entrada i sortida,Change input and output
+BUILD_HINT_PORT_VARIANT,Cambiar entradas,Canviar entrades,Change inputs
 BUILD_HINT_PICK,Copiar,Copiar,Copy
 BUILD_HINT_EXIT,Salir,Sortir,Exit
 BUILD_HINT_CABLE_START,Empezar cable,Començar cable,Start cable
@@ -255,6 +258,8 @@ BUILDING_FURNACE_DESC,Funde mineral de cobre con carbón vegetal: da lingotes y 
 BUILDING_CHARCOAL_KILN_DESC,Convierte madera en carbón vegetal.,Converteix fusta en carbó vegetal.,Turns wood into charcoal.
 BUILDING_EXTRACTOR_DESC,Saca mineral de una veta: la cabeza va sobre su borde.,Treu mineral d'una veta: el cap va sobre la vora.,Mines ore from a vein: its head sits on the edge.
 BUILDING_TREE_CUTTER_DESC,Tala los árboles de la zona de 3 × 3 que tiene delante.,Talla els arbres de la zona de 3 × 3 que té davant.,Cuts the trees in the 3 × 3 area in front of it.
+BUILDING_ASSEMBLER_DESC,"Junta dos o tres materiales en un componente: tejido y abono. Con F, pasa al constructor.","Uneix dos o tres materials en un component: teixit i adob. Amb F, passa al constructor.","Combines two or three materials into a component: woven mats and fertilizer. Press F to switch to the constructor."
+BUILDING_CONSTRUCTOR_DESC,"Hace en serie los componentes de un solo material: tablones, maderos, baldosas, bobinas, cuerda y brea. Con F, pasa a la ensambladora.","Fa en sèrie els components d'un sol material: taulons, fusta escairada, rajoles, bobines, corda i brea. Amb F, passa a la muntadora.","Mass-produces single-material components: planks, timber, tiles, coils, rope and pine tar. Press F to switch to the assembler."
 BUILDING_WORKBENCH_DESC,Fabrica componentes y herramientas a mano.,Fabrica components i eines a mà.,Crafts components and tools by hand.
 BUILDING_CONVEYOR_DESC,Lleva ítems de una construcción a otra: hasta 90/min.,Porta ítems d'una construcció a una altra: fins a 90/min.,Carries items between buildings: up to 90/min.
 BUILDING_LOGISTIC_BOX_DESC,Guarda 8 casillas y pasa lo que le llega a la cinta de salida.,Guarda 8 caselles i passa el que li arriba a la cinta de sortida.,Holds 8 slots and passes items on to the output belt.

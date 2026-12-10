@@ -285,6 +285,8 @@ func _build_hint() -> Array[PackedStringArray]:
 		parts.append(_key_hint(&"build_rotate", "BUILD_HINT_ROTATE"))
 		if carried.output_turns:
 			parts.append(_key_hint(&"build_flip", "BUILD_HINT_TURN"))
+		elif carried.has_turns():
+			parts.append(_key_hint(&"build_flip", "BUILD_HINT_PORT_VARIANT"))
 		elif carried.can_flip():
 			parts.append(_key_hint(&"build_flip", "BUILD_HINT_FLIP"))
 		parts.append(_key_hint(&"build_move", "BUILD_HINT_RETURN"))
@@ -314,6 +316,8 @@ func _build_hint() -> Array[PackedStringArray]:
 			parts.append(_key_hint(&"build_rotate", "BUILD_HINT_ROTATE"))
 			if held.output_turns:
 				parts.append(_key_hint(&"build_flip", "BUILD_HINT_TURN"))
+			elif held.has_turns() or held.flip_next != &"":
+				parts.append(_key_hint(&"build_flip", "BUILD_HINT_PORT_VARIANT"))
 			elif held.can_flip():
 				parts.append(_key_hint(&"build_flip", "BUILD_HINT_FLIP"))
 	parts.append(_key_hint(&"pick_building", "BUILD_HINT_PICK"))

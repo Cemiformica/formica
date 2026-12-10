@@ -97,8 +97,8 @@ func _init(p_id: int, p_data: BuildingData, p_origin: Vector2i, p_rotation: int 
 	origin = p_origin
 	rotation = posmod(p_rotation, 4)
 	flipped = p_flipped
-	if data.output_turns:
-		output_turn = posmod(p_turn, BuildingData.TURN_COUNT)
+	if data.has_turns():
+		output_turn = posmod(p_turn, data.turn_count())
 	if data.recipe != null:
 		recipe = data.recipe
 		# Casillas de entrada por función, iguales para todas las recetas (sesión 49, César): una para el combustible,
@@ -770,7 +770,7 @@ func to_data() -> Dictionary:
 		"r": rotation,
 		"flip": flipped,
 	}
-	if data.output_turns:
+	if data.has_turns():
 		result["turn"] = output_turn
 	if is_machine():
 		result["in"] = input.to_data()

@@ -24,9 +24,10 @@ SURFACE = os.path.join(PROJECT, "assets", "textures", "palette_surface.png")
 HIDDEN = ("belt_join_", "tunnel_left", "tunnel_right", "tunnel_v", "belt_side_east_open", "belt_side_west_open",
           "belt_side_east_band", "belt_side_west_band", "belt_corner", "belt_hub",  # cinta: recta y costados cerrados (C2b)
           "join_open_", "join_fill_", "join_corner_", "join_stub_",  # piezas de unión (sesión 32): sale la construcción suelta
-          "glass_pane")  # cristal de la trituradora (sesión 47): sin él se ve el sinfín
+          "glass_pane",  # cristal de la trituradora (sesión 47): sin él se ve el sinfín
+          "input_mid")   # entrada central de la ensambladora (sesión 50): el icono enseña la variante E2
 BUILDINGS = ["workbench", "water_wheel", "solar_panel", "power_pole", "conveyor", "tree_cutter",
-        "charcoal_kiln", "furnace", "extractor", "storage_chest", "logistic_box", "farm_plot", "crusher"]
+        "charcoal_kiln", "furnace", "extractor", "storage_chest", "logistic_box", "farm_plot", "crusher", "assembler", "constructor"]
 
 
 PROPS = os.path.join(PROJECT, "assets", "models", "props")

@@ -9,6 +9,9 @@ extends Node
 const TICK: float = 0.1
 ## Tope de pasos por fotograma: si el juego se atasca, la simulación no intenta recuperar todo de golpe.
 const MAX_STEPS_PER_FRAME: int = 10
+## Paso directo entre dos construcciones sin cinta (sesión 50, César: una caja logística pegada a una máquina lo metía
+## todo de golpe): como mucho un ítem cada tanto, al ritmo de una cinta llena (90/min), en lugar de uno por paso (600/min).
+const DIRECT_INTERVAL: float = 60.0 / 90.0
 ## Margen para comparar tiempos (0,1 × 30 no da exactamente 3,0 con decimales).
 const EPSILON: float = 0.0001
 
@@ -197,6 +200,14 @@ func _rush_bundles() -> Dictionary[ItemData, int]:
 func _transfer(link: Dictionary) -> bool:
 	var from: PlacedBuilding = link["from"]
 	var to: PlacedBuilding = link["to"]
+	# Sin cinta entre las dos (sesión 50): espera su turno. «wait» guarda lo que falta y, si se pasó un poco, lo que se
+	# adelantó (como mucho un paso), para que la media salga exacta aunque los pasos sean de 0,1 s.
+	var direct: bool = not from.is_belt() and not to.is_belt()
+	if direct:
+		var wait: float = float(link.get("wait", 0.0)) - TICK
+		link["wait"] = maxf(wait, -TICK)
+		if wait > 0.0:
+			return false
 	var item: ItemData = from.peek_output(link["out"])
 	if item == null or not to.can_accept(item, link["in"]):
 		return false
@@ -209,4 +220,6 @@ func _transfer(link: Dictionary) -> bool:
 		start = overflow if overflow > 0.0 else to.belt_entry_slack(in_port.side)
 	from.take_output(item, link["out"])
 	to.accept(item, start, in_port.side)
+	if direct:
+		link["wait"] = float(link["wait"]) + DIRECT_INTERVAL
 	return true

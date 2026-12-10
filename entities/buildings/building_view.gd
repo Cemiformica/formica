@@ -274,6 +274,8 @@ var _bite_closed: bool = false
 ## Solo la trituradora (sesión 47): rodillos (giran en X, cada uno en un sentido), engranajes de los costados (giran en Z)
 ## y los trocitos que saltan entre los rodillos, con el material de su color.
 var _is_crusher: bool = false
+## Solo la ensambladora (sesión 50): brazos e ítems de las bandejas (`AssemblerRig`).
+var _assembler: AssemblerRig = null
 var _rollers: Array[Node3D] = []
 var _roller_signs: Array[float] = []
 var _gears: Array[Node3D] = []
@@ -473,6 +475,16 @@ static func show_output_tunnel(model: Node3D, turn: int) -> void:
 			tunnel.visible = i == posmod(turn, OUTPUT_TUNNELS.size())
 
 
+## Variantes de puertos (sesión 50, ensambladora E2/E3): las piezas cuyo nombre empieza por `data.extra_ports_nodes` solo
+## se ven en la variante 1. En otros modelos no hace nada. La usa también el fantasma.
+static func show_port_variant(model: Node3D, data: BuildingData, turn: int) -> void:
+	if data == null or data.extra_ports_nodes == "":
+		return
+	var shown: bool = posmod(turn, 2) == 1
+	for piece: Node in model.find_children(data.extra_ports_nodes + "*", "Node3D", true, false):
+		(piece as Node3D).visible = shown
+
+
 ## Tomas «cable_socket*» dentro del modelo (sin girar), ordenadas por nombre. Instancia el modelo una sola vez.
 static func _model_sockets(data: BuildingData) -> Array[Transform3D]:
 	if not _socket_cache.has(data):
@@ -557,6 +569,7 @@ func setup(p_placed: PlacedBuilding, p_island: IslandState) -> void:
 		_insulators.sort_custom(func(a: MeshInstance3D, b: MeshInstance3D) -> bool: return String(a.name) < String(b.name))
 		_add_port_models()
 		show_output_tunnel(model, placed.output_turn)
+		show_port_variant(model, placed.data, placed.output_turn)
 		_setup_machine_visuals(model)
 		_setup_status_lights(model)
 		if placed.data.plant_height > 0.0:
@@ -1207,6 +1220,10 @@ func _setup_machine_visuals(model: Node3D) -> void:
 		if antenna != null:
 			_antennas.append(antenna)
 	_chips_origin = model.find_child("chips_origin", true, false) as Node3D
+	if model.find_child("arm_pivot_north", true, false) != null:
+		_assembler = AssemblerRig.new()
+		if not _assembler.setup(model):
+			_assembler = null
 	# Trituradora (sesión 47): antenas a los lados norte y sur, engranajes, rodillos, pinzas y, si lo hay, cristal.
 	for side: String in ["north", "south"]:
 		var side_sign: float = 1.0 if side == "north" else -1.0
@@ -1352,6 +1369,9 @@ func _update_machine_visuals(delta: float) -> void:
 		_rollers[i].rotation.x += _roller_signs[i] * ROLLER_SPIN * _heat * delta
 	for gear: Node3D in _gears:
 		gear.rotation.z += GEAR_SPIN * _heat * delta
+	if _assembler != null and placed.is_machine():
+		var big: bool = not placed.data.extra_ports.is_empty() and posmod(placed.output_turn, 2) == 1
+		_assembler.update(placed, _heat, big, delta)
 	if _chunks != null:
 		_chunks.emitting = _heat > 0.5
 		if _chunks.emitting:
@@ -1834,8 +1854,8 @@ func _update_status_lights(delta: float) -> void:
 		# Extractor (antenas, César): verde si al almacén le cabe más mineral, ámbar si está lleno.
 		var full: bool = placed.vein_item != null and placed.output.get_total(placed.vein_item) >= placed.data.output_capacity
 		color = STATUS_COLOR if full else STATUS_OK_COLOR
-	elif _is_crusher:
-		# Trituradora (sesión 47): verde trabajando, ámbar esperando material y rojo sin energía.
+	elif _is_crusher or _assembler != null:
+		# Trituradora (sesión 47) y ensambladora (sesión 50): verde trabajando, ámbar esperando material y rojo sin energía.
 		if island != null and not island.is_powered(placed.id):
 			color = STATUS_TRIPPED_COLOR
 		elif _heat > 0.5:

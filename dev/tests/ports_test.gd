@@ -63,6 +63,21 @@ func _ready() -> void:
 	_check("horno: se puede reflejar", furnace.can_flip())
 	_check("trituradora: reflejar no cambia nada", not Content.find_building(&"crusher").can_flip())
 
+	# 8) Ensambladora (sesión 50): F cambia entre E2 (2 entradas) y E3 (3 entradas); no refleja.
+	var assembler: BuildingData = Content.find_building(&"assembler")
+	_check("ensambladora: 2 variantes y no refleja", assembler != null and assembler.turn_count() == 2 and not assembler.can_flip())
+	if assembler != null:
+		var e2_inputs: int = assembler.ports_for(0).filter(func(p: PortData) -> bool: return p.kind == PortData.Kind.INPUT).size()
+		var e3_inputs: int = assembler.ports_for(1).filter(func(p: PortData) -> bool: return p.kind == PortData.Kind.INPUT).size()
+		_check("ensambladora: E2 con 2 entradas, E3 con 3 y una salida", e2_inputs == 2 and e3_inputs == 3
+				and assembler.ports_for(1).size() == 4 and assembler.ports_for(2) == assembler.ports_for(0))
+	var constructor: BuildingData = Content.find_building(&"constructor")
+	_check("constructor: sin variantes propias, F pasa a la ensambladora y ella vuelve", constructor != null
+			and constructor.turn_count() == 1 and constructor.flip_next == &"assembler" and assembler != null
+			and assembler.flip_next == &"constructor")
+	var box: BuildingData = Content.find_building(&"logistic_box")
+	_check("caja logística: sigue con sus 9 combinaciones", box != null and box.turn_count() == 9)
+
 	if _failures == 0:
 		print("--- PortData: TODO OK ---")
 	else:

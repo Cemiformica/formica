@@ -206,8 +206,8 @@ func drop(placed: PlacedBuilding, origin: Vector2i, rotation: int = 0, flipped: 
 	placed.origin = origin
 	placed.rotation = posmod(rotation, 4)
 	placed.flipped = flipped and placed.data.can_flip()
-	if placed.data.output_turns:
-		placed.output_turn = posmod(turn, BuildingData.TURN_COUNT)
+	if placed.data.has_turns():
+		placed.output_turn = posmod(turn, placed.data.turn_count())
 	placed.moved()
 	placed.ground_y = ground_y_for(placed.data, origin, rotation)
 	if placed.is_extractor():

@@ -68,6 +68,27 @@ func _ready() -> void:
 	_check("lo que no se fabrica es su propia ruta", RecipeIndex.route(wood)["raw"].size() == 1
 			and RecipeIndex.route(wood)["stations"].is_empty())
 
+	# Constructor y ensambladora (sesión 50): hacen en serie las recetas del banco de 1 material (constructor) y de 2 o 3
+	# (ensambladora), pero el banco sigue siendo el primero (la ruta y el libro).
+	var assembler: BuildingData = Content.find_building(&"assembler")
+	var constructor: BuildingData = Content.find_building(&"constructor")
+	var plank_stations: Array[BuildingData] = RecipeIndex.stations_of(Content.find_recipe(&"make_plank"))
+	_check("el tablón se hace en el banco y en el constructor, el banco primero", constructor != null
+			and plank_stations.size() == 2 and plank_stations[0] == workbench and plank_stations[1] == constructor)
+	var fabric_stations: Array[BuildingData] = RecipeIndex.stations_of(Content.find_recipe(&"make_fabric"))
+	_check("el tejido se hace en el banco y en la ensambladora", assembler != null
+			and fabric_stations.size() == 2 and fabric_stations[0] == workbench and fabric_stations[1] == assembler)
+	var one_material: bool = true
+	if constructor != null:
+		for recipe: RecipeData in constructor.recipes:
+			one_material = one_material and recipe.inputs.size() == 1
+	var two_or_three: bool = true
+	if assembler != null:
+		for recipe: RecipeData in assembler.recipes:
+			two_or_three = two_or_three and recipe.inputs.size() >= 2 and recipe.inputs.size() <= 3
+	_check("constructor: recetas de 1 material; ensambladora: de 2 o 3", one_material and two_or_three)
+	_check("las herramientas solo en el banco", _only_station(Content.find_recipe(&"make_biter"), workbench))
+
 	# Todas las recetas tienen dónde hacerse
 	var homeless: PackedStringArray = []
 	for recipe: RecipeData in Content.CATALOG.recipes:

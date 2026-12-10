@@ -66,6 +66,17 @@ extends Resource
 ## salida; los tres primeros son los de antes (entrada detrás). La entrada y la salida son los puertos de tipo
 ## entrada y salida de `ports` (sin girar: entrada al sur, salida al norte).
 @export var output_turns: bool = false
+## Variantes de puertos con F (sesión 50, ensambladora E2/E3): la variante 1 añade estos puertos a los de `ports`; la 0
+## solo tiene los de `ports`. Se guarda en `PlacedBuilding.output_turn`, como la combinación de la caja logística, así que
+## se guarda, se mueve y se copia igual. Vacío = sin variantes. No se combina con `output_turns`.
+@export var extra_ports: Array[PortData] = []
+## Prefijo de las piezas del modelo que solo se ven en la variante 1 (la ensambladora: «input_mid», la entrada central).
+@export var extra_ports_nodes: String = ""
+## Construcción (id) a la que pasa F en el modo construir cuando esta ya no tiene más variantes propias (sesión 50,
+## César): el constructor pasa a la ensambladora y la ensambladora, tras E3, vuelve al constructor. Son construcciones
+## distintas (cada una con su tamaño); esto solo cambia lo que se lleva en la mano. Va por id y no por referencia para que
+## dos recursos que se apuntan entre sí no se carguen en bucle. Vacío = F no cambia de construcción.
+@export var flip_next: StringName = &""
 ## Rueda hidráulica (D-094): casillas locales (sin girar) que tienen que ser AGUA QUE CORRE a lo largo
 ## del eje Y local (norte-sur sin girar). El resto de la huella, tierra. Vacío = no necesita agua.
 @export var water_cells: Array[Vector2i] = []
@@ -96,6 +107,15 @@ var _turned_ports: Dictionary = {}
 ## entrada `turn / 3` (0 = detrás, 1 = derecha, 2 = izquierda), en el mismo orden que `ports`. Solo cambia
 ## algo si `output_turns`; los puertos girados se crean una vez y se guardan.
 func ports_for(turn: int) -> Array[PortData]:
+	if not extra_ports.is_empty():
+		# Variantes de puertos (sesión 50): la 1 tiene además los puertos extra.
+		if posmod(turn, 2) == 0:
+			return ports
+		if not _turned_ports.has(1):
+			var all_ports: Array[PortData] = ports.duplicate()
+			all_ports.append_array(extra_ports)
+			_turned_ports[1] = all_ports
+		return _turned_ports[1]
 	var key: int = posmod(turn, TURN_COUNT)
 	if not output_turns or key == 0:
 		return ports
@@ -126,13 +146,28 @@ func ports_for(turn: int) -> Array[PortData]:
 const TURN_COUNT: int = 9
 
 
+## Cuántas opciones recorre F en esta construcción (sesión 50): las 9 de la caja logística, las 2 de las variantes de
+## puertos (`extra_ports`) o 1 si F no cambia nada de esto.
+func turn_count() -> int:
+	if output_turns:
+		return TURN_COUNT
+	if not extra_ports.is_empty():
+		return 2
+	return 1
+
+
+## ¿F cambia los puertos (caja logística o variantes de puertos) en lugar de reflejar?
+func has_turns() -> bool:
+	return turn_count() > 1
+
+
 ## ¿Cambia algo al reflejarla (tecla F)? Solo si algún puerto queda distinto: otra casilla, otro lado
 ## u otro filtro (p. ej., las dos salidas del horno). Si reflejar no cambia nada, F no hace nada.
 func can_flip() -> bool:
 	if extract_time > 0.0:
 		return false # reflejar cambiaría la cabeza de lado: el giro con R basta
-	if output_turns:
-		return false # F cambia el lado de la salida, no refleja (lo gestiona BuildController)
+	if has_turns():
+		return false # F cambia los puertos (la salida de la caja o la variante), no refleja (lo gestiona BuildController)
 	if harvest_area != Vector2i.ZERO:
 		return false # el talador trabaja siempre delante y saca por detrás: reflejarlo no tiene sentido
 	var normal: Array[String] = []

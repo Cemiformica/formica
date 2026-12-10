@@ -77,6 +77,10 @@ var output_turn: int = 0
 
 ## Construcción cogida con el cuentagotas que no está en la barra (tiene prioridad sobre la casilla).
 var _picked: BuildingData = null
+## Cambio de construcción con F (sesión 50: constructor ↔ ensambladora): a cuál se ha pasado y desde cuál (la de la barra
+## o la cogida con el cuentagotas). Si cambia esa de base, se olvida solo.
+var _flip_variant: BuildingData = null
+var _flip_base: BuildingData = null
 ## Configuración copiada con el cuentagotas (sesión 48, César): la receta de una máquina con varias y lo que cosecha un
 ## talador. Se aplica a las copias que se coloquen de ese mismo tipo, hasta elegir otra cosa. No copia lo que lleva dentro.
 var _copy_source: BuildingData = null
@@ -230,6 +234,14 @@ func get_held() -> BuildingData:
 		return null
 	if _carried != null:
 		return _carried.data
+	var base: BuildingData = _held_base()
+	if base != null and _flip_variant != null and _flip_base == base:
+		return _flip_variant # se ha pasado a otra con F (sesión 50)
+	return base
+
+
+## Lo que se lleva sin contar el cambio con F: lo cogido con el cuentagotas o lo de la barra.
+func _held_base() -> BuildingData:
 	if _picked != null:
 		return _picked
 	if selected_slot < build_bar.size():
@@ -338,8 +350,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_cable_from = 0
 	elif event.is_action_pressed("build_rotate"):
 		rotation_steps = (rotation_steps + 1) % 4
-	elif event.is_action_pressed("build_flip") and get_held() != null and get_held().output_turns:
-		output_turn = (output_turn + 1) % BuildingData.TURN_COUNT # las 9 combinaciones de entrada y salida (C2b, César)
+	elif event.is_action_pressed("build_flip") and get_held() != null and (get_held().has_turns() or _can_switch(get_held())):
+		_next_variant()
 	elif event.is_action_pressed("build_flip") and get_held() != null and get_held().can_flip():
 		flipped = not flipped
 	elif event.is_action_pressed("build_place") and Aim.pointer_ready():
@@ -703,7 +715,9 @@ func _aim_hit() -> Dictionary:
 ## Coloca el fantasma con forma de modelo en la huella apuntada, con el giro y el reflejo actuales.
 func _update_ghost_model(building: BuildingData, ground_y: float) -> void:
 	var carrying: bool = _carried != null
-	if _ghost_data != building or _ghost_carried != carrying:
+	# También se rehace si F cambia cuántos puertos tiene (sesión 50: ensambladora E2/E3).
+	if _ghost_data != building or _ghost_carried != carrying \
+			or (building.belt_speed <= 0.0 and _ghost_ports.size() != building.ports_for(output_turn).size()):
 		_build_ghost_model(building, carrying)
 	_ghost_model.visible = true
 	# La rueda del fantasma, hundida como la de verdad (`BuildingView.WHEEL_DIP`), una sola vez por modelo.
@@ -722,6 +736,7 @@ func _update_ghost_model(building: BuildingData, ground_y: float) -> void:
 	else:
 		_ghost_body.scale.z = 1.0
 	BuildingView.show_output_tunnel(_ghost_body, output_turn) # caja logística: el túnel del lado elegido
+	BuildingView.show_port_variant(_ghost_body, building, output_turn) # ensambladora: la entrada central solo en E3
 	if building.connect_group != &"":
 		# Unión con las vecinas (sesión 32): el fantasma ya enseña cómo se unirá.
 		var join_island: IslandState = WorldState.get_island(island_id)
@@ -749,7 +764,7 @@ func _build_ghost_model(building: BuildingData, carried: bool = false) -> void:
 	_ghost_model.add_child(_ghost_body)
 	_ghost_ports.clear()
 	# Las cintas no llevan puertos estándar: encajan en los de las máquinas (B3.7).
-	var port_list: Array[PortData] = building.ports
+	var port_list: Array[PortData] = building.ports_for(output_turn)   # los de la variante elegida con F (sesión 50)
 	if building.belt_speed > 0.0:
 		port_list = []
 	for port: PortData in port_list:
@@ -781,7 +796,8 @@ func _build_ghost_model(building: BuildingData, carried: bool = false) -> void:
 func _update_port_markers(building: BuildingData, ground_y: float) -> void:
 	if _arrow_mesh == null:
 		_arrow_mesh = _make_arrow_mesh()
-	while _port_markers.size() < building.ports.size():
+	var marker_ports: Array[PortData] = building.ports_for(output_turn)   # los de la variante elegida con F (sesión 50)
+	while _port_markers.size() < marker_ports.size():
 		var marker := MeshInstance3D.new()
 		marker.mesh = _arrow_mesh
 		marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -790,10 +806,10 @@ func _update_port_markers(building: BuildingData, ground_y: float) -> void:
 	var slide: float = fmod(Time.get_ticks_msec() / 1000.0, ARROW_SLIDE_TIME) / ARROW_SLIDE_TIME * ARROW_SLIDE
 	for i: int in _port_markers.size():
 		var marker: MeshInstance3D = _port_markers[i]
-		if i >= building.ports.size():
+		if i >= marker_ports.size():
 			marker.visible = false
 			continue
-		var port: PortData = building.ports_for(output_turn)[i]
+		var port: PortData = marker_ports[i]
 		var port_cell: Vector2i = port.get_grid_cell(_target_origin, building.size, rotation_steps, flipped)
 		var out: Vector2i = PortData.side_offset(port.get_grid_side(rotation_steps, flipped))
 		var outward := Vector3(out.x, 0.0, out.y)
@@ -869,6 +885,31 @@ func _apply_copied_state(result: PlacedBuilding) -> void:
 
 
 ## Olvida la configuración copiada: al elegir otra casilla de la barra, otra barra o una construcción del catálogo.
+## F con una construcción que tiene variantes o pasa a otra (sesión 50). Recorre sus variantes (las 9 combinaciones de la
+## caja logística, E2 y E3 de la ensambladora) y, tras la última, pasa a la construcción de `flip_next` (el constructor a
+## la ensambladora y esta, de vuelta, al constructor). Sin `flip_next`, vuelve a la primera variante.
+func _next_variant() -> void:
+	var held: BuildingData = get_held()
+	if held.has_turns() and output_turn + 1 < held.turn_count():
+		output_turn += 1
+		return
+	output_turn = 0
+	if not _can_switch(held):
+		return
+	var next: BuildingData = Content.find_building(held.flip_next)
+	var base: BuildingData = _held_base()
+	if next == base:
+		_flip_variant = null # de vuelta a la de la barra
+	else:
+		_flip_variant = next
+		_flip_base = base
+
+
+## ¿F pasa de `held` a otra construcción? Solo con lo que se lleva para construir, no al mover una ya colocada.
+func _can_switch(held: BuildingData) -> bool:
+	return _carried == null and held.flip_next != &"" and Content.find_building(held.flip_next) != null
+
+
 func _clear_copied_state() -> void:
 	_copy_source = null
 	_copied_recipe = null

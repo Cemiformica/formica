@@ -1,0 +1,48 @@
+[gd_resource type="Resource" script_class="BuildingData" format=3]
+
+[ext_resource type="Script" uid="uid://dtbuu1lcqqvkm" path="res://core/content/building_data.gd" id="1_building"]
+[ext_resource type="Script" uid="uid://dhv4e1pjshngy" path="res://core/content/item_data.gd" id="2_itemscript"]
+[ext_resource type="Script" uid="uid://dkooqj2ouj1ft" path="res://core/content/port_data.gd" id="3_portscript"]
+[ext_resource type="Script" path="res://core/content/recipe_data.gd" id="4_recipescript"]
+[ext_resource type="Resource" path="res://content/items/plank.tres" id="5_plank"]
+[ext_resource type="Resource" path="res://content/items/copper_coil.tres" id="6_coil"]
+[ext_resource type="Resource" path="res://content/items/stone.tres" id="7_stone"]
+[ext_resource type="Resource" path="res://content/recipes/make_plank.tres" id="10_plank"]
+[ext_resource type="Resource" path="res://content/recipes/make_timber.tres" id="11_timber"]
+[ext_resource type="Resource" path="res://content/recipes/make_stone_tile.tres" id="12_tile"]
+[ext_resource type="Resource" path="res://content/recipes/make_coil.tres" id="13_coil"]
+[ext_resource type="Resource" path="res://content/recipes/make_rope.tres" id="14_rope"]
+[ext_resource type="Resource" path="res://content/recipes/make_tar.tres" id="15_tar"]
+[ext_resource type="PackedScene" path="res://assets/models/buildings/constructor.glb" id="20_model"]
+[ext_resource type="Texture2D" path="res://assets/textures/icons/buildings/constructor.png" id="21_icon"]
+
+[sub_resource type="Resource" id="Resource_in"]
+script = ExtResource("3_portscript")
+side = 3
+
+[sub_resource type="Resource" id="Resource_out"]
+script = ExtResource("3_portscript")
+kind = 1
+cell = Vector2i(1, 0)
+side = 1
+
+[resource]
+script = ExtResource("1_building")
+id = &"constructor"
+name_key = "BUILDING_CONSTRUCTOR"
+icon = ExtResource("21_icon")
+category = &"production"
+scene = ExtResource("20_model")
+size = Vector2i(2, 1)
+height = 1
+cost = Dictionary[ExtResource("2_itemscript"), int]({
+ExtResource("5_plank"): 4,
+ExtResource("6_coil"): 2,
+ExtResource("7_stone"): 4
+})
+recipe = ExtResource("10_plank")
+recipes = Array[ExtResource("4_recipescript")]([ExtResource("10_plank"), ExtResource("11_timber"), ExtResource("12_tile"), ExtResource("13_coil"), ExtResource("14_rope"), ExtResource("15_tar")])
+power = -1.0
+power_connections = 1
+ports = Array[ExtResource("3_portscript")]([SubResource("Resource_in"), SubResource("Resource_out")])
+flip_next = &"assembler"
