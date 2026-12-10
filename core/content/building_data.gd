@@ -106,6 +106,9 @@ var _turned_ports: Dictionary = {}
 ## `power` negativo (−1) solo para contar como consumidor eléctrico; lo que gasta de verdad sale de `pump_power`.
 @export var pump_flow: float = 0.0
 @export var pump_power: float = 0.0
+## Aspersores (sesión 52, César): cuántas casillas alrededor riega su chorro (1 = las 3 × 3 de alrededor). 0 = no es
+## aspersor. Saca el agua del subsuelo: no lleva puertos de fluidos, solo cable (`power` −1).
+@export_range(0, 3) var spray_radius: int = 0
 ## Máquinas con agua por tubería: litros por minuto que piden mientras estén conectadas.
 @export var fluid_demand: float = 0.0
 ## Depósitos: litros que guardan.

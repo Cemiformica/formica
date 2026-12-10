@@ -53,6 +53,13 @@ var _fuse_button: Button
 ## Talador (sesión 32): qué cosecha (madera, esparto o juncos), con un selector desde la sesión 48.
 var _harvest_box: VBoxContainer
 var _harvest_picker: UiOptionPicker
+## Bombas (sesión 52, pozo): salidas conectadas, agua que dan y energía que gastan. Siempre las tres líneas, para que la
+## ventana no cambie de tamaño al conectar o quitar tuberías.
+var _pump_box: VBoxContainer
+var _pump_outlets_label: Label
+var _pump_flow_hex: UiHex
+var _pump_flow_label: Label
+var _pump_power_label: Label
 ## Columna de la información y su separador (se ocultan si no hay nada que enseñar).
 var _info: VBoxContainer
 var _info_separator: VSeparator
@@ -153,6 +160,22 @@ func _ready() -> void:
 	_rates_zero.visible = false
 	_rates_box.add_child(_rates_zero)
 	_info.add_child(_rates_box)
+	# Bombeo (pozo)
+	_pump_box = VBoxContainer.new()
+	_pump_box.add_theme_constant_override("separation", 8)
+	_pump_box.add_child(UiSection.new(tr("WINDOW_PUMP")))
+	_pump_outlets_label = _make_label("", 14, UiStyle.TEXT)
+	_pump_box.add_child(_pump_outlets_label)
+	var flow_row := HBoxContainer.new()
+	flow_row.add_theme_constant_override("separation", 8)
+	_pump_flow_hex = UiHex.new(UiStyle.TEXT, 12.0)
+	flow_row.add_child(_pump_flow_hex)
+	_pump_flow_label = _make_label("", 14, UiStyle.TEXT)
+	flow_row.add_child(_pump_flow_label)
+	_pump_box.add_child(flow_row)
+	_pump_power_label = _make_label("", 14, UiStyle.SUBTLE)
+	_pump_box.add_child(_pump_power_label)
+	_info.add_child(_pump_box)
 	# Estado
 	_status_box = VBoxContainer.new()
 	_status_box.add_theme_constant_override("separation", 8)
@@ -366,6 +389,30 @@ func _refresh() -> void:
 				lines.append(tr("WINDOW_RECIPE_WAIT"))
 				ok = false
 				break
+	var is_pump: bool = placed.data.pump_flow > 0.0
+	_pump_box.visible = is_pump
+	if is_pump:
+		# Bomba (sesión 52): cuántas salidas tienen tubería, el agua que dan y la energía que gastan.
+		_pump_outlets_label.text = tr("WINDOW_PUMP_OUTLETS") % [placed.pump_outlets, placed.data.fluid_ports.size()]
+		_pump_flow_label.text = tr("WINDOW_PUMP_FLOW") % str(roundi(placed.pump_supply()))
+		_pump_flow_hex.color = placed.data.fluid.color if placed.data.fluid != null else UiStyle.TEXT
+		_pump_flow_hex.queue_redraw()
+		_pump_power_label.text = tr("WINDOW_PUMP_POWER") % roundi(-placed.power_draw())
+		if island != null:
+			if placed.pump_outlets == 0:
+				lines.append(tr("WINDOW_PUMP_NO_OUTLET"))
+				ok = false
+			else:
+				var fluid_network: FluidNetwork = island.get_fluid_network(placed.id)
+				if fluid_network != null:
+					if fluid_network.mixed:
+						lines.append(tr("WINDOW_FLUID_MIXED"))
+						ok = false
+					else:
+						lines.append(tr("WINDOW_FLUID_NETWORK") % [roundi(fluid_network.supply), roundi(fluid_network.demand)])
+						if fluid_network.is_short():
+							lines.append(tr("WINDOW_FLUID_SHORT"))
+							ok = false
 	if island != null and (placed.data.power != 0.0 or placed.data.power_connections > 0):
 		var network: PowerNetwork = island.get_network(placed.id)
 		if network != null:
@@ -377,8 +424,8 @@ func _refresh() -> void:
 			lines.append(tr("POWER_NO_POWER"))
 			ok = false
 	_status.text = "\n".join(lines)
-	if placed.is_harvester() or _recipe_options.size() > 1:
-		# Talador y máquinas con varias recetas: el hueco del estado está siempre reservado (invisible si no hay nada que
+	if placed.is_harvester() or _recipe_options.size() > 1 or is_pump:
+		# Talador, máquinas con varias recetas y bombas: el hueco del estado está siempre reservado (invisible si no hay nada que
 		# decir), así la ventana no cambia de tamaño al cambiar lo que hacen.
 		_status_box.visible = true
 		_status_box.modulate.a = 1.0 if not lines.is_empty() else 0.0
@@ -396,7 +443,7 @@ func _refresh() -> void:
 	if placed.is_machine() and _recipe_options.size() > 1:
 		_recipe_picker.set_current(_recipe_options.find(placed.recipe))
 	var has_info: bool = _harvest_box.visible or _recipe_box.visible or _rates_box.visible or _status_box.visible \
-			or _fuse_button.visible
+			or _fuse_button.visible or _pump_box.visible
 	_info.visible = has_info
 	_info_separator.visible = has_info
 

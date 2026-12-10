@@ -1,6 +1,7 @@
 # Puerto de fluidos (sesión 51, v2, César): una boca hexagonal grande, como la primera boquilla del pozo pero que
-# destaque como los puertos de las cintas y se distinga de ellos: sin marco cuadrado; franja azul alrededor del hueco,
-# borde ámbar (el de las salidas) por fuera y tres flechas ámbar incrustadas arriba en el collar, hacia fuera.
+# destaque como los puertos de las cintas: sin marco cuadrado; franja azul estrecha pegada al borde de la boca (sesión 52,
+# César: más espacio gris entre ella y el borde ámbar; el hueco no cambia), borde ámbar por fuera y tres flechas ámbar incrustadas arriba en
+# el collar, hacia fuera. Sesión 52 (César): el collar lleva el mismo gris oscuro (`FRAME`) que el marco de los puertos de cinta.
 # Convenciones: como port_blockout.py: modelado en el lado NORTE (+Y) de una casilla de 1 m, origen en el centro de la
 # casilla a ras de suelo; la cara de fuera queda en el borde (y = 0,5). Centrado a la altura de la tubería (0,3 m).
 # Uso: con art/buildings/port_fluid.blend abierto → Alt+P. Rehace «port_fluid».
@@ -24,6 +25,7 @@ AMBER = (6, 2)           # el ámbar de los puertos de salida
 BLUE = (14, 3)           # esmalte azul: fluidos
 HOLE = (5, 6)
 NEXUS, NEXUS_DARK, NEXUS_DEEP = (5, 2), (5, 4), (5, 5)
+FRAME = (5, 3)           # gris del marco de los puertos de cinta (`port_blockout.py`)
 CONCRETE = [(1, 3), (1, 4), (1, 3), (1, 2)]   # tonos de los paneles de encofrado
 SEAM, TIE = (1, 5), (1, 6)
 GLASS = (7, 0)
@@ -39,7 +41,8 @@ TURNS = {"e": 0, "n": 1, "w": 2, "s": 3}
 ROOT = "port_fluid"
 FACE_Y = 0.5
 MOUTH_R = 0.192         # hueco: justo la tubería (0,19), sin ranura (César)
-BLUE_R = 0.25           # franja azul
+BLUE_R = 0.222          # franja azul: radio de fuera (3 cm de ancho, desde el borde de la boca)
+BAND_Y = 0.03           # lo que entra la franja en el collar (de FACE_Y − BAND_Y a FACE_Y)
 BODY_R = 0.31           # cuerpo de la boca
 AMBER_R = 0.345         # borde ámbar
 PLATE_R, PLATE_Y = 0.085, 0.345   # placa de las flechas: radio y centro (en lo que se ve del collar)
@@ -257,9 +260,12 @@ def build():
     bpy.context.collection.objects.link(root)
     # Cuello hasta la máquina y collar gris de la boca, largo: sus flechas van incrustadas arriba, a ras (César: que no
     # parezcan sobrepuestas). Delante, el borde ámbar y la franja azul alrededor del hueco.
-    finish("port_fluid_body", hex_annulus(MOUTH_R, BODY_R, COLLAR_Y0, FACE_Y - 0.012, PIPE_Z), NEXUS, root, mat, smooth=True, sharp=35.0)
+    # El collar va en dos tramos para que su pared interior no coincida con la de la franja (z-fighting): el de atrás llega
+    # hasta donde empieza la franja y el de delante, que rodea la franja, empieza en su radio de fuera.
+    finish("port_fluid_body", hex_annulus(MOUTH_R, BODY_R, COLLAR_Y0, FACE_Y - BAND_Y, PIPE_Z), FRAME, root, mat, smooth=True, sharp=35.0)
+    finish("port_fluid_body_front", hex_annulus(BLUE_R, BODY_R, FACE_Y - BAND_Y, FACE_Y - 0.012, PIPE_Z), FRAME, root, mat, smooth=True, sharp=35.0)
     finish("port_fluid_amber", hex_annulus(BODY_R - 0.01, AMBER_R, FACE_Y - 0.06, FACE_Y - 0.018, PIPE_Z), AMBER, root, mat, smooth=True, sharp=35.0)
-    finish("port_fluid_blue", hex_annulus(MOUTH_R, BLUE_R, FACE_Y - 0.03, FACE_Y, PIPE_Z), BLUE, root, mat, smooth=True, sharp=35.0)
+    finish("port_fluid_blue", hex_annulus(MOUTH_R, BLUE_R, FACE_Y - BAND_Y, FACE_Y, PIPE_Z), BLUE, root, mat, smooth=True, sharp=35.0)
     finish("port_fluid_hole", tube_y(MOUTH_R + 0.005, COLLAR_Y0 + 0.01, COLLAR_Y0 + 0.02, PIPE_Z), HOLE, root, mat, smooth=False)
     for k in range(6):
         a = math.radians(60 * k + 30)

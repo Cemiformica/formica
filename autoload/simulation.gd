@@ -62,6 +62,8 @@ func _step() -> void:
 		# 2) Máquinas y taladores trabajan (los eléctricos, solo con energía) y las cintas mueven sus ítems.
 		for placed: PlacedBuilding in island.buildings.values():
 			var has_power: bool = placed.data.power >= 0.0 or island.is_powered(placed.id)
+			if placed.data.pump_flow > 0.0 or placed.data.spray_radius > 0:
+				placed.pump_running = has_power   # sin energía, la bomba no da agua ni el aspersor gira (sesión 52)
 			if placed.is_machine():
 				if has_power:
 					_step_machine(placed)

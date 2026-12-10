@@ -300,5 +300,15 @@ BUILDING_PIPE,Tubería,Canonada,Pipe
 BUILDING_PIPE_DESC,Lleva agua entre pozos y máquinas. Se une a las tuberías vecinas y a los puertos de fluidos que la miran.,Porta aigua entre pous i màquines. S'uneix a les canonades veïnes i als ports de fluids que la miren.,Carries water between wells and machines. Joins neighbouring pipes and fluid ports that face it.
 BUILDING_WELL,Pozo,Pou,Well
 BUILDING_WELL_DESC,Saca agua del subsuelo en cualquier sitio. Cada salida con tubería da 8 L/min y gasta 1 de energía.,Treu aigua del subsòl a qualsevol lloc. Cada sortida amb canonada dóna 8 L/min i gasta 1 d'energia.,Draws water from underground anywhere. Each outlet with a pipe gives 8 L/min and uses 1 power.
+BUILDING_SPRINKLER,Aspersor,Aspersor,Sprinkler
+BUILDING_SPRINKLER_DESC,"Saca agua del subsuelo, sin tuberías: solo pide cable. Su chorro gira y humedece las parcelas de la casilla de alrededor (3 × 3) cuando pasa por ellas.","Treu aigua del subsòl, sense canonades: només demana cable. El seu raig gira i humiteja les parcel·les de la casella del voltant (3 × 3) quan hi passa.","Draws water from underground, no pipes: it only needs a cable. Its jet sweeps round and wets the plots in the 3 × 3 around it as it passes over them."
 CATALOG_PUMP_USES,Consume %d de energía y da %d L/min por cada salida con tubería,Consumeix %d d'energia i dóna %d L/min per cada sortida amb canonada,Uses %d power and gives %d L/min per piped outlet
 FLUID_WATER,Agua,Aigua,Water
+WINDOW_PUMP,Bombeo,Bombeig,Pumping
+WINDOW_PUMP_OUTLETS,Salidas conectadas: %d de %d,Sortides connectades: %d de %d,Connected outlets: %d of %d
+WINDOW_PUMP_FLOW,Da %s L/min,Dóna %s L/min,Gives %s L/min
+WINDOW_PUMP_POWER,Gasta %d de energía,Gasta %d d'energia,Uses %d power
+WINDOW_PUMP_NO_OUTLET,Conecta una tubería a un puerto del pozo,Connecta una canonada a un port del pou,Connect a pipe to one of the well's ports
+WINDOW_FLUID_NETWORK,Red de fluidos: da %d L/min · piden %d,Xarxa de fluids: dóna %d L/min · demanen %d,Fluid network: gives %d L/min · needs %d
+WINDOW_FLUID_SHORT,Falta agua: las máquinas irán más lentas,Falta aigua: les màquines aniran més lentes,Not enough water: machines will run slower
+WINDOW_FLUID_MIXED,Hay fluidos distintos en la red,Hi ha fluids diferents a la xarxa,There are different fluids in the network

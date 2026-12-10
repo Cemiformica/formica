@@ -180,6 +180,58 @@ func _ready() -> void:
 	var data_dict: Dictionary = bent.to_data()
 	_check("extremos: la curva se guarda", int(data_dict.get("turn", -1)) == 2)
 
+	# 10) Sin energía no hay agua (sesión 52, César): `Simulation` marca cada bomba según tenga energía o no.
+	_check("bomba sin energía: no da agua pero sigue pidiendo energía", _pump_without_power(well))
+	Simulation.running = false   # aquí mandamos nosotros con advance()
+	WorldState.reset()
+	var live: IslandState = WorldState.get_island(&"fluids_pump_power")
+	var lw: PlacedBuilding = live.place(well, Vector2i(0, 0))
+	live.place(pipe, Vector2i(2, 0), 1)
+	var lg: PlacedBuilding = live.place(generator, Vector2i(6, 3))
+	Simulation.advance(0.1)
+	_check("isla viva: sin cable el pozo no tiene energía ni da agua", not lw.pump_running
+			and is_zero_approx(live.get_fluid_network(lw.id).supply) and lw.pump_outlets == 1)
+	live.add_cable(lg.id, lw.id)
+	Simulation.advance(0.1)
+	_check("isla viva: con cable da 8 L/min", lw.pump_running and is_equal_approx(live.get_fluid_network(lw.id).supply, 8.0))
+	live.get_network(lw.id).trip()
+	Simulation.advance(0.1)
+	_check("isla viva: fusible saltado, no da agua", not lw.pump_running and is_zero_approx(live.get_fluid_network(lw.id).supply))
+	live.get_network(lw.id).reset_fuse()
+	Simulation.advance(0.1)
+	_check("isla viva: fusible rearmado, vuelve a dar 8 L/min", lw.pump_running
+			and is_equal_approx(live.get_fluid_network(lw.id).supply, 8.0))
+	live.remove_cable(lg.id, lw.id)
+	Simulation.advance(0.1)
+	_check("isla viva: sin el cable vuelve a quedarse sin agua", not lw.pump_running
+			and is_zero_approx(live.get_fluid_network(lw.id).supply))
+
+	# 12) Aspersor (sesión 52): solo pide cable y solo gira con energía (misma marca que la bomba).
+	var sprinkler := BuildingData.new()
+	sprinkler.id = &"test_sprinkler"
+	sprinkler.power = -1.0
+	sprinkler.power_connections = 1
+	sprinkler.spray_radius = 1
+	var ls: PlacedBuilding = live.place(sprinkler, Vector2i(10, 0))
+	Simulation.advance(0.1)
+	_check("aspersor sin cable: parado", ls != null and not ls.pump_running)
+	live.add_cable(lg.id, ls.id)
+	Simulation.advance(0.1)
+	_check("aspersor con cable: en marcha", ls.pump_running)
+	live.get_network(ls.id).trip()
+	Simulation.advance(0.1)
+	_check("aspersor con el fusible saltado: parado", not ls.pump_running)
+	live.get_network(ls.id).reset_fuse()
+	live.remove_cable(lg.id, ls.id)
+	Simulation.advance(0.1)
+	_check("aspersor sin el cable: parado otra vez", not ls.pump_running)
+
+	# 13) Alcance del chorro del aspersor (sesión 52, César: caía demasiado lejos): cae justo sobre las casillas de alrededor.
+	_check("aspersor: el chorro cae a la distancia pedida (3 × 3)", _sprinkler_range_ok())
+
+	# 11) Mecanismo de la bomba (sesión 52): las cuatro barras dan vueltas enteras sin estirar la biela.
+	_check("bomba: mecanismo", _pump_linkage_ok())
+
 	if _failures == 0:
 		print("--- Fluidos: TODO OK ---")
 	else:
@@ -192,6 +244,61 @@ func _check(label: String, condition: bool) -> void:
 	else:
 		_failures += 1
 		push_error("FALLO " + label)
+
+
+## Las cuatro barras del pozo con las medidas del modelo (manivela en (0,48; 1,04) y balancín en (0; 1,52)).
+func _pump_linkage_ok() -> bool:
+	var linkage := PumpLinkage.new(Vector2(0.48, 1.04), Vector2(0.0, 1.52))
+	var rest_ok: bool = absf(linkage.beam_angle(0.0)) < 0.0001 and is_equal_approx(linkage.head_height(0.0) - 1.0, PumpLinkage.ROD_REST_LEN) \
+			and absf(linkage.pitman_len - 0.397) < 0.001
+	var max_error: float = 0.0
+	var lowest: float = 0.0
+	var highest: float = -10.0
+	var smooth: bool = true
+	var previous: float = linkage.beam_angle(0.0)
+	for i: int in 721:
+		var crank_angle: float = TAU * i / 720.0
+		var beam_rotation: float = linkage.beam_angle(crank_angle)
+		max_error = maxf(max_error, absf(linkage.pin_at(crank_angle).distance_to(linkage.beam_tip(beam_rotation)) - linkage.pitman_len))
+		lowest = minf(lowest, beam_rotation)
+		highest = maxf(highest, beam_rotation)
+		smooth = smooth and absf(beam_rotation - previous) < 0.05   # sin saltos de una rama a la otra
+		previous = beam_rotation
+	print("      bomba: error de la biela ", String.num_scientific(max_error), ", balancín de ", snappedf(rad_to_deg(lowest), 0.1), "° a ", snappedf(rad_to_deg(highest), 0.1), "°")
+	return rest_ok and max_error < 0.0001 and smooth and lowest > deg_to_rad(-30.0) and highest < deg_to_rad(0.5)
+
+
+## El chorro con las medidas del modelo (boquillas a 0,378 m del eje y 1,457 m de altura, subiendo 28°): se lanza con la
+## velocidad calculada y se deja caer paso a paso; debe tocar el suelo a `LAND_RADIUS` y dentro de las ocho casillas
+## de alrededor (a menos de 1,5 m del eje en línea recta).
+func _sprinkler_range_ok() -> bool:
+	var angle: float = deg_to_rad(28.0)
+	var direction := Vector3(cos(angle), sin(angle), 0.0)
+	var start_radius: float = 0.378
+	var speed: float = SprinklerSpray.launch_speed(1.457, start_radius, direction, SprinklerSpray.LAND_RADIUS)
+	var point := Vector2(start_radius, 1.457)
+	var velocity := Vector2(direction.x, direction.y) * speed
+	var step: float = 0.001
+	var time: float = 0.0
+	while point.y > 0.0 and time < 3.0:
+		velocity.y -= SprinklerSpray.GRAVITY * step
+		point += velocity * step
+		time += step
+	print("      aspersor: sale a ", snappedf(speed, 0.01), " m/s y cae a ", snappedf(point.x, 0.01), " m del eje tras ", snappedf(time, 0.01), " s")
+	return absf(point.x - SprinklerSpray.LAND_RADIUS) < 0.02 and point.x < 1.5 and speed > 1.0 and speed < 3.0
+
+
+## Una bomba con 3 salidas y sin energía: no da agua (ni a su red), pero su consumo sigue contando.
+func _pump_without_power(well_data: BuildingData) -> bool:
+	var pump: PlacedBuilding = PlacedBuilding.new(1, well_data, Vector2i.ZERO)
+	pump.pump_outlets = 3
+	pump.pump_running = false
+	var net := FluidNetwork.new()
+	net.add(pump)
+	var stopped: bool = is_zero_approx(pump.pump_supply()) and is_zero_approx(net.supply) \
+			and is_equal_approx(pump.power_draw(), -3.0)
+	pump.pump_running = true
+	return stopped and is_equal_approx(net.supply, 24.0)
 
 
 ## Puerto de fluidos sencillo para las pruebas.

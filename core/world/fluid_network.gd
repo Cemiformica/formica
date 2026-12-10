@@ -12,8 +12,16 @@ var members: Array[PlacedBuilding] = []
 var fluid: FluidData = null
 ## Hay construcciones de fluidos distintos: la red no vale.
 var mixed: bool = false
-## Litros por minuto que dan las bombas (según sus salidas conectadas).
-var supply: float = 0.0
+## Bombas de la red (para sumar lo que dan en cada consulta).
+var _pumps: Array[PlacedBuilding] = []
+## Litros por minuto que dan ahora las bombas: según sus salidas conectadas y solo las que tienen energía (sesión 52).
+## Se calcula al consultarlo, porque la energía cambia sin que cambien las tuberías (fusible, cable, generador).
+var supply: float:
+	get:
+		var total: float = 0.0
+		for pump: PlacedBuilding in _pumps:
+			total += pump.pump_supply()
+		return total
 ## Litros por minuto que piden las máquinas conectadas.
 var demand: float = 0.0
 ## Litros que caben en los depósitos de la red.
@@ -29,7 +37,8 @@ func add(placed: PlacedBuilding) -> void:
 			fluid = member_fluid
 		elif fluid != member_fluid:
 			mixed = true
-	supply += placed.pump_supply()
+	if placed.data.pump_flow > 0.0:
+		_pumps.append(placed)
 	if placed.data.pump_flow <= 0.0:
 		demand += placed.data.fluid_demand
 	capacity += placed.data.tank_liters

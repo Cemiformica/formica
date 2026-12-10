@@ -7,8 +7,12 @@
 #
 # Para Godot:
 #   - 4 salidas (dos al norte y dos al sur); los puertos (`port_fluid.glb`) los pone Godot, como los de las cintas;
-#   - pump_beam_pivot: el balancín (gira en X alrededor del eje del caballete); pump_crank_pivot: la manivela y su
-#     contrapeso (giran en X); se podrán animar mientras bombea;
+#   - pump_beam_pivot: el balancín (gira alrededor del eje del caballete); pump_crank_pivot: la manivela y su
+#     contrapeso; pump_pitman_pivot: la biela (varilla de largo fijo entre el botón de la manivela y el balancín);
+#     pump_rod_pivot: el vástago que entra en el pozo (sube y baja con la cabeza del balancín, solo crece o encoge a lo
+#     largo); pump_motor_pivot: la polea del motor. Los mueve `BuildingView` mientras bombea (sesión 52): la manivela da
+#     vueltas, el balancín sigue a la biela (cuatro barras exactas) y el resto va con ellos. Las medidas que repite el
+#     código de Godot (PIN_R, BEAM_ARM, ROD_REST_LEN, HEAD_REL) están en las constantes de abajo;
 #   - glass_pane: la mirilla de cristal del cabezal del pozo, con el agua dentro;
 #   - la toma de cable común, en la cara este del motor.
 #
@@ -57,6 +61,14 @@ BEAM_Z = 1.52            # eje del balancín
 BEAM_X0, BEAM_X1 = -0.72, 0.5
 HEAD_X = -0.68           # boca del pozo bajo la cabeza del balancín
 CRANK_X, CRANK_Z, CRANK_R = 0.48, 1.04, 0.26
+# Mecanismo animado (sesión 52). Con el botón a 0,085 m del eje la manivela da vueltas enteras (cuatro barras: manivela de
+# 0,085, biela de ~0,40, balancín de 0,44 y base de 0,68) y el balancín oscila unos 24°. NO subir PIN_R sin comprobarlo.
+PIN_R = 0.085            # distancia del botón de la manivela a su eje
+BEAM_ARM = BEAM_X1 - 0.06   # del eje del balancín a su perno (donde se une la biela)
+HEAD_REL = (HEAD_X, -0.14)  # donde cuelga el vástago de la cabeza, respecto al eje del balancín (x, z)
+ROD_BASE_Z = BODY_Z1 + 0.38  # base del vástago, dentro del cabezal (invisible)
+ROD_REST_LEN = BEAM_Z + HEAD_REL[1] - ROD_BASE_Z   # largo en reposo; Godot lo estira según suba la cabeza
+PITMAN_Y = -0.10         # plano de la biela: entre la rueda de la manivela (y ≤ −0,12) y la chapa del balancín (y ≥ −0,08)
 MOTOR_X = 0.72
 BELT_Y = 0.27              # plano de la correa (por fuera del motor)
 MOTOR_PULLEY_R, CRANK_PULLEY_R = 0.06, 0.13   # radio de la ranura de cada polea
@@ -262,6 +274,29 @@ def tube_3d(p0, p1, r, sides=6, caps=True):
     return bm
 
 
+def lathe(profile, sides=16):
+    # Pieza de revolución alrededor del eje Z: `profile` = [(radio, z)] de abajo arriba, del borde de la base al de la tapa.
+    bm = bmesh.new()
+    rings = []
+    for rad, zz in profile:
+        rings.append([bm.verts.new((rad * math.cos(2 * math.pi * k / sides), rad * math.sin(2 * math.pi * k / sides), zz)) for k in range(sides)])
+    for a, b in zip(rings, rings[1:]):
+        for i in range(sides):
+            j = (i + 1) % sides
+            bm.faces.new((a[i], a[j], b[j], b[i]))
+    bm.faces.new(list(reversed(rings[0])))
+    bm.faces.new(rings[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
+def round_cyl(r, z0, z1, sides=16, b=0.01):
+    # Cilindro de cantos redondeados (un cuarto de círculo de radio `b` en cada borde), sin biseles de bmesh.
+    s45 = math.sqrt(0.5)
+    return lathe([(r - b, z0), (r - b + b * s45, z0 + b - b * s45), (r, z0 + b),
+                  (r, z1 - b), (r - b + b * s45, z1 - b + b * s45), (r - b, z1)], sides)
+
+
 def disc_y(r, y0, y1, cx, cz, sides=16):
     # Cilindro redondo a lo largo de Y (poleas).
     bm = bmesh.new()
@@ -389,20 +424,29 @@ def concrete(root, mat):
 def pump(root, mat):
     # Boca del pozo: cabezal de cobre con mirilla de cristal (el agua dentro) y prensaestopas de latón.
     z = BODY_Z1
-    parts = [("well_casing_flange", prism_z(0.17, z, z + 0.05, 6, 0.0), BRASS_DARK),
-             ("well_casing_low", prism_z(0.11, z + 0.05, z + 0.1, 6, 0.0), COPPER),
-             ("well_water", prism_z(0.085, z + 0.1, z + 0.26, 6, 0.0), WATER),
-             ("glass_pane", prism_z(0.118, z + 0.1, z + 0.3, 6, 0.0), GLASS),
-             ("well_casing_high", prism_z(0.11, z + 0.3, z + 0.4, 6, 0.0), COPPER),
-             ("well_stuffing_box", prism_z(0.08, z + 0.4, z + 0.46, 6, 0.0), BRASS)]
+    # Cabezal (sesión 52, César: «demasiado recto»): cilindros de cantos redondeados en lugar de prismas hexagonales, con dos
+    # collares de latón que sujetan la mirilla de cristal y una tuerca del prensaestopas encima.
+    SIDES = 16
+    parts = [("well_casing_flange", round_cyl(0.17, z, z + 0.05, SIDES, 0.014), BRASS_DARK),
+             ("well_casing_low", round_cyl(0.11, z + 0.05, z + 0.1, SIDES, 0.008), COPPER),
+             ("well_casing_ring_low", round_cyl(0.13, z + 0.075, z + 0.1, SIDES, 0.009), BRASS),
+             ("well_water", lathe([(0.085, z + 0.1), (0.085, z + 0.26), (0.075, z + 0.262)], SIDES), WATER),
+             ("glass_pane", round_cyl(0.118, z + 0.1, z + 0.3, SIDES, 0.012), GLASS),
+             ("well_casing_ring_high", round_cyl(0.13, z + 0.3, z + 0.325, SIDES, 0.009), BRASS),
+             ("well_casing_high", round_cyl(0.11, z + 0.3, z + 0.4, SIDES, 0.01), COPPER),
+             ("well_stuffing_box", round_cyl(0.085, z + 0.4, z + 0.46, SIDES, 0.014), BRASS),
+             ("well_gland_nut", round_cyl(0.058, z + 0.46, z + 0.495, 8, 0.01), BRASS_DARK)]
     for name, bm, color in parts:
         bmesh.ops.translate(bm, vec=(HEAD_X, 0, 0), verts=bm.verts)
         finish(name, bm, color, root, mat, smooth=True, sharp=35.0)
     # Caballete: dos patas en «A» a cada lado (y = ±0,3) hasta el eje del balancín.
     for sy in (-1, 1):
         for sx in (-1, 1):
-            leg = tube_3d((sx * 0.32, sy * 0.3, BODY_Z1 + 0.08), (0.0, sy * 0.3, BEAM_Z - 0.04), 0.055)
-            finish("well_leg_%d_%d" % (sx, sy), leg, NEXUS_DARK, root, mat, smooth=True, sharp=35.0)
+            # Sesión 52 (César: las patas se pixelan): más lados y algo más gruesas, terminan en el eje (no en un punto
+            # intermedio) y un manguito de latón tapa la unión donde se cruzan, sin cantos que parpadeen.
+            leg = tube_3d((sx * 0.32, sy * 0.3, BODY_Z1 + 0.08), (0.0, sy * 0.3, BEAM_Z), 0.06, sides=12)
+            finish("well_leg_%d_%d" % (sx, sy), leg, NEXUS, root, mat, smooth=True, sharp=35.0)
+        finish("well_leg_sleeve_%d" % sy, tube_y(0.075, sy * 0.3 - 0.07, sy * 0.3 + 0.07, BEAM_Z), BRASS_DARK, root, mat, smooth=True, sharp=35.0)
         finish("well_leg_foot_%d" % sy, box(0, sy * 0.3, BODY_Z1 + 0.045, 0.82, 0.16, 0.09), NEXUS_DEEP, root, mat, bevel=0.01, smooth=True, sharp=50.0)
     finish("well_beam_axle", tube_y(0.045, -0.36, 0.36, BEAM_Z), BRASS, root, mat, smooth=True, sharp=35.0)
     # Balancín (bajo su pivote, en el eje): viga de dos chapas, cabeza de latón sobre la boca y el vástago que baja.
@@ -412,28 +456,35 @@ def pump(root, mat):
     finish("pump_beam_head", box(HEAD_X, 0.0, -0.14, 0.12, 0.16, 0.34), BRASS, beam, mat, bevel=0.03, smooth=True, sharp=50.0)
     for sy in (-1, 1):
         finish("pump_beam_head_rim_%d" % sy, box(HEAD_X, sy * 0.085, -0.14, 0.13, 0.012, 0.35), BRASS_DARK, beam, mat, smooth=False)
-    rod = prism_z(0.018, BODY_Z1 + 0.46 - BEAM_Z, -0.3, 6, 0.0)
-    bmesh.ops.translate(rod, vec=(HEAD_X, 0, 0), verts=rod.verts)
-    finish("pump_rod", rod, COPPER, beam, mat, smooth=True, sharp=35.0)
+    # Vástago (sesión 52): aparte del balancín, para que suba y baje en vertical (el balancín gira, el vástago no).
+    rod_pivot = empty("pump_rod_pivot", root, (HEAD_X, 0.0, ROD_BASE_Z))
+    finish("pump_rod", prism_z(0.018, 0.0, ROD_REST_LEN, 10, 0.0), COPPER, rod_pivot, mat, smooth=True, sharp=35.0)
     finish("pump_beam_pin", tube_y(0.035, -0.12, 0.12, 0.0, BEAM_X1 - 0.06), BRASS, beam, mat, smooth=True, sharp=35.0)
     # Manivela con contrapeso (bajo su pivote) en un poste; polea en el otro extremo de su eje.
     finish("well_crank_post", box(CRANK_X, -0.24, (BODY_Z1 + CRANK_Z) / 2, 0.1, 0.08, CRANK_Z - BODY_Z1), NEXUS_DARK, root, mat, bevel=0.012, smooth=True, sharp=50.0)
     crank = empty("pump_crank_pivot", root, (CRANK_X, 0.0, CRANK_Z))
     finish("pump_crank_wheel", hex_annulus(CRANK_R * 0.72, CRANK_R, -0.17, -0.12, 0.0), BRASS, crank, mat, smooth=True, sharp=35.0)
     finish("pump_crank_spoke", box(0, -0.145, 0, CRANK_R * 1.5, 0.03, 0.05), BRASS_DARK, crank, mat, smooth=False)
-    finish("pump_crank_weight", box(0, -0.145, -CRANK_R * 0.55, CRANK_R * 0.9, 0.08, CRANK_R * 0.45), NEXUS_DEEP, crank, mat, bevel=0.02, smooth=True, sharp=50.0)
-    finish("pump_crank_axle", tube_y(0.03, -0.29, BELT_Y + 0.04, 0.0), BRASS, crank, mat, smooth=True, sharp=35.0)
-    finish("pump_crank_hub", tube_y(0.06, -0.2, -0.09, 0.0), BRASS_DARK, crank, mat, smooth=True, sharp=35.0)
+    finish("pump_crank_weight", box(0, -0.15, -CRANK_R * 0.55, CRANK_R * 0.9, 0.05, CRANK_R * 0.45), NEXUS_DEEP, crank, mat, bevel=0.012, smooth=True, sharp=50.0)   # fino: la biela pasa por delante
+    finish("pump_crank_axle", tube_y(0.03, -0.29, BELT_Y + 0.03, 0.0), BRASS, crank, mat, smooth=True, sharp=35.0)   # acaba DENTRO del buje (su cara está en BELT_Y + 0,04): coplanares parpadeaban (sesión 52)
+    finish("pump_crank_hub", tube_y(0.06, -0.2, -0.125, 0.0), BRASS_DARK, crank, mat, smooth=True, sharp=35.0)
     pulley("pump_crank_pulley", crank, mat, 0.0, 0.0, CRANK_PULLEY_R, BELT_Y, COPPER)
-    # Biela: del botón de la manivela al extremo del balancín (en reposo).
-    finish("pump_crank_pin", tube_y(0.03, -0.2, -0.12, CRANK_R * 0.6), BRASS, crank, mat, smooth=True, sharp=35.0)
-    finish("pump_pitman", tube_3d((CRANK_X, -0.16, CRANK_Z + CRANK_R * 0.6), (BEAM_X1 - 0.06, -0.16, BEAM_Z), 0.035), NEXUS, root, mat, smooth=True, sharp=35.0)
+    # Botón de la manivela y biela (sesión 52): la biela es una varilla de largo fijo con su propio pivote, que Godot pone en el
+    # botón y gira hacia el perno del balancín. Aquí se deja en reposo (botón arriba, balancín en su extremo).
+    finish("pump_crank_pin", tube_y(0.025, -0.17, PITMAN_Y + 0.02, PIN_R), BRASS, crank, mat, smooth=True, sharp=35.0)
+    pin_rest = Vector((CRANK_X, PITMAN_Y, CRANK_Z + PIN_R))
+    beam_rest = Vector((BEAM_ARM, PITMAN_Y, BEAM_Z))
+    pitman_len = (beam_rest - pin_rest).length
+    pitman = empty("pump_pitman_pivot", root, pin_rest)
+    pitman.rotation_euler = (0.0, -math.atan2(beam_rest.z - pin_rest.z, beam_rest.x - pin_rest.x), 0.0)
+    finish("pump_pitman", tube_3d((0.0, 0.0, 0.0), (pitman_len, 0.0, 0.0), 0.02), NEXUS, pitman, mat, smooth=True, sharp=35.0)
     # Motor eléctrico, su polea por fuera (y = 0,24) y la correa hasta la polea de la manivela.
     motor_z = BODY_Z1 + 0.16
     finish("well_motor", box(MOTOR_X, 0.06, motor_z, 0.26, 0.34, 0.3), NEXUS, root, mat, bevel=0.03, smooth=True, sharp=50.0)
     for k in range(3):
         finish("well_motor_fin_%d" % k, box(MOTOR_X, -0.04 + 0.1 * k, motor_z + 0.155, 0.22, 0.02, 0.03), NEXUS_DARK, root, mat, smooth=False)
-    pulley("well_motor_pulley", root, mat, MOTOR_X, motor_z, MOTOR_PULLEY_R, BELT_Y, COPPER)
+    motor_pivot = empty("pump_motor_pivot", root, (MOTOR_X, 0.0, motor_z))   # la polea del motor gira (sesión 52)
+    pulley("pump_motor_pulley", motor_pivot, mat, 0.0, 0.0, MOTOR_PULLEY_R, BELT_Y, COPPER)
     # Correa cerrada que rodea las dos poleas, metida en sus ranuras.
     finish("well_belt", belt_loop((MOTOR_X, motor_z), MOTOR_PULLEY_R, (CRANK_X, CRANK_Z), CRANK_PULLEY_R, BELT_Y), HOLE, root, mat, smooth=True, sharp=50.0)
     cable_socket.add_socket(finish, root, mat, (MOTOR_X + 0.13, 0.06, motor_z), (1.0, 0.0, 0.0))

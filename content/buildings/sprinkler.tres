@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="BuildingData" format=3]
+
+[ext_resource type="Script" path="res://core/content/building_data.gd" id="1_building"]
+[ext_resource type="Script" path="res://core/content/item_data.gd" id="2_itemscript"]
+[ext_resource type="Resource" path="res://content/items/plank.tres" id="3_plank"]
+[ext_resource type="Resource" path="res://content/items/copper_ingot.tres" id="4_copper"]
+[ext_resource type="Resource" path="res://content/items/copper_coil.tres" id="5_coil"]
+[ext_resource type="PackedScene" path="res://assets/models/buildings/sprinkler.glb" id="9_model"]
+
+[resource]
+script = ExtResource("1_building")
+id = &"sprinkler"
+footstep_surface = &"metal"
+name_key = "BUILDING_SPRINKLER"
+scene = ExtResource("9_model")
+category = &"fluids"
+size = Vector2i(1, 1)
+height = 1
+cost = Dictionary[ExtResource("2_itemscript"), int]({
+ExtResource("3_plank"): 2,
+ExtResource("4_copper"): 3,
+ExtResource("5_coil"): 1
+})
+power = -1.0
+power_connections = 1
+spray_radius = 1

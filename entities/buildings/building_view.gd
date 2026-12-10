@@ -96,6 +96,12 @@ const SPLASH_COLOR: Color = Color(0.78, 0.92, 1.0)
 # Banco de trabajo (D-095): la manivela y el carrete giran mientras fabrica, la bobina crece con el
 # progreso y el flexo del Nexo se enciende (bombilla y un foco cálido de verdad, sin sombras: es barato).
 const CRANK_SPIN: float = 5.0
+## Bomba de balancín del pozo (sesión 52): radianes/s de la manivela a pleno ritmo (un cabeceo cada ~2,6 s), la velocidad
+## mínima con una sola salida (de 0 a 1; con todas conectadas, a pleno) y lo que tarda en arrancar y en pararse (por segundo).
+const PUMP_SPIN: float = 2.4
+const PUMP_MIN_SPEED: float = 0.55
+const PUMP_START: float = 0.8
+const PUMP_STOP: float = 0.5
 const SPOOL_SPIN: float = 7.0
 const COIL_MIN_SCALE: float = 0.47 ## grosor del hilo con el carrete vacío (el núcleo de madera se ve)
 const LAMP_COLOR: Color = Color(1.0, 0.8, 0.52)
@@ -304,6 +310,19 @@ var _wheel_sign: float = 1.0
 var _splash_local: Vector3 = Vector3.ZERO
 var _splash_timer: float = 0.0
 var _crank: Node3D = null
+## Solo el pozo (sesión 52): piezas que mueve el mecanismo y sus cuatro barras (`PumpLinkage`).
+var _pump_beam: Node3D = null
+var _pump_crank: Node3D = null
+var _pump_pitman: Node3D = null
+var _pump_rod: Node3D = null
+var _pump_motor: Node3D = null
+var _pump_linkage: PumpLinkage = null
+var _pump_pitman_z: float = 0.0
+var _pump_rod_base: float = 0.0
+var _pump_speed: float = 0.0   ## 0 = parada, 1 = a pleno
+var _pump_angle: float = 0.0
+var _pump_motor_angle: float = 0.0
+var _spray: SprinklerSpray = null   ## aspersor (sesión 52): cabezal que gira y chorro de gotas
 var _spool: Node3D = null
 var _coil_fill: Node3D = null
 var _lamp_material: StandardMaterial3D = null
@@ -687,6 +706,10 @@ func _process(delta: float) -> void:
 		_update_machine_visuals(delta)
 	if _wheel != null:
 		_update_water_wheel(delta)
+	if _pump_beam != null:
+		_update_pump(delta)
+	if _spray != null:
+		_spray.running = placed.pump_running
 	if placed.is_storage():
 		_update_storage_visuals()
 
@@ -1357,7 +1380,66 @@ func _setup_machine_visuals(model: Node3D) -> void:
 		_store_bundles.append(_make_store_bundle(log_node, _fiber_item()))
 		_store_rushes.append(_make_store_bundle(log_node, _rush_item()))
 		log_index += 1
+	_setup_pump(model)
+	_setup_sprinkler(model)
 	_setup_workbench(model)
+
+## Aspersor (sesión 52): si el modelo trae el cabezal y la boquilla, crea el chorro. Gira solo con energía.
+func _setup_sprinkler(model: Node3D) -> void:
+	if placed.data.spray_radius <= 0:
+		return
+	var head := model.find_child("sprinkler_head_pivot", true, false) as Node3D
+	var nozzles: Array[Node3D] = []
+	for nozzle_name: String in ["sprinkler_nozzle", "sprinkler_nozzle_b"]:
+		var nozzle := model.find_child(nozzle_name, true, false) as Node3D
+		if nozzle != null:
+			nozzles.append(nozzle)
+	if head == null or nozzles.is_empty():
+		return
+	_spray = SprinklerSpray.new()
+	add_child(_spray)
+	_spray.setup(head, nozzles, model.find_child("sprinkler_rotor_pivot", true, false) as Node3D)
+
+
+## Pozo (sesión 52): busca las piezas del mecanismo. Si el modelo no las trae todas, no se anima.
+func _setup_pump(model: Node3D) -> void:
+	_pump_beam = model.find_child("pump_beam_pivot", true, false) as Node3D
+	_pump_crank = model.find_child("pump_crank_pivot", true, false) as Node3D
+	_pump_pitman = model.find_child("pump_pitman_pivot", true, false) as Node3D
+	_pump_rod = model.find_child("pump_rod_pivot", true, false) as Node3D
+	_pump_motor = model.find_child("pump_motor_pivot", true, false) as Node3D
+	if _pump_beam == null or _pump_crank == null or _pump_pitman == null or _pump_rod == null:
+		_pump_beam = null
+		return
+	_pump_linkage = PumpLinkage.new(Vector2(_pump_crank.position.x, _pump_crank.position.y),
+			Vector2(_pump_beam.position.x, _pump_beam.position.y))
+	_pump_pitman_z = _pump_pitman.position.z
+	_pump_rod_base = _pump_rod.position.y
+
+
+## Pozo (sesión 52, César): el mecanismo se mueve solo con energía y con alguna salida conectada. Arranca y se para
+## poco a poco; con más salidas conectadas (más caudal y más consumo) va más deprisa. La manivela gira, el balancín sigue a
+## la biela (cuatro barras exactas), el vástago sube y baja con la cabeza y la polea del motor gira con la correa.
+func _update_pump(delta: float) -> void:
+	var target: float = 0.0
+	if placed.pump_running and placed.pump_outlets > 0:
+		target = lerpf(PUMP_MIN_SPEED, 1.0, float(placed.pump_outlets) / maxf(placed.data.fluid_ports.size(), 1.0))
+	var rate: float = PUMP_START if target > _pump_speed else PUMP_STOP
+	_pump_speed = move_toward(_pump_speed, target, rate * delta)
+	if _pump_speed <= 0.0:
+		return   # parada: se queda como esté
+	var step: float = PUMP_SPIN * _pump_speed * delta
+	_pump_angle = fmod(_pump_angle + step, TAU)
+	_pump_motor_angle = fmod(_pump_motor_angle + step * PumpLinkage.MOTOR_RATIO, TAU)
+	var beam_rotation: float = _pump_linkage.beam_angle(_pump_angle)
+	var pin: Vector2 = _pump_linkage.pin_at(_pump_angle)
+	_pump_crank.rotation.z = _pump_angle
+	_pump_beam.rotation.z = beam_rotation
+	_pump_pitman.position = Vector3(pin.x, pin.y, _pump_pitman_z)
+	_pump_pitman.rotation = Vector3(0.0, 0.0, (_pump_linkage.beam_tip(beam_rotation) - pin).angle())
+	_pump_rod.scale.y = (_pump_linkage.head_height(beam_rotation) - _pump_rod_base) / PumpLinkage.ROD_REST_LEN
+	if _pump_motor != null:
+		_pump_motor.rotation.z = _pump_motor_angle
 
 
 ## Banco de trabajo: manivela, carrete, bobina que crece y flexo con luz propia (todo opcional).

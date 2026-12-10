@@ -86,6 +86,10 @@ var fuse_tripped: bool = false
 ## Solo bombas (sesión 51): salidas de tubería conectadas ahora. Las pone `IslandState` al rehacer las redes de
 ## fluidos; no se guarda (sale de las tuberías).
 var pump_outlets: int = 0
+## Solo bombas (sesión 52, César: «el pozo sin energía no da agua»): ¿tiene energía ahora? `Simulation` lo pone en cada
+## paso; sin energía (sin cable, sin generador, sobrecarga o fusible saltado) la bomba no da agua. No se guarda. Vale
+## `true` hasta el primer paso de la simulación.
+var pump_running: bool = true
 ## Con puertos de fluidos (sesión 51): cuáles tienen tubería o puerto delante, en el orden de `data.fluid_ports`. Lo pone
 ## `IslandState` con las redes de fluidos; no se guarda. La vista quita el tapón de los que están conectados.
 var fluid_links: Array[bool] = []
@@ -181,9 +185,9 @@ func has_pipe_end(side: int) -> bool:
 	return (pipe_ends() & (1 << side)) != 0
 
 
-## Litros por minuto que da ahora una bomba (0 si no lo es o no tiene tuberías conectadas).
+## Litros por minuto que da ahora una bomba (0 si no lo es, no tiene tuberías conectadas o no tiene energía).
 func pump_supply() -> float:
-	return data.pump_flow * pump_outlets if data.pump_flow > 0.0 else 0.0
+	return data.pump_flow * pump_outlets if data.pump_flow > 0.0 and pump_running else 0.0
 
 
 ## Las recetas que se pueden elegir: `data.recipes` o, si no hay lista, solo la de `data.recipe` (sesión 47).
