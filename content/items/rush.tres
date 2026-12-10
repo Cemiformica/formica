@@ -9,3 +9,4 @@ id = &"rush"
 name_key = "ITEM_RUSH"
 icon = ExtResource("2_icon")
 color = Color(0.32, 0.6, 0.24, 1)
+source_key = "SOURCE_RUSH"

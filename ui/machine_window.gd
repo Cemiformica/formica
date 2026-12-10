@@ -8,6 +8,8 @@ extends CanvasLayer
 ## - Máquina (horno, carbonera…): entrada, progreso por celdas, salida y la receta con iconos.
 ## - Máquinas, extractores y taladores: lo que piden y dan por minuto (sesión 25, César, `UiRateRow`).
 ## - Extractor y talador: progreso y lo que guardan. El talador elige qué cosecha, madera o fibra (sesión 32).
+## - Sesión 48 (César): la receta (o lo que cosecha el talador) se elige con un selector compacto (`UiOptionPicker`) y la
+##   ventana tiene un tamaño fijo: al abrirla se mide con cada receta y se queda con el mayor, así no cambia al elegir.
 ## - Almacén (arcón, caja logística): su contenido.
 ## - Generador y poste: la red y, en los generadores, el botón para rearmar el fusible.
 ## Se maneja con clics, como el inventario. Mayús + clic manda lo del jugador a la entrada (o al almacén).
@@ -16,9 +18,11 @@ extends CanvasLayer
 const LEFT_WIDTH: float = 340.0
 const INFO_WIDTH: float = 360.0   # si el ritmo del horno (dos entradas y dos salidas) no cabe, la columna se ensancha sola
 const RECIPE_ICON: Vector2 = Vector2(28, 28)
-## Talador (sesión 45, César: la ventana cambiaba de tamaño al cambiar de madera a fibra): altura que se reserva para el
-## estado, que sale (p. ej. «espera a que salga lo anterior») solo tras cambiar lo que cosecha.
-const HARVEST_STATUS_HEIGHT: float = 78.0
+## Talador y máquinas con varias recetas (sesión 45; sesión 48, todas las que se configuran): altura que se reserva para
+## el estado, que sale (p. ej. «espera a que salga lo anterior») solo tras cambiar lo que hacen.
+const STATUS_RESERVED_HEIGHT: float = 78.0
+## Lo que puede cosechar el talador, en el orden del selector.
+const HARVEST_TARGETS: Array[StringName] = [PlacedBuilding.HARVEST_WOOD, PlacedBuilding.HARVEST_FIBER, PlacedBuilding.HARVEST_RUSH]
 
 var _window: UiWindow
 var _input_box: VBoxContainer
@@ -31,10 +35,9 @@ var _output_box: VBoxContainer
 var _output_grid: InventoryGrid
 var _recipe_box: VBoxContainer
 var _recipe_row: HBoxContainer
-## Máquinas con varias recetas (sesión 47, trituradora): una pestaña por receta, con el icono de lo que sale. Solo se ven
-## si la máquina tiene más de una.
-var _recipe_tabs_row: HBoxContainer
-var _recipe_tabs: Dictionary[RecipeData, UiTabButton] = {}
+## Máquinas con varias recetas (sesión 47; selector desde la 48): solo se ve si la máquina tiene más de una.
+var _recipe_picker: UiOptionPicker
+var _recipe_options: Array[RecipeData] = []
 var _rates_box: VBoxContainer
 var _rates_row: UiRateRow
 ## Talador sin nada que producir (p. ej. esparto sin matas a su alcance): «0/min» con el icono de lo que cosecha, para que
@@ -47,9 +50,9 @@ var _status_row: HBoxContainer
 var _status_hex: UiHex
 var _status: Label
 var _fuse_button: Button
-## Talador (sesión 32): qué cosecha. Una pestaña por cosa (madera, fibra), con su icono.
+## Talador (sesión 32): qué cosecha (madera, esparto o juncos), con un selector desde la sesión 48.
 var _harvest_box: VBoxContainer
-var _harvest_tabs: Dictionary[StringName, UiTabButton] = {}
+var _harvest_picker: UiOptionPicker
 ## Columna de la información y su separador (se ocultan si no hay nada que enseñar).
 var _info: VBoxContainer
 var _info_separator: VSeparator
@@ -110,29 +113,23 @@ func _ready() -> void:
 	_harvest_box = VBoxContainer.new()
 	_harvest_box.add_theme_constant_override("separation", 8)
 	_harvest_box.add_child(UiSection.new(tr("WINDOW_HARVEST")))
-	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", 6)
-	tabs.alignment = BoxContainer.ALIGNMENT_CENTER
-	_harvest_box.add_child(tabs)
-	for target: StringName in [PlacedBuilding.HARVEST_WOOD, PlacedBuilding.HARVEST_FIBER, PlacedBuilding.HARVEST_RUSH]:
+	_harvest_picker = UiOptionPicker.new(INFO_WIDTH)
+	var harvest_options: Array[Dictionary] = []
+	for target: StringName in HARVEST_TARGETS:
 		var item: ItemData = Content.find_item(target)
-		var tab := UiTabButton.new(tr(item.name_key) if item != null else String(target))
-		if item != null:
-			tab.icon = item.icon
-			tab.expand_icon = false
-			tab.add_theme_constant_override("icon_max_width", 22)
-		tab.pressed.connect(_on_harvest_target.bind(target))
-		tabs.add_child(tab)
-		_harvest_tabs[target] = tab
+		harvest_options.append({"text": tr(item.name_key) if item != null else String(target),
+				"icon": item.icon if item != null else null})
+	_harvest_picker.set_options(harvest_options)
+	_harvest_picker.chosen.connect(func(index: int) -> void: _on_harvest_target(HARVEST_TARGETS[index]))
+	_harvest_box.add_child(_harvest_picker)
 	_info.add_child(_harvest_box)
 	# Receta
 	_recipe_box = VBoxContainer.new()
 	_recipe_box.add_theme_constant_override("separation", 8)
 	_recipe_box.add_child(UiSection.new(tr("WINDOW_RECIPE")))
-	_recipe_tabs_row = HBoxContainer.new()
-	_recipe_tabs_row.add_theme_constant_override("separation", 6)
-	_recipe_tabs_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	_recipe_box.add_child(_recipe_tabs_row)
+	_recipe_picker = UiOptionPicker.new(INFO_WIDTH)
+	_recipe_picker.chosen.connect(func(index: int) -> void: _on_recipe_chosen(_recipe_options[index]))
+	_recipe_box.add_child(_recipe_picker)
 	_recipe_row = HBoxContainer.new()
 	_recipe_row.add_theme_constant_override("separation", 4)
 	_recipe_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -213,11 +210,12 @@ func open_for(view: BuildingView) -> void:
 	_progress_box.visible = placed.is_machine() or placed.is_extractor() or placed.is_harvester()
 	_harvest_box.visible = placed.is_harvester()
 	_fuse_button.visible = placed.data.power > 0.0
-	_build_recipe_tabs(placed)
+	_build_recipe_picker(placed)
 	_build_recipe(placed.recipe if placed.is_machine() else null)
 	_refresh()
 	WindowManager.open(_window)
 	view.set_window_open(true)
+	_fit_window(placed)
 	# Mayús + clic desde el inventario del jugador va a la entrada (o al almacén).
 	if has_input:
 		WindowManager.other_inventory = placed.input
@@ -225,34 +223,67 @@ func open_for(view: BuildingView) -> void:
 		WindowManager.other_inventory = placed.output
 
 
-## Pestañas de las recetas de una máquina que tiene varias (sesión 47). Con una sola, no sale ninguna.
-func _build_recipe_tabs(placed: PlacedBuilding) -> void:
-	for child: Node in _recipe_tabs_row.get_children():
-		child.queue_free()
-	_recipe_tabs.clear()
-	_recipe_tabs_row.visible = false
-	if not placed.is_machine():
+## Selector de las recetas de una máquina que tiene varias (sesión 47; selector desde la 48). Con una sola, no sale.
+## Cada receta con su nombre propio (`name_key`) o el de lo que da, y su icono propio o el de lo que da.
+func _build_recipe_picker(placed: PlacedBuilding) -> void:
+	_recipe_options.clear()
+	_recipe_picker.visible = false
+	if not placed.is_machine() or placed.selectable_recipes().size() <= 1:
 		return
-	var options: Array[RecipeData] = placed.selectable_recipes()
-	if options.size() <= 1:
-		return
-	_recipe_tabs_row.visible = true
-	for option: RecipeData in options:
+	_recipe_options = placed.selectable_recipes().duplicate()
+	var options: Array[Dictionary] = []
+	for option: RecipeData in _recipe_options:
 		var product: ItemData = option.outputs.keys()[0] if not option.outputs.is_empty() else null
-		var title: String = tr(option.name_key) if option.name_key != "" else (tr(product.name_key) if product != null else String(option.id))
-		var tab := UiTabButton.new(title)
-		if product != null:
-			tab.icon = product.icon
-			tab.expand_icon = false
-			tab.add_theme_constant_override("icon_max_width", 22)
-		tab.pressed.connect(_on_recipe_chosen.bind(option))
-		_recipe_tabs_row.add_child(tab)
-		_recipe_tabs[option] = tab
+		var title: String = String(option.id)
+		if option.name_key != "":
+			title = tr(option.name_key)
+		elif product != null:
+			title = tr(product.name_key)
+		var icon: Texture2D = option.icon
+		if icon == null and product != null:
+			icon = product.icon
+		options.append({"text": title, "icon": icon})
+	_recipe_picker.set_options(options)
+	_recipe_picker.visible = true
+
+
+## Tamaño fijo (sesión 48, César: «todas las ventanas de máquinas deben ser fijas y no cambiar de tamaño al cambiar su
+## configuración»). Con la ventana ya abierta, se enseña un momento con cada receta (o cada cosa que cosecha el talador),
+## se mide y la ventana se queda con el tamaño mayor. Todo pasa en el mismo fotograma, sin que se vea, y no cambia nada
+## de la máquina: la receta o lo cosechado se devuelven a lo que eran.
+## Las columnas también se fijan (César: al pasar a una receta más corta, la columna central encogía y la mochila se
+## ensanchaba): la central se queda con el ancho de la receta más ancha.
+func _fit_window(placed: PlacedBuilding) -> void:
+	_info.custom_minimum_size.x = INFO_WIDTH
+	var biggest: Vector2 = _window.get_combined_minimum_size()
+	var info_width: float = _info.get_combined_minimum_size().x
+	if placed.is_machine() and _recipe_options.size() > 1:
+		var kept: RecipeData = placed.recipe
+		for option: RecipeData in _recipe_options:
+			placed.recipe = option   # solo para medir: no pasa por `set_recipe`, que reiniciaría el progreso
+			_build_recipe(option)
+			_refresh()
+			biggest = biggest.max(_window.get_combined_minimum_size())
+			info_width = maxf(info_width, _info.get_combined_minimum_size().x)
+		placed.recipe = kept
+		_build_recipe(kept)
+	elif placed.is_harvester():
+		var kept_target: StringName = placed.harvest_target
+		for target: StringName in HARVEST_TARGETS:
+			placed.harvest_target = target
+			_refresh()
+			biggest = biggest.max(_window.get_combined_minimum_size())
+			info_width = maxf(info_width, _info.get_combined_minimum_size().x)
+		placed.harvest_target = kept_target
+	_refresh()
+	_info.custom_minimum_size.x = info_width
+	_window.custom_minimum_size = biggest.max(_window.get_combined_minimum_size())
 
 
 ## «2 [mineral] + 1 [carbón] → 1 [lingote] + 1 [escoria]» con los iconos de los ítems.
 func _build_recipe(recipe: RecipeData) -> void:
 	for child: Node in _recipe_row.get_children():
+		_recipe_row.remove_child(child)   # fuera ya, para que `_fit_window` mida sin lo de antes (sesión 48)
 		child.queue_free()
 	_recipe_box.visible = recipe != null
 	if recipe == null:
@@ -346,12 +377,12 @@ func _refresh() -> void:
 			lines.append(tr("POWER_NO_POWER"))
 			ok = false
 	_status.text = "\n".join(lines)
-	if placed.is_harvester():
-		# Talador: el hueco del estado está siempre reservado (invisible si no hay nada que decir), así la ventana no
-		# cambia de tamaño al cambiar de madera a fibra.
+	if placed.is_harvester() or _recipe_options.size() > 1:
+		# Talador y máquinas con varias recetas: el hueco del estado está siempre reservado (invisible si no hay nada que
+		# decir), así la ventana no cambia de tamaño al cambiar lo que hacen.
 		_status_box.visible = true
 		_status_box.modulate.a = 1.0 if not lines.is_empty() else 0.0
-		_status_box.custom_minimum_size.y = HARVEST_STATUS_HEIGHT
+		_status_box.custom_minimum_size.y = STATUS_RESERVED_HEIGHT
 	else:
 		_status_box.visible = not lines.is_empty()
 		_status_box.modulate.a = 1.0
@@ -361,11 +392,9 @@ func _refresh() -> void:
 	_status_hex.color = color
 	_status_hex.queue_redraw()
 	if placed.is_harvester():
-		for target: StringName in _harvest_tabs:
-			_harvest_tabs[target].set_active(placed.harvest_target == target)
-	if placed.is_machine():
-		for option: RecipeData in _recipe_tabs:
-			_recipe_tabs[option].set_active(placed.recipe == option)
+		_harvest_picker.set_current(HARVEST_TARGETS.find(placed.harvest_target))
+	if placed.is_machine() and _recipe_options.size() > 1:
+		_recipe_picker.set_current(_recipe_options.find(placed.recipe))
 	var has_info: bool = _harvest_box.visible or _recipe_box.visible or _rates_box.visible or _status_box.visible \
 			or _fuse_button.visible
 	_info.visible = has_info

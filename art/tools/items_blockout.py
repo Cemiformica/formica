@@ -4,7 +4,8 @@
 # En la escena van en fila, separados ITEM_SPACING, solo para verlos; las fotos y la exportación los
 # llevan al origen uno a uno.
 #
-# Uso: con art/props/items.blend abierto, Editor de texto → abrir → Alt+P. Borra y rehace todos los ítems.
+# Uso: con art/props/items.blend abierto, Editor de texto → abrir → Alt+P. Borra y rehace todos los ítems (o solo
+# los de la lista ONLY, si se ejecuta con exec(src, {"ONLY": ["crushed_slag"]}), sesión 48).
 # Dónde tocar: la lista ITEMS (qué ítems y en qué orden) y la función de cada uno.
 
 import bpy
@@ -47,10 +48,18 @@ DATE, DATE_DARK, DATE_STALK = (12, 2), (12, 3), (13, 4)      # quitina lacada: p
 DATE_PIT, DATE_PIT_GROOVE, PALM_LEAF = (4, 6), (4, 7), (15, 2)
 # Sesión 46: brea (pez de pino): negro pardo muy pulido, de la quitina lacada de la fila 12; agujas de pino pegadas.
 TAR = (12, 7)
+# Sesión 48: escoria triturada (vidrio oscuro verdoso pulido, mitad derecha de la fila 15, entre los trozos de siempre de
+# la escoria) y carbón triturado (polvo pardo negro mate de la fila 11; los granos con brillo usan CHARCOAL_LIGHT).
+SLAG_GLASS, SLAG_GLASS_DEEP = (15, 14), (15, 15)
+CHARCOAL_MATTE = (5, 15)                                 # negro mate (mitad derecha de la fila 5)
+CHARCOAL_BLACK, CHARCOAL_BLACK_LIGHT = (8, 15), (8, 14)  # los negros más hondos (hierro forjado mate, fila 8; sesión 48, César: «más negro»)
+SLAG_SLATE, SLAG_DEEP = (8, 11), (8, 12)                 # pizarra oscura mate (fila 8, mitad derecha)
+SOIL, SOIL_DARK, SOIL_LIGHT = (11, 5), (11, 6), (11, 4)   # tierra del abono (sesión 48)
+SLAG_BROWN = (11, 13)                                    # pardo muy oscuro (madera curtida), solo para variar
 
 ITEMS = ["wood", "stone", "acorn", "copper_ore", "charcoal", "copper_ingot", "slag", "copper_coil",
         "iron_ingot", "solar_cell", "gravel", "pine_cone", "timber", "stone_tile", "fiber", "rope", "esparto_seed", "plank", "rush", "rush_cutting", "fabric",
-        "resin", "date", "date_seed", "tar"]   # al final: los de antes conservan su semilla (17 + posición)
+        "resin", "date", "date_seed", "tar", "crushed_slag", "crushed_charcoal", "fertilizer"]   # al final: los de antes conservan su semilla (17 + posición)
 
 
 def swatch_uv(row: int, col: int) -> Vector:
@@ -745,8 +754,130 @@ def date_seed(root, mat, rng):
         finish("date_seed_leaf_%d" % k, leaf, PALM_LEAF, root, mat)
 
 
-def clear_previous():
-    for item_id in ITEMS:
+def _shard(center, size, rng, y_range=(0.5, 0.8), z_range=(0.3, 0.5)):
+    # Esquirla angulosa (sesión 48): un icosaedro de 20 triángulos estirado, aplastado y girado al azar, como un trozo de
+    # roca recién partida. Con el sombreado a 30° se queda con las aristas vivas.
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=1, radius=size)
+    for v in bm.verts:
+        v.co.x *= rng.uniform(0.85, 1.25)
+        v.co.y *= rng.uniform(*y_range)
+        v.co.z *= rng.uniform(*z_range)
+        v.co *= 1.0 + rng.uniform(-0.12, 0.12)
+    turn = (Matrix.Rotation(rng.uniform(0.0, math.tau), 3, "Z") @ Matrix.Rotation(rng.uniform(-0.5, 0.5), 3, "X")
+            @ Matrix.Rotation(rng.uniform(-0.5, 0.5), 3, "Y"))
+    bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=turn)
+    bmesh.ops.translate(bm, vec=Vector(center), verts=bm.verts)
+    return bm
+
+
+def _pile(rng, count, radius, height, base_z=-0.015):
+    # Puntos para un montón hecho solo de trozos (sesión 48, César: con una bola de base parecía «un bollo de pan con
+    # pepitas»). Rellena el volumen de un cono bajo: los primeros puntos van abajo y por fuera (la falda) y los últimos
+    # arriba y hacia el centro, así los trozos se apilan y no queda hueco por el que se vea el fondo.
+    points = []
+    for k in range(count):
+        t = k / max(count - 1, 1)
+        r = radius * (1.0 - 0.85 * t) * rng.uniform(0.55, 1.0) ** 0.5
+        a = rng.uniform(0.0, math.tau)
+        z = base_z + height * (1.0 - r / radius) * rng.uniform(0.55, 1.0)
+        points.append((r * math.cos(a), r * math.sin(a), z))
+    return points
+
+
+def _sit(bm, base_z=-0.015):
+    # Corta lo que asoma por debajo del suelo del montón: los trozos de abajo quedan apoyados, con la cara plana.
+    for v in bm.verts:
+        if v.co.z < base_z:
+            v.co.z = base_z
+    return bm
+
+
+def crushed_slag(root, mat, rng):
+    # Escoria triturada (sesión 48, César): un montón de esquirlas angulosas apiladas, sin base, en los pardos de la escoria
+    # entera (barro oscuro y pardo muy oscuro, con algo de gris hierro; César: «un color marrón más parecido al ítem de la
+    # escoria») y unas pocas esquirlas de vidrio verde oscuro pulido. Se distingue de la grava (piedras claras y redondeadas) y de la
+    # escoria entera (cinco guijarros romos).
+    colors = (CLAY_DEEP, CLAY_DARK, SLAG_BROWN, CLAY_DEEP, IRON_DARK, CLAY_DARK, CLAY_DEEP)
+    points = _pile(rng, 46, 0.058, 0.055)
+    glass = set(rng.sample(range(18, 46), 4))
+    for k, point in enumerate(points):
+        if k in glass:
+            bm = _shard(point, rng.uniform(0.010, 0.014), rng, (0.5, 0.8), (0.45, 0.7))
+            finish("crushed_slag_glass_%d" % k, _sit(bm), (SLAG_GLASS, SLAG_GLASS_DEEP)[k % 2], root, mat)
+        else:
+            bm = _shard(point, rng.uniform(0.011, 0.016), rng, (0.6, 0.9), (0.5, 0.8))
+            finish("crushed_slag_%d" % k, _sit(bm), colors[k % len(colors)], root, mat)
+
+
+def crushed_charcoal(root, mat, rng):
+    # Carbón triturado (sesión 48, César): un montón de granos pequeños y achaparrados apilados, sin base, casi negros y
+    # mates (César: con grises «parecía grava»), con alguno del negro azulado del carbón entero para que se lea el grano. Más fino que la
+    # escoria triturada.
+    colors = (CHARCOAL_BLACK, CHARCOAL_MATTE, CHARCOAL_BLACK, CHARCOAL, CHARCOAL_BLACK_LIGHT, CHARCOAL_MATTE)
+    for k, point in enumerate(_pile(rng, 46, 0.058, 0.05)):
+        bm = _shard(point, rng.uniform(0.010, 0.015), rng, (0.7, 1.0), (0.6, 0.9))
+        finish("crushed_charcoal_%d" % k, _sit(bm), colors[k % len(colors)], root, mat)
+
+
+def _ring(radius, z, thickness, sides=4, points=16, wobble=0.0, rng=None):
+    # Aro cerrado horizontal (sesión 48): el borde enrollado y la atadura del saquito de abono.
+    pts = []
+    for k in range(points + 1):
+        a = 2.0 * math.pi * k / points
+        r = radius + (wobble * math.sin(3.0 * a) if wobble else 0.0)
+        pts.append(Vector((r * math.cos(a), r * math.sin(a), z)))
+    return tube(pts, thickness, sides)
+
+
+def fertilizer(root, mat, rng):
+    # Abono (sesión 48, César: carbón triturado + esparto, hecho a mano en el banco): un saquito abierto de junco tejido en
+    # dos tonos de paja (sin contraste fuerte: con verde y crema parecía una vasija pintada), algo arrugado, atado al cuello
+    # con cuerda de esparto y colmado de tierra oscura y grumosa con hebras de esparto asomando. El saco lo distingue del
+    # carbón triturado (un montón suelto y negro).
+    sides, rings = 16, 9
+    bottom, top = -0.038, 0.026
+    def radius_at(k):
+        t = k / (rings - 1)
+        r = 0.038 + 0.011 * math.sin(math.pi * min(t * 1.3, 1.0))
+        if t > 0.6:
+            r -= 0.007 * math.sin(math.pi * (t - 0.6) / 0.4)   # cuello apretado por la atadura
+        if t > 0.95:
+            r += 0.004                                          # la boca se abre un poco
+        return r
+    body = [Vector((0.0, 0.0, bottom + (top - bottom) * k / (rings - 1))) for k in range(rings)]
+    bm, where = tube(body, 0.04, sides, radius_at)
+    for v in bm.verts:
+        if v.co.z < bottom + 0.001:
+            v.co.x *= 0.88
+            v.co.y *= 0.88
+        else:
+            v.co.x *= 1.0 + rng.uniform(-0.05, 0.05)   # arrugas de la tela
+            v.co.y *= 1.0 + rng.uniform(-0.05, 0.05)
+            v.co.z += rng.uniform(-0.0015, 0.0015)
+    colors = [STRAW_LIGHT if (k + j) % 2 == 0 else STRAW for k, j in where]
+    finish_colored("fertilizer_sack", bm, colors, root, mat)
+    neck_t = 0.8
+    bm, where = _ring(radius_at(neck_t * (rings - 1)) + 0.001, bottom + (top - bottom) * neck_t, 0.0042, points=18, wobble=0.0015)
+    finish_colored("fertilizer_tie", bm, twisted(where, STRAW_DARK, ROPE_STRAND), root, mat)
+    finish("fertilizer_soil", blob((0.0, 0.0, top - 0.004), 0.035, 0.55, rng, 0.1, 2), SOIL, root, mat)   # dentro de la boca
+    soil_colors = (SOIL_DARK, SOIL_LIGHT, SOIL_DARK, CHARCOAL_MATTE, SOIL)
+    for k in range(14):
+        a = rng.uniform(0.0, math.tau)
+        r = 0.026 * rng.uniform(0.0, 1.0) ** 0.6
+        z = top + 0.002 + 0.016 * (1.0 - r / 0.028)
+        crumb = _shard((r * math.cos(a), r * math.sin(a), z), rng.uniform(0.006, 0.0095), rng, (0.7, 1.0), (0.6, 0.9))
+        finish("fertilizer_crumb_%d" % k, crumb, soil_colors[k % 5], root, mat)
+    for k in range(4):
+        a = rng.uniform(0.0, math.tau)
+        length = rng.uniform(0.028, 0.04)
+        turn = Matrix.Rotation(a, 4, "Z") @ Matrix.Rotation(math.radians(rng.uniform(40.0, 65.0)), 4, "Y")
+        straw = place(prism(4, 0.0016, 0.0011, 0.0, length), (0.012 * math.cos(a), 0.012 * math.sin(a), top + 0.006), turn)
+        finish("fertilizer_straw_%d" % k, straw, (ESPARTO_GREEN, STRAW_LIGHT)[k % 2], root, mat)
+
+
+def clear_previous(ids=None):
+    for item_id in (ITEMS if ids is None else ids):
         root = bpy.data.objects.get("item_" + item_id)
         if root is None:
             continue
@@ -757,10 +888,14 @@ def clear_previous():
                 bpy.data.meshes.remove(data)
 
 
-def build():
-    clear_previous()
+def build(only=None):
+    # `only`: ids de los ítems que rehacer (sesión 48); el resto de items.blend no se toca. Sin lista, rehace todos.
+    ids = [i for i in ITEMS if only is None or i in only]
+    clear_previous(ids)
     mat = get_material()
     for i, item_id in enumerate(ITEMS):
+        if item_id not in ids:
+            continue
         root = bpy.data.objects.new("item_" + item_id, None)
         root.empty_display_type = "PLAIN_AXES"
         root.empty_display_size = 0.05
@@ -768,7 +903,7 @@ def build():
         root.location = (i * ITEM_SPACING, 0.0, 0.0)
         globals()[item_id](root, mat, random.Random(17 + i))
     tris = 0
-    for item_id in ITEMS:
+    for item_id in ids:
         root = bpy.data.objects["item_" + item_id]
         n = sum(sum(len(p.vertices) - 2 for p in c.data.polygons) for c in root.children if c.type == "MESH")
         tris += n
@@ -776,4 +911,4 @@ def build():
     print("total", tris)
 
 
-build()
+build(globals().get("ONLY"))   # ONLY = [ids] rehace solo esos ítems (sesión 48)

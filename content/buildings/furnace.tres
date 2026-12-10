@@ -3,11 +3,13 @@
 [ext_resource type="Script" uid="uid://dtbuu1lcqqvkm" path="res://core/content/building_data.gd" id="1_building"]
 [ext_resource type="Script" uid="uid://dhv4e1pjshngy" path="res://core/content/item_data.gd" id="2_itemscript"]
 [ext_resource type="Script" uid="uid://dkooqj2ouj1ft" path="res://core/content/port_data.gd" id="3_portscript"]
+[ext_resource type="Script" path="res://core/content/recipe_data.gd" id="12_recipescript"]
 [ext_resource type="Resource" path="res://content/items/wood.tres" id="4_wood"]
 [ext_resource type="Resource" path="res://content/items/stone.tres" id="5_stone"]
 [ext_resource type="Resource" path="res://content/items/copper_ingot.tres" id="6_ingot"]
 [ext_resource type="Resource" path="res://content/items/slag.tres" id="7_slag"]
 [ext_resource type="Resource" path="res://content/recipes/smelt_copper.tres" id="8_smelt"]
+[ext_resource type="Resource" path="res://content/recipes/resmelt_slag.tres" id="11_resmelt"]
 [ext_resource type="PackedScene" uid="uid://cnvywy31bhmqg" path="res://assets/models/buildings/furnace.glb" id="9_model"]
 [ext_resource type="Resource" path="res://content/items/iron_ingot.tres" id="10_iron"]
 [ext_resource type="Texture2D" path="res://assets/textures/icons/buildings/furnace.png" id="90_icon"]
@@ -53,6 +55,7 @@ ExtResource("5_stone"): 2,
 ExtResource("10_iron"): 2
 })
 recipe = ExtResource("8_smelt")
+recipes = Array[ExtResource("12_recipescript")]([ExtResource("8_smelt"), ExtResource("11_resmelt")])
 power = -3.0
 power_connections = 1
 ports = Array[ExtResource("3_portscript")]([SubResource("Resource_in_north"), SubResource("Resource_in_south"), SubResource("Resource_out_ingot"), SubResource("Resource_out_slag")])

@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="RecipeData" format=3]
+
+[ext_resource type="Script" path="res://core/content/recipe_data.gd" id="1_recipe"]
+[ext_resource type="Script" path="res://core/content/item_data.gd" id="2_itemscript"]
+[ext_resource type="Resource" path="res://content/items/crushed_slag.tres" id="3_slag"]
+[ext_resource type="Resource" path="res://content/items/charcoal.tres" id="4_charcoal"]
+[ext_resource type="Resource" path="res://content/items/copper_ingot.tres" id="5_ingot"]
+[ext_resource type="Texture2D" path="res://assets/textures/icons/crushed_slag.png" id="6_icon"]
+
+[resource]
+script = ExtResource("1_recipe")
+id = &"resmelt_slag"
+inputs = Dictionary[ExtResource("2_itemscript"), int]({
+ExtResource("3_slag"): 4,
+ExtResource("4_charcoal"): 1
+})
+outputs = Dictionary[ExtResource("2_itemscript"), int]({
+ExtResource("5_ingot"): 1
+})
+duration = 8.0
+name_key = "RECIPE_RESMELT_SLAG"
+icon = ExtResource("6_icon")

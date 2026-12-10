@@ -9,3 +9,4 @@ id = &"wood"
 name_key = "ITEM_WOOD"
 icon = ExtResource("2_icon")
 color = Color(0.58, 0.4, 0.22, 1)
+source_key = "SOURCE_WOOD"

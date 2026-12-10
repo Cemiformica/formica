@@ -75,15 +75,15 @@ const ROLLER_SPIN: float = 3.5
 const GEAR_SPIN: float = 2.5
 const CHUNK_COLORS: Dictionary[StringName, Color] = {
 	&"stone": Color(0.62, 0.6, 0.56),
-	&"slag": Color(0.42, 0.22, 0.16),
+	&"slag": Color(0.42, 0.29, 0.21),   # sesión 48: pardo, como la escoria y la escoria triturada
 	&"charcoal": Color(0.13, 0.12, 0.11),
 }
 const CHUNK_DEFAULT_COLOR: Color = Color(0.55, 0.52, 0.48)
 const GLASS_COLOR: Color = Color(0.72, 0.88, 1.0, 0.22)
 const CRUSH_DUST_COLORS: Dictionary[StringName, Color] = {
 	&"gravel": Color(0.72, 0.71, 0.68),
-	&"crushed_charcoal": Color(0.16, 0.15, 0.14),
-	&"crushed_slag": Color(0.45, 0.25, 0.18),
+	&"crushed_charcoal": Color(0.1, 0.1, 0.11),
+	&"crushed_slag": Color(0.45, 0.33, 0.24),
 }
 ## Rueda hidráulica (D-094): vueltas por segundo de la rueda (radianes/s), cada cuánto salpica y de qué color.
 const WHEEL_SPIN: float = 0.8
@@ -222,6 +222,16 @@ var _plugs_shown: bool = false
 var _socket_cables: Dictionary[int, int] = {}
 ## Modelo con piezas de unión (sesión 32); null si no se une con nada.
 var _join_model: Node3D = null
+## Parcela de cultivo (sesión 48, abono): grumos de abono sobre la tierra, tantos como cargas le queden. No se oscurece la
+## tierra (César: parecería mojada, y eso queda para el riego): los grumos se ven quietos, como abono echado.
+const FERTILIZER_CRUMBS_PER_CHARGE: int = 14
+## Pardos cálidos de tierra (César: con grises parecía gravilla) y hebras de esparto, secas y alguna verde.
+const FERTILIZER_CRUMB_COLORS: Array[Color] = [Color(0.42, 0.27, 0.15), Color(0.33, 0.2, 0.11), Color(0.52, 0.36, 0.2),
+		Color(0.25, 0.15, 0.08)]
+const FERTILIZER_STRAW_COLORS: Array[Color] = [Color(0.86, 0.74, 0.44), Color(0.5, 0.58, 0.26)]
+## Medio lado de la tierra de la parcela donde caen los grumos (dentro de los troncos del borde).
+const FERTILIZER_SPREAD: float = 0.36
+var _fertilizer_crumbs: MultiMeshInstance3D = null
 ## Solo máquinas con modelo: material propio de la brasa, humo, pivote del fuelle y estado del calor.
 var _ember_material: StandardMaterial3D = null
 ## Brasas de juguete (César): un material por grupo («ember_window_…_0…2»), cada uno con su ritmo y su tono,
@@ -540,6 +550,8 @@ func setup(p_placed: PlacedBuilding, p_island: IslandState) -> void:
 		show_output_tunnel(model, placed.output_turn)
 		_setup_machine_visuals(model)
 		_setup_status_lights(model)
+		if placed.data.plant_height > 0.0:
+			_setup_fertilizer_crumbs()
 		if placed.data.connect_group != &"":
 			_join_model = model
 			refresh_joins()
@@ -1081,6 +1093,61 @@ func get_interact_hint_key() -> String:
 
 
 ## Busca en el modelo las piezas que muestran el estado de la máquina y las prepara (todas son opcionales).
+## Grumos de abono de una parcela (sesión 48): un `MultiMesh` con todos los que puede llegar a tener (3 cargas) repartidos
+## al azar (siempre igual para la misma parcela) y solo se enseñan los de las cargas que le quedan. Uno de cada cinco es una
+## hebra de esparto, alargada, seca o verde.
+func _setup_fertilizer_crumbs() -> void:
+	var total: int = FERTILIZER_CRUMBS_PER_CHARGE * PlacedBuilding.FERTILIZER_CHARGES
+	var crumb := SphereMesh.new()
+	crumb.radius = 0.02
+	crumb.height = 0.024
+	crumb.radial_segments = 6
+	crumb.rings = 3
+	var material := StandardMaterial3D.new()
+	material.vertex_color_use_as_albedo = true
+	material.vertex_color_is_srgb = true   # los colores de arriba son sRGB; si no, salen lavados y grises
+	material.roughness = 1.0
+	crumb.material = material
+	var multimesh := MultiMesh.new()
+	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh.use_colors = true
+	multimesh.mesh = crumb
+	multimesh.instance_count = total
+	var rng := RandomNumberGenerator.new()
+	rng.seed = placed.id * 7919 + 17
+	var top: float = placed.data.plant_height + 0.004
+	for i: int in total:
+		var straw: bool = i % 5 == 3
+		var shape: Vector3 = Vector3(2.6, 0.28, 0.32) if straw else \
+				Vector3(rng.randf_range(0.7, 1.3), rng.randf_range(0.45, 0.75), rng.randf_range(0.7, 1.3))
+		var crumb_basis := Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(shape)
+		var spot := Vector3(rng.randf_range(-FERTILIZER_SPREAD, FERTILIZER_SPREAD), top,
+				rng.randf_range(-FERTILIZER_SPREAD, FERTILIZER_SPREAD))
+		multimesh.set_instance_transform(i, Transform3D(crumb_basis, spot))
+		var crumb_color: Color = FERTILIZER_CRUMB_COLORS[rng.randi() % FERTILIZER_CRUMB_COLORS.size()]
+		if straw:
+			crumb_color = FERTILIZER_STRAW_COLORS[i % 2]
+		multimesh.set_instance_color(i, crumb_color)
+	_fertilizer_crumbs = MultiMeshInstance3D.new()
+	_fertilizer_crumbs.multimesh = multimesh
+	_fertilizer_crumbs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_fertilizer_crumbs)
+	_update_fertilizer_crumbs()
+	if island != null:
+		island.fertilizer_changed.connect(_on_fertilizer_changed)
+
+
+func _on_fertilizer_changed(building_id: int) -> void:
+	if placed != null and building_id == placed.id:
+		_update_fertilizer_crumbs()
+
+
+func _update_fertilizer_crumbs() -> void:
+	var count: int = FERTILIZER_CRUMBS_PER_CHARGE * clampi(placed.fertilizer_charges, 0, PlacedBuilding.FERTILIZER_CHARGES)
+	_fertilizer_crumbs.multimesh.visible_instance_count = count
+	_fertilizer_crumbs.visible = count > 0
+
+
 func _setup_machine_visuals(model: Node3D) -> void:
 	_model_root = model
 	_setup_water_wheel(model)
@@ -1279,7 +1346,7 @@ func _update_machine_visuals(delta: float) -> void:
 	if _coil_fill != null and (placed.is_machine() or placed.is_workbench()):
 		var done: float = 0.5 + 0.5 * sin(_time * 1.3) # el banco devana sin parar mientras está abierto
 		if placed.is_machine():
-			done = clampf(placed.progress / placed.data.recipe.duration, 0.0, 1.0)
+			done = clampf(placed.progress / placed.recipe.duration, 0.0, 1.0)   # la receta elegida (sesión 48)
 		var thick: float = lerpf(COIL_MIN_SCALE, 1.0, done)
 		_coil_fill.scale = Vector3(1.0, thick, thick)
 	if _lamp_material != null:

@@ -9,3 +9,4 @@ id = &"iron_ingot"
 name_key = "ITEM_IRON_INGOT"
 icon = ExtResource("2_icon")
 color = Color(0.55, 0.57, 0.6, 1)
+source_key = "SOURCE_IRON_INGOT"

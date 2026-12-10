@@ -115,6 +115,23 @@ PROP_DATE_PALM_SPROUT,Brote de palmera,Brot de palmera,Palm sprout
 PROP_DATE_PALM_STUMP,Tocón de palmera,Soca de palmera,Palm stump
 ITEM_RESIN,Resina,Resina,Resin
 ITEM_TAR,Brea,Brea,Pine tar
+ITEM_CRUSHED_SLAG,Escoria triturada,Escòria triturada,Crushed slag
+ITEM_CRUSHED_CHARCOAL,Carbón triturado,Carbó triturat,Crushed charcoal
+ITEM_FERTILIZER,Abono,Adob,Fertilizer
+SOURCE_WOOD,Se tala con la mordedora o lo hace el talador. Los palos caídos se recogen con E.,Es talla amb la mossegadora o ho fa el talador. Els pals caiguts es recullen amb E.,Chop trees with the biter or let a tree cutter do it. Pick up fallen sticks with E.
+SOURCE_STONE,Recoge con E las rocas sueltas o pícalas con la barrena.,Recull amb E les roques soltes o pica-les amb la barrina.,Pick up loose rocks with E or break them with the drill.
+SOURCE_ACORN,Sale al talar un roble a mano.,Surt en talar un roure a mà.,Drops when you chop an oak by hand.
+SOURCE_PINE_CONE,Sale al talar un pino a mano.,Surt en talar un pi a mà.,Drops when you chop a pine by hand.
+SOURCE_COPPER_ORE,Pica la veta de malaquita con la barrena o pon un extractor sobre ella.,Pica la veta de malaquita amb la barrina o posa-hi un extractor a sobre.,Mine the malachite vein with the drill or place an extractor on it.
+SOURCE_IRON_INGOT,Lo trae Mira del Nexo en su mochila. Aún no se puede fabricar.,El porta la Mira del Nexe a la motxilla. Encara no es pot fabricar.,Mira brings it from the Nexus in her backpack. It can't be made yet.
+SOURCE_SOLAR_CELL,La trae Mira del Nexo en su mochila. Aún no se puede fabricar.,La porta la Mira del Nexe a la motxilla. Encara no es pot fabricar.,Mira brings it from the Nexus in her backpack. It can't be made yet.
+SOURCE_FIBER,Recoge con E las matas de esparto maduras o ponles un talador en modo Esparto.,Recull amb E les mates d'espart madures o posa-hi un talador en mode Espart.,Gather ripe esparto tufts with E or set a tree cutter to Esparto.
+SOURCE_ESPARTO_SEED,Sale al recoger con E una mata de esparto madura.,Surt en recollir amb E una mata d'espart madura.,Drops when you gather a ripe esparto tuft with E.
+SOURCE_RUSH,Recoge con E las matas de juncos maduras o ponles un talador en modo Juncos.,Recull amb E les mates de joncs madures o posa-hi un talador en mode Joncs.,Gather ripe rush clumps with E or set a tree cutter to Rushes.
+SOURCE_RUSH_CUTTING,Sale al recoger con E una mata de juncos madura.,Surt en recollir amb E una mata de joncs madura.,Drops when you gather a ripe rush clump with E.
+SOURCE_RESIN,Sale a veces al talar un pino a mano (casi la mitad de las veces).,Surt de vegades en talar un pi a mà (gairebé la meitat de les vegades).,Sometimes drops when you chop a pine by hand (almost half the time).
+SOURCE_DATE,"Agita con E una palmera con dátiles, o tálala cuando tenga fruto.","Sacseja amb E una palmera amb dàtils, o talla-la quan tingui fruit.","Shake a palm with dates using E, or chop it while it has fruit."
+SOURCE_DATE_SEED,Sale al talar una palmera datilera.,Surt en talar una palmera datilera.,Drops when you chop a date palm.
 ITEM_DATE,Dátil,Dàtil,Date
 ITEM_DATE_SEED,Semilla de palmera,Llavor de palmera,Palm seed
 HINT_SHAKE,Sacudir,Sacsejar,Shake
@@ -212,6 +229,8 @@ WINDOW_MAX,Máx,Màx,Max
 CRAFT_CAN_MAKE,Puedes hacer %d,En pots fer %d,You can make %d
 CRAFT_CANNOT_MAKE,No te llega para ninguna,No et n'arriba per a cap,Not enough for any
 RECIPE_BACKPACK_MODULE,Módulo de mochila,Mòdul de motxilla,Backpack module
+RECIPE_SMELT_COPPER,Mineral de cobre,Mineral de coure,Copper ore
+RECIPE_RESMELT_SLAG,Escoria triturada,Escòria triturada,Crushed slag
 CRAFT_UPGRADE,Mejora,Millora,Upgrade
 CRAFT_MODULE_NEXT,Módulo %d de %d,Mòdul %d de %d,Module %d of %d
 CRAFT_MODULE_MAX,Mochila completa,Motxilla completa,Backpack complete
@@ -253,3 +272,21 @@ WINDOW_RECIPE_WAIT,Vacía la salida para fabricar lo nuevo,Buida la sortida per 
 SETTINGS_AMBIENT_VOLUME,Volumen del ambiente,Volum de l'ambient,Ambience volume
 SETTINGS_CONTROLS,Controles,Controls,Controls
 SETTINGS_MOUSE_SENSITIVITY,Sensibilidad del ratón,Sensibilitat del ratolí,Mouse sensitivity
+BOOK_TITLE,Libro de recetas,Llibre de receptes,Recipe book
+BOOK_SEARCH,Buscar…,Cercar…,Search…
+BOOK_BACK,Atrás,Enrere,Back
+BOOK_HOW,Cómo se hace,Com es fa,How to make
+BOOK_USES,Para qué sirve,Per a què serveix,Uses
+BOOK_GATHER,Cómo se consigue,Com s'aconsegueix,How to get it
+BOOK_RECIPES,Recetas,Receptes,Recipes
+BOOK_BUILD_COST,Para construir,Per construir,To build
+BOOK_UPGRADE,Mejora,Millora,Upgrade
+BOOK_NO_RECIPE,Todavía no se puede conseguir.,Encara no es pot aconseguir.,It can't be obtained yet.
+BOOK_NO_USES,Todavía no sirve para nada.,Encara no serveix per a res.,No uses yet.
+BOOK_UNKNOWN,"Aún no lo has descubierto. Cuando lo tengas en la mochila, aquí verás cómo se hace y para qué sirve.","Encara no l'has descobert. Quan el tinguis a la motxilla, aquí veuràs com es fa i per a què serveix.","You haven't discovered it yet. Once it's in your backpack, you'll see here how it's made and what it's for."
+BOOK_HINT_ANY,Sobre un ítem de cualquier ventana,Sobre un ítem de qualsevol finestra,Over an item in any window
+BOOK_KEY_BACKSPACE,Retroceso,Retrocés,Backspace
+BOOK_ROUTE,Ruta completa (por unidad),Ruta completa (per unitat),Full chain (per unit)
+BOOK_ROUTE_RAW,En bruto:,En brut:,Raw:
+BOOK_ROUTE_STATIONS,Pasa por:,Passa per:,Made in:
+BOOK_BUILD,Construir,Construir,Build

@@ -244,7 +244,7 @@ func _ready() -> void:
 			resin_count += 1
 		island.uproot_stump(Vector2i(50, 50))
 	_check("resina: ronda el 49 %% en %d pinos (%d)" % [resin_trials, resin_count],
-			resin_count > resin_trials * 40 / 100 and resin_count < resin_trials * 58 / 100)
+			resin_count > resin_trials * 0.4 and resin_count < resin_trials * 0.58)   # en decimales (sesión 48: avisaba de división entera)
 
 	var upland_pines: int = 0
 	var low_pines: int = 0
@@ -306,6 +306,37 @@ func _ready() -> void:
 	_check("cargada: la palmera madura que aún cuenta, con su tiempo", copy_b != null and copy_b.is_palm() and copy_b.is_mature_tree()
 			and not copy_b.fruit and copy_b.timer > 0.0 and is_equal_approx(copy_b.timer, island.nature[palm_b].timer))
 	_check("cargada: la palmera joven", copy_c != null and copy_c.is_palm() and copy_c.stage == NatureState.Stage.YOUNG)
+
+	# 9) Abono (sesión 48): una parcela abonada hace crecer su brote 1,5 veces más rápido y gasta una carga al madurar;
+	# la de al lado, sin abono, sigue a su ritmo. El abono se guarda con la parcela.
+	var plot_data: BuildingData = Content.find_building(&"farm_plot")
+	var fed_cell := Vector2i(40, 40)
+	var plain_cell := Vector2i(42, 40)
+	var fed: PlacedBuilding = island.place(plot_data, fed_cell)
+	var plain: PlacedBuilding = island.place(plot_data, plain_cell)
+	_check("abono: dos parcelas puestas", fed != null and plain != null)
+	if fed != null and plain != null:
+		island.add_tree(fed_cell, NatureState.Stage.SPROUT, NatureState.OAK)
+		island.add_tree(plain_cell, NatureState.Stage.SPROUT, NatureState.OAK)
+		_check("abono: fuera de una parcela no se puede", not island.can_fertilize(Vector2i(44, 40)))
+		_check("abono: se abona y queda llena (no admite más)", island.fertilize(fed_cell)
+				and fed.fertilizer_charges == PlacedBuilding.FERTILIZER_CHARGES and not island.can_fertilize(fed_cell))
+		Simulation.advance(NatureState.STAGE_TIME * 2.0 / PlacedBuilding.FERTILIZER_SPEED + 1.0)
+		_check("abono: el brote abonado ya es maduro y el otro no", island.nature[fed_cell].is_mature_tree()
+				and not island.nature[plain_cell].is_mature_tree())
+		_check("abono: al madurar gasta una carga", fed.fertilizer_charges == PlacedBuilding.FERTILIZER_CHARGES - 1
+				and plain.fertilizer_charges == 0 and island.can_fertilize(fed_cell))
+		var plot_restored := IslandState.new()
+		plot_restored.load_data(JSON.parse_string(JSON.stringify(island.to_data())))
+		var fed_copy: PlacedBuilding = plot_restored.get_at(fed_cell)
+		var plain_copy: PlacedBuilding = plot_restored.get_at(plain_cell)
+		_check("cargada: la parcela conserva su abono y la otra sigue sin él", fed_copy != null and plain_copy != null
+				and fed_copy.fertilizer_charges == PlacedBuilding.FERTILIZER_CHARGES - 1 and plain_copy.fertilizer_charges == 0)
+	# 9b) La semilla de dátil también se planta en una parcela libre (sesión 48, César), y no en una ocupada.
+	var palm_plot: PlacedBuilding = island.place(plot_data, Vector2i(46, 40))
+	_check("palmera: se puede plantar en una parcela libre", palm_plot != null
+			and island.can_plant_species(Vector2i(46, 40), NatureState.DATE_PALM))
+	_check("palmera: no en una parcela con algo plantado", not island.can_plant_species(fed_cell, NatureState.DATE_PALM))
 
 	WorldState.reset()
 	Simulation.running = true

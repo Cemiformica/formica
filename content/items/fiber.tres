@@ -9,3 +9,4 @@ id = &"fiber"
 name_key = "ITEM_FIBER"
 icon = ExtResource("2_icon")
 color = Color(0.85, 0.74, 0.5, 1)
+source_key = "SOURCE_FIBER"

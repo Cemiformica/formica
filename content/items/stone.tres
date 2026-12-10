@@ -10,3 +10,4 @@ name_key = "ITEM_STONE"
 max_stack = 50
 icon = ExtResource("2_icon")
 color = Color(0.55, 0.55, 0.58, 1)
+source_key = "SOURCE_STONE"

@@ -14,6 +14,9 @@ extends Resource
 @export var icon: Texture2D
 ## Color de reserva de la casilla si el ítem no tiene icono.
 @export var color: Color = Color(0.5, 0.5, 0.5)
+## Libro de recetas (sesión 48): clave del texto que dice cómo se consigue el ítem cuando no sale (solo) de una receta
+## (talar, picar, recoger con E, extractor, talador…). Vacía si basta con sus recetas.
+@export var source_key: String = ""
 ## Semillas (C1.9): lo que planta (`NatureState.OAK`, `NatureState.PINE` o, desde la sesión 32, `NatureState.ESPARTO`);
 ## vacío si no planta.
 @export var plants_tree: StringName = &""

@@ -4,7 +4,7 @@ extends CanvasLayer
 ## En el modo construcción enseña la barra de construcción en su lugar (nombre de cada construcción), para
 ## que construir se sienta como un modo aparte. Fuera del modo, 1–0 y la rueda eligen casilla; lo elegido
 ## es lo que Mira llevará en la mano (C1.6). Con una ventana abierta, sus casillas se manejan con clics.
-## En el modo construcción, encima de la barra, una línea de ayuda con las teclas útiles según lo que se
+## En el modo construcción, encima de la barra, una barra de ayuda (`UiKeyBar`, chapitas de tecla sobre fondo oscuro) con las teclas útiles según lo que se
 ## lleva (C1.8): "[Clic] Colocar · [R] Girar · [F] Reflejar · [B] Salir"…
 ## En el modo desmontar la barra se desvanece y solo queda la ayuda de teclas (sesión 28, César).
 ## A los lados de la fila, dos recordatorios de teclas (sesión 40, César): la mochila con Tab a la izquierda y
@@ -32,7 +32,7 @@ var show_build_bar: bool = false
 ## «Barra 2/5» y flechas para cambiar de barra con el catálogo abierto.
 var _bar_label: Label
 var _bar_buttons: Array[Button] = []
-var _hint_label: Label
+var _hint_bar: UiKeyBar
 ## Fila de casillas (se desvanece en el modo desmontar) y si estaba oculta.
 var _row: HBoxContainer
 var _row_hidden: bool = false
@@ -104,15 +104,9 @@ func _ready() -> void:
 	column.add_theme_constant_override("separation", 6)
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom.add_child(column)
-	_hint_label = Label.new()
-	_hint_label.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED # el texto ya va traducido
-	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hint_label.add_theme_font_size_override("font_size", 15)
-	_hint_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	_hint_label.add_theme_constant_override("outline_size", 5)
-	_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hint_label.visible = false
-	column.add_child(_hint_label)
+	_hint_bar = UiKeyBar.new(true, 15) # chapitas de tecla sobre una franja oscura (sesión 48)
+	_hint_bar.visible = false
+	column.add_child(_hint_bar)
 	var row := HBoxContainer.new()
 	_row = row
 	row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -254,37 +248,39 @@ func _unhandled_input(event: InputEvent) -> void:
 		_select(posmod(selected_slot - 1, WorldState.HOTBAR_SLOTS))
 
 
-## La ayuda de teclas se rehace cada fotograma: depende de lo que se lleva y de si hay un cable a medias.
+## La ayuda de teclas se calcula cada fotograma (depende de lo que se lleva y de si hay un cable a medias), pero
+## `UiKeyBar` solo rehace sus chapitas cuando lo que dice cambia.
 func _process(_delta: float) -> void:
 	var building: bool = _builder != null and _builder.active and not WindowManager.is_open()
 	var dismantling: bool = _dismantler != null and _dismantler.active and not WindowManager.is_open()
-	_hint_label.visible = building or dismantling
+	_hint_bar.visible = building or dismantling
 	_set_row_hidden(_dismantler != null and _dismantler.active)
 	_inventory_hint.active = InventoryWindow.is_shown()
 	if building:
-		_hint_label.text = _build_hint()
+		_hint_bar.set_entries(_build_hint())
 	elif dismantling:
-		_hint_label.text = _dismantle_hint()
+		_hint_bar.set_entries(_dismantle_hint())
 
 
 ## "[Clic] Marcar · [Mayús + Clic] Área · [Clic derecho] Desmontar (3) · [X] Salir"
-func _dismantle_hint() -> String:
-	var parts: PackedStringArray = [_key_hint(&"build_place", "DISMANTLE_HINT_MARK"),
-			"[%s + %s] %s" % [InputLabels.action_text(&"select_area"), InputLabels.action_text(&"build_place"), tr("DISMANTLE_HINT_AREA")]]
+func _dismantle_hint() -> Array[PackedStringArray]:
+	var parts: Array[PackedStringArray] = [_key_hint(&"build_place", "DISMANTLE_HINT_MARK"),
+			PackedStringArray(["%s + %s" % [InputLabels.action_text(&"select_area"), InputLabels.action_text(&"build_place")],
+					tr("DISMANTLE_HINT_AREA")])]
 	var count: int = _dismantler.get_marked_ids().size()
 	if count > 0:
-		parts.append("[%s] %s" % [InputLabels.action_text(&"dismantle_confirm"), tr("DISMANTLE_HINT_CONFIRM") % count])
+		parts.append(PackedStringArray([InputLabels.action_text(&"dismantle_confirm"), tr("DISMANTLE_HINT_CONFIRM") % count]))
 	parts.append(_key_hint(&"toggle_dismantle", "BUILD_HINT_EXIT"))
-	return "  ·  ".join(parts)
+	return parts
 
 
 ## "[Clic] Colocar · [R] Girar · [F] Reflejar · [Clic central] Copiar · [B] Salir" (o lo del cable).
-func _build_hint() -> String:
-	var parts: PackedStringArray = []
+func _build_hint() -> Array[PackedStringArray]:
+	var parts: Array[PackedStringArray] = []
 	if _builder.is_carrying():
 		# Moviendo una construcción (C2.5): soltar, girar, reflejar y devolver.
 		var carried: BuildingData = _builder.get_held()
-		parts.append(tr("BUILD_HINT_CARRYING") % tr(carried.name_key))
+		parts.append(_note_hint(tr("BUILD_HINT_CARRYING") % tr(carried.name_key)))
 		parts.append(_key_hint(&"build_place", "BUILD_HINT_DROP"))
 		parts.append(_key_hint(&"build_rotate", "BUILD_HINT_ROTATE"))
 		if carried.output_turns:
@@ -292,12 +288,12 @@ func _build_hint() -> String:
 		elif carried.can_flip():
 			parts.append(_key_hint(&"build_flip", "BUILD_HINT_FLIP"))
 		parts.append(_key_hint(&"build_move", "BUILD_HINT_RETURN"))
-		return "  ·  ".join(parts)
+		return parts
 	if _builder.is_dragging():
 		# Tramo de cintas (C2b): soltar construye y clic derecho cancela.
-		parts.append(tr("BUILD_HINT_BELT_RELEASE") % _builder.drag_count())
+		parts.append(_note_hint(tr("BUILD_HINT_BELT_RELEASE") % _builder.drag_count()))
 		parts.append(_key_hint(&"build_move", "BUILD_HINT_CANCEL"))
-		return "  ·  ".join(parts)
+		return parts
 	if _builder.holding_cable():
 		if _builder.cable_started():
 			parts.append(_key_hint(&"build_place", "BUILD_HINT_CABLE_END"))
@@ -310,10 +306,11 @@ func _build_hint() -> String:
 		var held: BuildingData = _builder.get_held()
 		if held != null:
 			if _builder.is_held_picked():
-				parts.append(tr("BUILD_HINT_HELD") % tr(held.name_key))
+				parts.append(_note_hint(tr("BUILD_HINT_HELD") % tr(held.name_key)))
 			parts.append(_key_hint(&"build_place", "BUILD_HINT_PLACE"))
 			if held.belt_speed > 0.0:
-				parts.append("[%s + %s] %s" % [InputLabels.action_text(&"build_place"), tr("INPUT_DRAG"), tr("BUILD_HINT_BELT_LINE")])
+				parts.append(PackedStringArray(["%s + %s" % [InputLabels.action_text(&"build_place"), tr("INPUT_DRAG")],
+						tr("BUILD_HINT_BELT_LINE")]))
 			parts.append(_key_hint(&"build_rotate", "BUILD_HINT_ROTATE"))
 			if held.output_turns:
 				parts.append(_key_hint(&"build_flip", "BUILD_HINT_TURN"))
@@ -323,11 +320,17 @@ func _build_hint() -> String:
 	parts.append(_key_hint(&"build_move", "BUILD_HINT_MOVE"))
 	parts.append(_key_hint(&"toggle_catalog", "BUILD_HINT_CATALOG"))
 	parts.append(_key_hint(&"toggle_build", "BUILD_HINT_EXIT"))
-	return "  ·  ".join(parts)
+	return parts
 
 
-func _key_hint(action: StringName, text_key: String) -> String:
-	return "[%s] %s" % [InputLabels.action_text(action), tr(text_key)]
+## Entrada de la barra: la tecla de la acción y lo que hace.
+func _key_hint(action: StringName, text_key: String) -> PackedStringArray:
+	return PackedStringArray([InputLabels.action_text(action), tr(text_key)])
+
+
+## Entrada sin tecla: solo una nota («Llevando: Cinta»).
+func _note_hint(text: String) -> PackedStringArray:
+	return PackedStringArray(["", text])
 
 
 func _select(index: int) -> void:

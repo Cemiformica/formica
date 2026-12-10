@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="RecipeData" format=3]
+
+[ext_resource type="Script" path="res://core/content/recipe_data.gd" id="1_recipe"]
+[ext_resource type="Script" path="res://core/content/item_data.gd" id="2_itemscript"]
+[ext_resource type="Resource" path="res://content/items/crushed_charcoal.tres" id="3_charcoal"]
+[ext_resource type="Resource" path="res://content/items/fiber.tres" id="4_fiber"]
+[ext_resource type="Resource" path="res://content/items/fertilizer.tres" id="5_output"]
+
+[resource]
+script = ExtResource("1_recipe")
+id = &"make_fertilizer"
+inputs = Dictionary[ExtResource("2_itemscript"), int]({
+ExtResource("3_charcoal"): 2,
+ExtResource("4_fiber"): 1
+})
+outputs = Dictionary[ExtResource("2_itemscript"), int]({
+ExtResource("5_output"): 1
+})
+duration = 3.0

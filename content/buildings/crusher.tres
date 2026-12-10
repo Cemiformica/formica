@@ -3,10 +3,13 @@
 [ext_resource type="Script" uid="uid://dtbuu1lcqqvkm" path="res://core/content/building_data.gd" id="1_building"]
 [ext_resource type="Script" uid="uid://dhv4e1pjshngy" path="res://core/content/item_data.gd" id="2_itemscript"]
 [ext_resource type="Script" uid="uid://dkooqj2ouj1ft" path="res://core/content/port_data.gd" id="3_portscript"]
+[ext_resource type="Script" path="res://core/content/recipe_data.gd" id="12_recipescript"]
 [ext_resource type="Resource" path="res://content/items/plank.tres" id="4_plank"]
 [ext_resource type="Resource" path="res://content/items/stone.tres" id="5_stone"]
 [ext_resource type="Resource" path="res://content/items/copper_coil.tres" id="6_coil"]
 [ext_resource type="Resource" path="res://content/recipes/crush_stone.tres" id="7_crush"]
+[ext_resource type="Resource" path="res://content/recipes/crush_slag.tres" id="10_crush_slag"]
+[ext_resource type="Resource" path="res://content/recipes/crush_charcoal.tres" id="11_crush_charcoal"]
 [ext_resource type="PackedScene" path="res://assets/models/buildings/crusher.glb" id="8_model"]
 [ext_resource type="Texture2D" path="res://assets/textures/icons/buildings/crusher.png" id="9_icon"]
 
@@ -35,6 +38,7 @@ ExtResource("5_stone"): 4,
 ExtResource("6_coil"): 2
 })
 recipe = ExtResource("7_crush")
+recipes = Array[ExtResource("12_recipescript")]([ExtResource("7_crush"), ExtResource("10_crush_slag"), ExtResource("11_crush_charcoal")])
 power = -1.0
 power_connections = 1
 ports = Array[ExtResource("3_portscript")]([SubResource("Resource_in"), SubResource("Resource_out")])

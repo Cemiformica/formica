@@ -1,7 +1,7 @@
 class_name GameHud
 extends Node
 ## Toda la interfaz del juego para una escena de isla (C5.3d): barra, mochila, ventanas de máquina y del banco,
-## catálogo, desmontar, letrero de lo que miras, opciones (F10), música, aviso de lo recogido y de los planos aprendidos, la mira, los
+## catálogo, libro de recetas (L), desmontar, letrero de lo que miras, opciones (F10), música, aviso de lo recogido y de los planos aprendidos, la mira, los
 ## avisos de arriba («Partida guardada»…) y guardar y cargar con F5 y F9 (D-112; en C8 irán al menú de pausa).
 ## Uso: `var hud := GameHud.new(); hud.player = player; add_child(hud)`.
 ## Es lo mismo que monta el sandbox, en una pieza que puede usar cualquier isla.
@@ -19,6 +19,9 @@ func _ready() -> void:
 	assert(player != null, "GameHud: pon `player` antes de añadirlo")
 	add_child(SettingsPanel.new())
 	add_child(InventoryWindow.new())
+	var book := RecipeBookWindow.new()   # L: libro de recetas (sesión 48)
+	book.builder = player.build_controller   # su botón «Construir»
+	add_child(book)
 	var hotbar := HotbarUI.new()
 	add_child(hotbar)
 	hotbar.set_builder(player.build_controller)

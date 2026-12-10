@@ -9,3 +9,4 @@ id = &"date"
 name_key = "ITEM_DATE"
 icon = ExtResource("2_icon")
 color = Color(0.52, 0.26, 0.1, 1)
+source_key = "SOURCE_DATE"

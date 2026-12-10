@@ -12,6 +12,8 @@ signal building_removed(building: PlacedBuilding)
 signal cables_changed
 ## Se emite cuando cambia lo natural de una casilla: aparece, cambia de fase o desaparece (B2.7).
 signal nature_changed(cell: Vector2i)
+## Una parcela ha ganado o gastado abono (sesión 48): su vista enseña más o menos grumos.
+signal fertilizer_changed(building_id: int)
 ## Se emite al añadir una veta (la vista crea su pieza visible). Las vetas nunca se quitan.
 signal vein_added(origin: Vector2i)
 ## Cambió el agua de la isla (B3.7, D-094).
@@ -775,6 +777,23 @@ func has_plant_on(id: int) -> bool:
 	return false
 
 
+## Abono (sesión 48): ¿se puede abonar la casilla? Solo una parcela de cultivo a la que le falte alguna carga (se puede
+## abonar con algo plantado encima o sin nada).
+func can_fertilize(cell: Vector2i) -> bool:
+	var plot: PlacedBuilding = plot_at(cell)
+	return plot != null and plot.fertilizer_charges < PlacedBuilding.FERTILIZER_CHARGES
+
+
+## Abona la parcela de la casilla: la llena de cargas. Devuelve false si no se puede (quien la llama gasta el abono).
+func fertilize(cell: Vector2i) -> bool:
+	if not can_fertilize(cell):
+		return false
+	var plot: PlacedBuilding = plot_at(cell)
+	plot.fertilizer_charges = PlacedBuilding.FERTILIZER_CHARGES
+	fertilizer_changed.emit(plot.id)
+	return true
+
+
 ## ¿Hay en la casilla una construcción del grupo de unión `group` (sesión 32, `BuildingData.connect_group`)?
 func joins_at(cell: Vector2i, group: StringName) -> bool:
 	if group == &"":
@@ -985,9 +1004,12 @@ func can_plant_species(cell: Vector2i, species: StringName) -> bool:
 	return can_plant_seed(cell)
 
 
-## ¿Puede crecer aquí una palmera datilera? Solo en arena seca (sesión 43, César): suelo libre de playa a
-## `IslandLayout.PALM_SEA_CLEAR` casillas o más del agua. Sin plano, cualquier suelo libre (pruebas).
+## ¿Puede crecer aquí una palmera datilera? En arena seca (sesión 43, César): suelo libre de playa a
+## `IslandLayout.PALM_SEA_CLEAR` casillas o más del agua. Sin plano, cualquier suelo libre (pruebas). Desde la sesión 48
+## (César), también en una parcela de cultivo libre, como las demás semillas.
 func can_plant_palm(cell: Vector2i) -> bool:
+	if _is_free_plot(cell):
+		return true
 	if not _is_free_ground(cell):
 		return false
 	return layout == null or layout.is_dry_beach(cell)
@@ -1299,8 +1321,17 @@ func rock_count() -> int:
 ## una roca en una casilla libre al azar dentro de `bounds` (si hay menos de `MAX_ROCKS`). Lo llama `Simulation`.
 func step_nature(dt: float) -> void:
 	for cell: Vector2i in nature:
-		if nature[cell].grow(dt):
+		var state: NatureState = nature[cell]
+		# Abono (sesión 48): solo se busca la parcela de lo que aún crece (o de la palmera que cuenta para dar fruto).
+		var plot: PlacedBuilding = null
+		if (state.kind == NatureState.Kind.TREE or state.is_mat()) and (state.stage != NatureState.Stage.MATURE or state.is_palm()):
+			plot = plot_at(cell)
+		var fertilized: bool = plot != null and plot.fertilizer_charges > 0
+		if state.grow(dt * PlacedBuilding.FERTILIZER_SPEED if fertilized else dt):
 			nature_changed.emit(cell)
+			if fertilized and state.stage == NatureState.Stage.MATURE:   # ha madurado o ha dado fruto: gasta una carga
+				plot.fertilizer_charges -= 1
+				fertilizer_changed.emit(plot.id)
 	if not bounds.has_area():
 		return
 	if spawn_sticks:

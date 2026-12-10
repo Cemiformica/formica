@@ -58,6 +58,7 @@ func show_for(placed: PlacedBuilding, island: IslandState) -> bool:
 		return visible
 	_key = key
 	for child: Node in get_children():
+		remove_child(child)   # fuera ya: la ventana de máquina mide su tamaño en el mismo fotograma (sesión 48)
 		child.queue_free()
 	if not visible:
 		return false

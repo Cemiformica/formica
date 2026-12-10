@@ -9,6 +9,8 @@ signal state_replaced
 ## Se emite al aprender un plano nuevo reparando algo (sesión 30): el aviso «Plano aprendido» escucha aquí. No se
 ## emite al cargar una partida.
 signal blueprint_learned(building_id: StringName)
+## Se emite al descubrir un ítem (sesión 48, libro de recetas): la primera vez que entra en la mochila. No al cargar.
+signal item_discovered(item_id: StringName)
 
 ## Casillas de la barra (las 10 primeras del inventario del jugador) y de cada módulo de la mochila, que va
 ## después (C1, César): se empieza con 1 módulo; cada mejora añade otro. Módulos de 8 desde la sesión 25 (César:
@@ -41,6 +43,37 @@ var islands: Dictionary[StringName, IslandState] = {}
 ## Planos aprendidos al reparar (sesión 30, D-186): ids de `BuildingData`. Son de la partida y no de un jugador,
 ## para no atar el código a un jugador único (D-252): lo que aprende uno lo sabe todo el grupo.
 var blueprints: Array[StringName] = []
+## Ítems descubiertos (sesión 48): los que han estado alguna vez en el inventario del jugador. El libro de recetas enseña
+## los demás como «???». Como los planos, son de la partida (D-252).
+var discovered_items: Array[StringName] = []
+
+
+func _ready() -> void:
+	player_inventory.changed.connect(_discover_from_inventory)
+
+
+# --- Ítems descubiertos (sesión 48) ---
+
+## Marca `item_id` como descubierto. Devuelve false si ya lo estaba. Con `quiet`, sin aviso (al cargar).
+func discover_item(item_id: StringName, quiet: bool = false) -> bool:
+	if item_id == &"" or discovered_items.has(item_id):
+		return false
+	discovered_items.append(item_id)
+	if not quiet:
+		item_discovered.emit(item_id)
+	return true
+
+
+## ¿Se ha descubierto ya `item`?
+func is_discovered(item: ItemData) -> bool:
+	return item != null and discovered_items.has(item.id)
+
+
+## Todo lo que hay en el inventario del jugador queda descubierto (se llama en cada cambio: son pocas casillas).
+func _discover_from_inventory() -> void:
+	for stack: ItemStack in player_inventory.slots:
+		if stack != null:
+			discover_item(stack.item.id)
 
 
 ## Estado de la isla `id`. Si aún no existe, la crea vacía.
@@ -144,6 +177,7 @@ func reset() -> void:
 	build_bar_index = 0
 	islands.clear()
 	blueprints.clear()
+	discovered_items.clear()
 	state_replaced.emit()
 
 
@@ -165,11 +199,13 @@ func to_data() -> Dictionary:
 		},
 		"islands": islands_data,
 		"blueprints": blueprints.map(func(id: StringName) -> String: return String(id)),
+		"discovered": discovered_items.map(func(id: StringName) -> String: return String(id)),
 	}
 
 
 ## Datos del guardado → estado. Tolerante: lo que falte o no se entienda queda con su valor por defecto.
 func load_data(data: Dictionary) -> void:
+	discovered_items.clear()   # antes del inventario: lo que traiga queda descubierto al cargarlo
 	current_island = StringName(str(data.get("island", "")))
 	var player: Dictionary = data.get("player", {}) if data.get("player") is Dictionary else {}
 	var pos: Variant = player.get("pos", [])
@@ -229,6 +265,11 @@ func load_data(data: Dictionary) -> void:
 		for entry: Variant in blueprints_data:
 			learn_blueprint(StringName(str(entry)), true)
 	_learn_from_repaired_sites()
+	# Ítems descubiertos (sesión 48); las partidas de antes no los tenían: se quedan con lo que lleva el inventario.
+	var discovered_data: Variant = data.get("discovered", [])
+	if discovered_data is Array:
+		for entry: Variant in discovered_data:
+			discover_item(StringName(str(entry)), true)
 	state_replaced.emit()
 
 

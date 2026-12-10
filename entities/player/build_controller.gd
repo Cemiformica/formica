@@ -77,6 +77,11 @@ var output_turn: int = 0
 
 ## Construcción cogida con el cuentagotas que no está en la barra (tiene prioridad sobre la casilla).
 var _picked: BuildingData = null
+## Configuración copiada con el cuentagotas (sesión 48, César): la receta de una máquina con varias y lo que cosecha un
+## talador. Se aplica a las copias que se coloquen de ese mismo tipo, hasta elegir otra cosa. No copia lo que lleva dentro.
+var _copy_source: BuildingData = null
+var _copied_recipe: RecipeData = null
+var _copied_harvest: StringName = &""
 ## Mover (C2.5, César): construcción levantada con el clic derecho, la MISMA (con su contenido), sus cables
 ## y dónde estaba, para devolverla con otro clic derecho, al salir del modo o al guardar.
 var _carried: PlacedBuilding = null
@@ -469,6 +474,7 @@ func pick(entry: Resource) -> void:
 		_select_slot(index)
 	elif entry is BuildingData:
 		_picked = entry
+		_clear_copied_state()
 		_cable_from = 0
 		selection_changed.emit()
 	else:
@@ -495,6 +501,7 @@ func switch_bar(step: int) -> void:
 	build_bar = bars[bar_index]
 	WorldState.build_bar_index = bar_index
 	_picked = null
+	_clear_copied_state()
 	_cable_from = 0
 	selection_changed.emit()
 
@@ -610,6 +617,7 @@ func _select_slot(index: int) -> void:
 	cancel_carry()
 	selected_slot = index
 	_picked = null
+	_clear_copied_state()
 	_cable_from = 0
 	selection_changed.emit()
 
@@ -665,6 +673,12 @@ func _pick_building() -> void:
 		selection_changed.emit()
 	rotation_steps = view.placed.rotation # copia también el giro, como el cuentagotas de Satisfactory
 	output_turn = view.placed.output_turn # y el lado de la salida de una caja logística
+	_clear_copied_state() # y la receta o lo que cosecha (sesión 48); va después de elegir casilla, que ya lo borra
+	_copy_source = data
+	if view.placed.is_machine() and not data.recipes.is_empty():
+		_copied_recipe = view.placed.recipe
+	if view.placed.is_harvester():
+		_copied_harvest = view.placed.harvest_target
 	if not active:
 		_set_active(true)
 
@@ -837,9 +851,28 @@ func _try_place() -> void:
 		return
 	for item: ItemData in building.cost:
 		inventory.remove_item(item, building.cost[item])
+	_apply_copied_state(result)
 	_play_sound(PLACE_SOUND, BuildingView.cable_anchor(result))
 	_play_link_sounds(island, result)
 	placed.emit(result)
+
+
+## Pone en la copia recién colocada la configuración cogida con el cuentagotas (sesión 48): la receta de la máquina o lo que
+## cosecha el talador. Solo si es del mismo tipo que la original; `set_recipe` ya rechaza una receta que no sea suya.
+func _apply_copied_state(result: PlacedBuilding) -> void:
+	if _copy_source == null or result.data != _copy_source:
+		return
+	if _copied_recipe != null and result.is_machine():
+		result.set_recipe(_copied_recipe)
+	if _copied_harvest != &"" and result.is_harvester():
+		result.harvest_target = _copied_harvest
+
+
+## Olvida la configuración copiada: al elegir otra casilla de la barra, otra barra o una construcción del catálogo.
+func _clear_copied_state() -> void:
+	_copy_source = null
+	_copied_recipe = null
+	_copied_harvest = &""
 
 
 ## Un clic por cada puerto de `placed` que ha quedado conectado, en esa casilla, tras el golpe de colocar.

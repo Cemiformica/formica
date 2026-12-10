@@ -83,6 +83,12 @@ var vein_output: Dictionary[ItemData, int] = {}
 ## Solo generadores: fusible saltado. Una red está cortada si alguno de sus generadores lo tiene (D-068).
 var fuse_tripped: bool = false
 
+## Solo parcelas de cultivo (sesión 48, abono): cargas de abono que le quedan. Lo que crece encima va `FERTILIZER_SPEED`
+## veces más rápido y cada vez que algo madura (o una palmera da fruto) se gasta una. Abonar la llena (`IslandState.fertilize`).
+const FERTILIZER_CHARGES: int = 3
+const FERTILIZER_SPEED: float = 1.5
+var fertilizer_charges: int = 0
+
 
 func _init(p_id: int, p_data: BuildingData, p_origin: Vector2i, p_rotation: int = 0, p_flipped: bool = false,
 		p_turn: int = 0) -> void:
@@ -744,6 +750,8 @@ func to_data() -> Dictionary:
 		result["target"] = String(harvest_target)
 	if data.power > 0.0:
 		result["fuse"] = fuse_tripped
+	if data.plant_height > 0.0 and fertilizer_charges > 0:
+		result["fert"] = fertilizer_charges   # solo parcelas abonadas: las partidas antiguas no cambian
 	if is_belt():
 		var items: Array = []
 		for i: int in belt_items.size():
@@ -795,6 +803,8 @@ static func from_data(entry: Dictionary) -> PlacedBuilding:
 	elif placed.is_storage():
 		placed.output.load_data(_as_array(entry.get("out")))
 	placed.fuse_tripped = entry.get("fuse", false) == true
+	if building_data.plant_height > 0.0:
+		placed.fertilizer_charges = clampi(int(entry.get("fert", 0)), 0, FERTILIZER_CHARGES)
 	if placed.is_belt():
 		for belt_entry: Variant in _as_array(entry.get("belt")):
 			if not belt_entry is Dictionary or placed.belt_items.size() >= building_data.belt_capacity:

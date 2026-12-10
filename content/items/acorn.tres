@@ -10,3 +10,4 @@ name_key = "ITEM_ACORN"
 icon = ExtResource("2_icon")
 color = Color(0.55, 0.45, 0.2, 1)
 plants_tree = &"oak"
+source_key = "SOURCE_ACORN"

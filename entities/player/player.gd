@@ -202,6 +202,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if ready_to_use and planter.held_seed() != null:
 			planter.try_plant()
 			_using = false
+		elif ready_to_use and planter.held_fertilizer() != null:
+			planter.try_fertilize()   # abono (sesión 48): se echa en una parcela
+			_using = false
 		else:
 			_using = ready_to_use
 	elif event.is_action_released("use_tool"):

@@ -10,3 +10,4 @@ name_key = "ITEM_RUSH_CUTTING"
 icon = ExtResource("2_icon")
 color = Color(0.5, 0.45, 0.25, 1)
 plants_tree = &"rush"
+source_key = "SOURCE_RUSH_CUTTING"

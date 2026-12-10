@@ -75,6 +75,20 @@ func _ready() -> void:
 	_check("como mucho 6 módulos", WorldState.backpack_modules() == WorldState.MAX_BACKPACK_MODULES
 			and not WorldState.add_backpack_module())
 
+	# 7) Ítems descubiertos (sesión 48, libro de recetas): lo que entra en la mochila queda descubierto y se guarda;
+	# una partida nueva empieza sin nada.
+	WorldState.reset()
+	var stone: ItemData = Content.find_item(&"stone")
+	_check("partida nueva: nada descubierto", not WorldState.is_discovered(wood) and WorldState.discovered_items.is_empty())
+	WorldState.player_inventory.add_item(wood, 3)
+	WorldState.player_inventory.remove_item(wood, 3)
+	_check("la madera que pasó por la mochila queda descubierta", WorldState.is_discovered(wood)
+			and not WorldState.is_discovered(stone))
+	_check("guardar con la madera descubierta", SaveSystem.save_game(TEST_PATH) == "SAVE_DONE")
+	WorldState.reset()
+	_check("cargar: sigue descubierta aunque ya no esté en la mochila", SaveSystem.load_game(TEST_PATH) == "LOAD_DONE"
+			and WorldState.is_discovered(wood) and not WorldState.is_discovered(stone))
+
 	_delete_test_files()
 	WorldState.reset()
 	if _failures == 0:

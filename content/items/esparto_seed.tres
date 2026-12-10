@@ -10,3 +10,4 @@ name_key = "ITEM_ESPARTO_SEED"
 icon = ExtResource("2_icon")
 color = Color(0.82, 0.72, 0.48, 1)
 plants_tree = &"esparto"
+source_key = "SOURCE_ESPARTO_SEED"
