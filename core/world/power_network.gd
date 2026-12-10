@@ -27,7 +27,7 @@ func add(placed: PlacedBuilding) -> void:
 		if placed.fuse_tripped:
 			_tripped = true
 	elif placed.data.power < 0.0:
-		demand -= placed.data.power
+		demand -= placed.power_draw()   # una bomba gasta según sus salidas conectadas (sesión 51)
 
 
 ## ¿Pide más de lo que genera?

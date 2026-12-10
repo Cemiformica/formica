@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="BuildingData" format=3]
+
+[ext_resource type="Script" path="res://core/content/building_data.gd" id="1_building"]
+[ext_resource type="Script" path="res://core/content/item_data.gd" id="2_itemscript"]
+[ext_resource type="Resource" path="res://content/items/copper_ingot.tres" id="3_copper"]
+[ext_resource type="PackedScene" path="res://assets/models/buildings/pipe.glb" id="4_model"]
+[ext_resource type="Texture2D" path="res://assets/textures/icons/buildings/pipe.png" id="90_icon"]
+
+[resource]
+script = ExtResource("1_building")
+id = &"pipe"
+footstep_surface = &"metal"
+name_key = "BUILDING_PIPE"
+icon = ExtResource("90_icon")
+category = &"fluids"
+scene = ExtResource("4_model")
+size = Vector2i(1, 1)
+cost = Dictionary[ExtResource("2_itemscript"), int]({
+ExtResource("3_copper"): 1
+})
+connect_group = &"pipe"
+is_pipe = true

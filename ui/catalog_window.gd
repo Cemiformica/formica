@@ -368,7 +368,10 @@ func _show_detail(entry: Resource) -> void:
 	if entry is BuildingData:
 		var data := entry as BuildingData
 		_detail_kind.text = tr("CATALOG_KIND") % [category, data.size.x, data.size.y]
-		if data.power > 0.0:
+		if data.pump_flow > 0.0:
+			_detail_power.text = tr("CATALOG_PUMP_USES") % [roundi(data.pump_power), roundi(data.pump_flow)]
+			_detail_power.add_theme_color_override("font_color", COLOR_CONSUMES)
+		elif data.power > 0.0:
 			_detail_power.text = tr("CATALOG_POWER_MAKES") % roundi(data.power)
 			_detail_power.add_theme_color_override("font_color", UiStyle.AMBER)
 		elif data.power < 0.0:

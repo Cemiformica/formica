@@ -99,6 +99,23 @@ var _turned_ports: Dictionary = {}
 ## Toma de cable: 0 = no se conecta; más de 0 = tiene toma, sin tope de cables desde la sesión 36. El poste
 ## lleva 4 y las máquinas 1 solo para distinguirlos (`BuildingView.is_pole`).
 @export_range(0, 8) var power_connections: int = 0
+## Fluidos (sesión 51, `Fluidos.md`). Fluido que da la bomba o que usa la máquina o el depósito (null = no usa fluidos).
+@export var fluid: FluidData
+## Bombas (el pozo, César: «una veta de agua portátil»): litros por minuto y puntos de energía que da y gasta CADA
+## salida de tubería conectada. Sin tuberías conectadas no da ni gasta. 0 = no es bomba. Una bomba lleva además
+## `power` negativo (−1) solo para contar como consumidor eléctrico; lo que gasta de verdad sale de `pump_power`.
+@export var pump_flow: float = 0.0
+@export var pump_power: float = 0.0
+## Máquinas con agua por tubería: litros por minuto que piden mientras estén conectadas.
+@export var fluid_demand: float = 0.0
+## Depósitos: litros que guardan.
+@export var tank_liters: float = 0.0
+## Tuberías (sesión 51): una construcción de 1 × 1 que une por sus cuatro lados con otras tuberías y con los puertos de
+## fluidos de las máquinas que miran hacia ella.
+@export var is_pipe: bool = false
+## Puertos de fluidos (como `ports`, pero para tuberías): casilla local, lado y giro como los de ítems; `kind` y
+## `item_filter` no se usan. El pozo tiene 8 (2 por lado); una máquina con agua, uno o más.
+@export var fluid_ports: Array[PortData] = []
 ## Puertos de entrada y salida (cintas). Se definen sin girar; giran y se reflejan con la construcción.
 @export var ports: Array[PortData] = []
 

@@ -83,6 +83,13 @@ var vein_output: Dictionary[ItemData, int] = {}
 ## Solo generadores: fusible saltado. Una red está cortada si alguno de sus generadores lo tiene (D-068).
 var fuse_tripped: bool = false
 
+## Solo bombas (sesión 51): salidas de tubería conectadas ahora. Las pone `IslandState` al rehacer las redes de
+## fluidos; no se guarda (sale de las tuberías).
+var pump_outlets: int = 0
+## Con puertos de fluidos (sesión 51): cuáles tienen tubería o puerto delante, en el orden de `data.fluid_ports`. Lo pone
+## `IslandState` con las redes de fluidos; no se guarda. La vista quita el tapón de los que están conectados.
+var fluid_links: Array[bool] = []
+
 ## Solo parcelas de cultivo (sesión 48, abono): cargas de abono que le quedan. Lo que crece encima va `FERTILIZER_SPEED`
 ## veces más rápido y cada vez que algo madura (o una palmera da fruto) se gasta una. Abonar la llena (`IslandState.fertilize`).
 const FERTILIZER_CHARGES: int = 3
@@ -99,6 +106,8 @@ func _init(p_id: int, p_data: BuildingData, p_origin: Vector2i, p_rotation: int 
 	flipped = p_flipped
 	if data.has_turns():
 		output_turn = posmod(p_turn, data.turn_count())
+	elif data.is_pipe:
+		output_turn = posmod(p_turn, 3)   # tubería (sesión 51): recta o curva, ver `pipe_ends_for`
 	if data.recipe != null:
 		recipe = data.recipe
 		# Casillas de entrada por función, iguales para todas las recetas (sesión 49, César): una para el combustible,
@@ -140,6 +149,41 @@ func _init(p_id: int, p_data: BuildingData, p_origin: Vector2i, p_rotation: int 
 		# Almacén (arcón o caja logística): admite cualquier ítem.
 		var any_item: Array[ItemData] = []
 		output = Inventory.new(data.storage_slots, any_item, true)
+
+
+## Energía que da (+) o gasta (−) ahora, en puntos. Casi siempre `data.power`; una bomba gasta `pump_power` por cada
+## salida de tubería conectada (sesión 51), así que su consumo cambia al conectar o quitar tuberías.
+func power_draw() -> float:
+	if data.pump_flow > 0.0:
+		return -data.pump_power * pump_outlets
+	return data.power
+
+
+## Tuberías (sesión 51, César: «como las cintas»): sus dos extremos, como máscara de bits por lado de la cuadrícula
+## (`1 << PortData.PortSide`). Delante, el lado al que mira (`rotation`); detrás, según `output_turn`: 0 = el lado
+## contrario (recta), 1 = el de su derecha y 2 = el de su izquierda (curva). Una tubería solo se une con una vecina por
+## un extremo, suyo o de la vecina: dos tramos paralelos no se tocan y uno que acaba contra otro hace una T.
+func pipe_ends() -> int:
+	return pipe_ends_for(rotation, output_turn) if data.is_pipe else 0
+
+
+static func pipe_ends_for(p_rotation: int, turn: int) -> int:
+	var front: int = posmod(p_rotation, 4)
+	var back: int = (front + 2) % 4
+	if turn == 1:
+		back = (front + 1) % 4
+	elif turn == 2:
+		back = (front + 3) % 4
+	return (1 << front) | (1 << back)
+
+
+func has_pipe_end(side: int) -> bool:
+	return (pipe_ends() & (1 << side)) != 0
+
+
+## Litros por minuto que da ahora una bomba (0 si no lo es o no tiene tuberías conectadas).
+func pump_supply() -> float:
+	return data.pump_flow * pump_outlets if data.pump_flow > 0.0 else 0.0
 
 
 ## Las recetas que se pueden elegir: `data.recipes` o, si no hay lista, solo la de `data.recipe` (sesión 47).
@@ -770,7 +814,7 @@ func to_data() -> Dictionary:
 		"r": rotation,
 		"flip": flipped,
 	}
-	if data.has_turns():
+	if data.has_turns() or data.is_pipe:
 		result["turn"] = output_turn
 	if is_machine():
 		result["in"] = input.to_data()

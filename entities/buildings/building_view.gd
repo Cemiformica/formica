@@ -30,6 +30,8 @@ const ARROW_COLOR: Color = Color(0.85, 0.85, 0.8)
 ## Puertos estándar (D-079): se modelan en el lado norte de su casilla, con el origen en su centro.
 const PORT_INPUT_SCENE: PackedScene = preload("res://assets/models/buildings/port_input.glb")
 const PORT_OUTPUT_SCENE: PackedScene = preload("res://assets/models/buildings/port_output.glb")
+## Puerto de fluidos (sesión 51): el de las cintas con el bisel y los tornillos azules (`Fluidos.md` §4).
+const PORT_FLUID_SCENE: PackedScene = preload("res://assets/models/buildings/port_fluid.glb")
 ## Color del borne con un cable conectado (verde brillante, petición de César: se entiende mejor).
 const CABLE_LIGHT_COLOR: Color = Color(0.6, 0.95, 0.3)
 ## Brasa: color encendido, color apagado, brillo máximo y velocidad de encendido y apagado (por segundo).
@@ -178,6 +180,13 @@ var _belt_end_back: Node3D = null
 var _belt_end_front: Node3D = null
 var _belt_join_back: Node3D = null
 var _belt_join_front: Node3D = null
+## Acople con el puerto (sesión 51, César): capota en arco en el extremo unido a una máquina, y las puntas de los largueros,
+## que se esconden ahí (la franja naranja de la capota sigue el larguero). `_belt_dock_sides`: lados sin girar con máquina.
+var _belt_dock_back: Node3D = null
+var _belt_dock_front: Node3D = null
+var _belt_rail_tip_back: Node3D = null
+var _belt_rail_tip_front: Node3D = null
+var _belt_dock_sides: Array[int] = []
 var _belt_in_port: int = -1
 var _belt_out_port: int = -1
 ## ¿Tiene la cinta alguna salida conectada? (el ítem de delante puede asomar por ella al dibujarlo)
@@ -231,6 +240,8 @@ var _plugs_shown: bool = false
 var _socket_cables: Dictionary[int, int] = {}
 ## Modelo con piezas de unión (sesión 32); null si no se une con nada.
 var _join_model: Node3D = null
+## Con puertos de fluidos (sesión 51, el pozo): su modelo, para quitar el tapón (`fluid_cap_<n>`) de los puertos conectados.
+var _fluid_model: Node3D = null
 ## Parcela de cultivo (sesión 48, abono): grumos de abono sobre la tierra, tantos como cargas le queden. No se oscurece la
 ## tierra (César: parecería mojada, y eso queda para el riego): los grumos se ven quietos, como abono echado.
 const FERTILIZER_CRUMBS_PER_CHARGE: int = 14
@@ -321,11 +332,16 @@ const DROP_HEIGHT: float = 0.2
 const DROP_FALL_TIME: float = 0.12
 
 
+## Altura del choque de una tubería (sesión 51): lo alto del nudo y su mirilla.
+const PIPE_HEIGHT: float = 0.56
+
 ## Altura de la construcción: la de `BuildingData.height` si la tiene (modelos reales); si no, la de la
 ## pieza provisional: palo alto para los postes, losa para los generadores, caja para el resto.
 static func body_height(data: BuildingData) -> float:
 	if data.plant_height > 0.0:
 		return data.plant_height   # parcela de cultivo (sesión 32): baja, se pasa por encima
+	if data.is_pipe:
+		return PIPE_HEIGHT   # tubería (sesión 51): baja, se salta
 	if data.height > 0:
 		return float(data.height)
 	if is_pole(data):
@@ -400,13 +416,81 @@ static func show_joins(model: Node3D, is_open: Callable) -> void:
 		(node as Node3D).visible = shown
 
 
+## Casilla vecina (relativa) hacia la que mira el lado `letter` («n», «e», «s», «w») del modelo sin girar, con su giro.
+static func _join_offset(model: Node3D, letter: String) -> Vector2i:
+	var world: Vector3 = model.global_basis * JOIN_DIRS[letter] if model.is_inside_tree() \
+			else model.transform.basis * JOIN_DIRS[letter]
+	var length: float = maxf(absf(world.x) + absf(world.z), 0.001)
+	return Vector2i(roundi(world.x / length), roundi(world.z / length))
+
+
+## Tubería (sesión 51, v2): cada cuántas casillas lleva soporte una recta (en las coordenadas de la isla, así no depende
+## de dónde empezó el tramo). La caja de unión lleva siempre el suyo; las curvas, ninguno.
+const PIPE_SUPPORT_EVERY: int = 4
+const PIPE_SHAPES: Dictionary[String, String] = {"ns": "pipe_straight_ns", "ew": "pipe_straight_ew", "ne": "pipe_bend_ne",
+		"es": "pipe_bend_es", "sw": "pipe_bend_sw", "nw": "pipe_bend_wn"}
+
+
+## Enseña la forma de una tubería: recta con dos lados opuestos abiertos, curva con dos lados vecinos y, si no, caja de
+## unión con un brazo por lado abierto. `side_state` dice qué hay en cada casilla vecina (`IslandState.PIPE_SIDE_*`);
+## donde hay un puerto, brida. `cell` es la casilla de la tubería (para los soportes de las rectas).
+static func show_pipe_shape(model: Node3D, side_state: Callable, cell: Vector2i) -> void:
+	var state: Dictionary[String, int] = {}
+	var opened: String = ""
+	for letter: String in ["n", "e", "s", "w"]:
+		state[letter] = side_state.call(_join_offset(model, letter))
+		if state[letter] != IslandState.PIPE_SIDE_CLOSED:
+			opened += letter
+	var shape: String = PIPE_SHAPES.get(opened, "pipe_hub") if opened.length() == 2 else "pipe_hub"
+	var hub: bool = shape == "pipe_hub"
+	var support: bool = hub
+	if shape.begins_with("pipe_straight"):
+		# Rectas: soporte al principio y al final del tramo (extremo libre o junto a una máquina) y cada 4 casillas.
+		var axis: Vector2i = _join_offset(model, "e" if shape == "pipe_straight_ew" else "n")
+		support = posmod(cell.x if axis.x != 0 else cell.y, PIPE_SUPPORT_EVERY) == 0
+		for letter: String in state:
+			support = support or state[letter] == IslandState.PIPE_SIDE_FREE or state[letter] == IslandState.PIPE_SIDE_PORT
+	for piece: String in PIPE_SHAPES.values():
+		_set_piece(model, piece, piece == shape)
+	_set_piece(model, "pipe_hub", hub)
+	_set_piece(model, "pipe_support", support)
+	_set_piece(model, "pipe_clamp_ew", support and shape == "pipe_straight_ew")
+	_set_piece(model, "pipe_clamp_ns", support and shape == "pipe_straight_ns")
+	for letter: String in state:
+		_set_piece(model, "pipe_arm_" + letter, hub and state[letter] != IslandState.PIPE_SIDE_CLOSED)
+		_set_piece(model, "pipe_flange_" + letter, state[letter] == IslandState.PIPE_SIDE_FREE)   # tapa en el extremo libre
+
+
+static func _set_piece(model: Node3D, piece: String, shown: bool) -> void:
+	var node := model.find_child(piece, true, false) as Node3D
+	if node != null:
+		node.visible = shown
+
+
 ## Vuelve a mirar las vecinas y enseña las piezas de unión que tocan (lo llama `IslandView` al poner o quitar algo).
 func refresh_joins() -> void:
+	_refresh_fluid_caps()
 	if _join_model == null or placed == null or island == null:
 		return
 	var group: StringName = placed.data.connect_group
 	var origin: Vector2i = placed.origin
+	if placed.data.is_pipe:
+		# Tubería (sesión 51): recta, curva o caja de unión según las vecinas y los puertos de fluidos que la miran.
+		var ends: int = placed.pipe_ends()
+		show_pipe_shape(_join_model, func(offset: Vector2i) -> int: return island.pipe_side_state(origin, offset, ends), origin)
+		return
 	show_joins(_join_model, func(offset: Vector2i) -> bool: return island.joins_at(origin + offset, group))
+
+
+## Tapones de los puertos de fluidos: se ven solo en los que no tienen tubería ni puerto delante.
+func _refresh_fluid_caps() -> void:
+	if _fluid_model == null or placed == null or island == null:
+		return
+	island.get_fluid_network(placed.id)   # recalcula las redes (y `fluid_links`) si algo cambió
+	for i: int in placed.data.fluid_ports.size():
+		var cap := _fluid_model.find_child("fluid_cap_%d" % i, true, false) as Node3D
+		if cap != null:
+			cap.visible = i >= placed.fluid_links.size() or not placed.fluid_links[i]
 
 
 ## Punto del mundo donde se engancha un cable a esta construcción. Con tomas (sesión 36): la punta de la clavija
@@ -568,6 +652,7 @@ func setup(p_placed: PlacedBuilding, p_island: IslandState) -> void:
 			_insulators.append(ring as MeshInstance3D)
 		_insulators.sort_custom(func(a: MeshInstance3D, b: MeshInstance3D) -> bool: return String(a.name) < String(b.name))
 		_add_port_models()
+		_add_fluid_port_models()
 		show_output_tunnel(model, placed.output_turn)
 		show_port_variant(model, placed.data, placed.output_turn)
 		_setup_machine_visuals(model)
@@ -577,6 +662,9 @@ func setup(p_placed: PlacedBuilding, p_island: IslandState) -> void:
 		if placed.data.connect_group != &"":
 			_join_model = model
 			refresh_joins()
+		if not placed.data.fluid_ports.is_empty():
+			_fluid_model = model
+			_refresh_fluid_caps()
 	elif is_pole(placed.data):
 		_add_box(Vector3(0.2, height, 0.2), Vector3(0.0, height * 0.5, 0.0), POLE_COLOR)
 	else:
@@ -849,6 +937,12 @@ func _setup_belt() -> void:
 		model.rotation.y = GridMath.rotation_to_yaw(placed.rotation)
 		add_child(model)
 		_belt_end_back = model.find_child("belt_end_back", true, false) as Node3D
+		_belt_dock_back = model.find_child("belt_dock_back", true, false) as Node3D
+		_belt_dock_front = model.find_child("belt_dock_front", true, false) as Node3D
+		_belt_rail_tip_back = model.find_child("belt_rail_tip_back", true, false) as Node3D
+		_belt_rail_tip_front = model.find_child("belt_rail_tip_front", true, false) as Node3D
+		_set_piece_visible(_belt_dock_back, false)
+		_set_piece_visible(_belt_dock_front, false)
 		_belt_end_front = model.find_child("belt_end_front", true, false) as Node3D
 		_belt_join_back = model.find_child("belt_join_back", true, false) as Node3D
 		_belt_join_front = model.find_child("belt_join_front", true, false) as Node3D
@@ -880,6 +974,7 @@ func _setup_belt() -> void:
 		var originals: Dictionary = {}
 		originals["open"] = model.find_child("belt_hub_arm_open", true, false)
 		originals["closed"] = model.find_child("belt_hub_arm_closed", true, false)
+		originals["tip"] = model.find_child("belt_hub_arm_tip", true, false)   # puntas de los largueros (sesión 51)
 		for side: int in 4:
 			var arm: Dictionary = {}
 			for key: String in originals:
@@ -1565,6 +1660,16 @@ func _add_port_models() -> void:
 		_port_tongues.append(tongue)
 
 
+## Un puerto de fluidos azul por cada `fluid_ports`, colocado como los de las cintas.
+func _add_fluid_port_models() -> void:
+	for port: PortData in placed.data.fluid_ports:
+		var port_model := PORT_FLUID_SCENE.instantiate() as Node3D
+		var cell: Vector2i = port.get_grid_cell(placed.origin, placed.data.size, placed.rotation, placed.flipped)
+		port_model.position = GridMath.cell_center(cell, position.y) - position
+		port_model.rotation.y = GridMath.rotation_to_yaw(port.get_grid_side(placed.rotation, placed.flipped))
+		add_child(port_model)
+
+
 ## Enseña la lengüeta de los puertos conectados. `linked`: índices de `placed.get_ports()` con conexión.
 ## En una cinta con modelo, decide en cada extremo si se ve la vuelta de banda o el tramo de unión.
 func set_linked_ports(linked: Array[int]) -> void:
@@ -1577,6 +1682,14 @@ func set_linked_ports(linked: Array[int]) -> void:
 		for link: Dictionary in island.get_links_from(placed.id):
 			sides[(link["out"] as PortData).side] = PortData.Kind.OUTPUT
 		_belt_out_linked = not island.get_links_from(placed.id).is_empty()
+		# Lados unidos a una máquina (no a otra cinta): ahí va el acople (sesión 51).
+		_belt_dock_sides.clear()
+		for link: Dictionary in island.get_links_into(placed.id):
+			if not (link["from"] as PlacedBuilding).is_belt():
+				_belt_dock_sides.append((link["in"] as PortData).side)
+		for link: Dictionary in island.get_links_from(placed.id):
+			if not (link["to"] as PlacedBuilding).is_belt():
+				_belt_dock_sides.append((link["out"] as PortData).side)
 		_update_belt_shape(sides)
 		return
 	for i: int in _port_tongues.size():
@@ -1659,6 +1772,41 @@ func _update_belt_shape(sides: Dictionary[int, int]) -> void:
 				if corner[piece_key] is Node3D:
 					(corner[piece_key] as Node3D).rotation.y = GridMath.rotation_to_yaw(quarter)
 
+	# Acople con el puerto (sesión 51): capota en los extremos unidos a una máquina, en la recta y en la curva. Los modelos
+	# están en el extremo sur (detrás) y en el norte (delante); se giran hasta su lado. Con capota, sin punta de larguero.
+	var dock_back_side: int = -1
+	var dock_front_side: int = -1
+	if _belt_shape == BeltShape.STRAIGHT:
+		dock_back_side = (PortData.PortSide.SOUTH + straight_quarter) % 4
+		dock_front_side = (PortData.PortSide.NORTH + straight_quarter) % 4
+	elif _belt_shape == BeltShape.CORNER:
+		dock_back_side = _belt_corner_entry
+		dock_front_side = _belt_corner_exit
+	var back_docked: bool = dock_back_side >= 0 and _belt_dock_sides.has(dock_back_side)
+	var front_docked: bool = dock_front_side >= 0 and _belt_dock_sides.has(dock_front_side)
+	# Cruce (César: una T junto al puerto perdía el acople): sus brazos abiertos que dan a una máquina, hasta dos.
+	if _belt_shape == BeltShape.HUB:
+		var docked: Array[int] = []
+		for side: int in _belt_dock_sides:
+			if sides.has(side) and not docked.has(side):
+				docked.append(side)
+		front_docked = docked.size() >= 1
+		back_docked = docked.size() >= 2
+		dock_front_side = docked[0] if front_docked else -1
+		dock_back_side = docked[1] if back_docked else -1
+	_set_piece_visible(_belt_dock_back, back_docked)
+	_set_piece_visible(_belt_dock_front, front_docked)
+	if _belt_dock_back != null and back_docked:
+		_belt_dock_back.rotation.y = GridMath.rotation_to_yaw(posmod(dock_back_side - PortData.PortSide.SOUTH, 4))
+	if _belt_dock_front != null and front_docked:
+		_belt_dock_front.rotation.y = GridMath.rotation_to_yaw(posmod(dock_front_side - PortData.PortSide.NORTH, 4))
+	var straight_shape: bool = _belt_shape == BeltShape.STRAIGHT
+	_set_piece_visible(_belt_rail_tip_back, straight_shape and not back_docked)
+	_set_piece_visible(_belt_rail_tip_front, straight_shape and not front_docked)
+	for tip: Node3D in [_belt_rail_tip_back, _belt_rail_tip_front]:
+		if tip != null:
+			tip.rotation.y = GridMath.rotation_to_yaw(straight_quarter)
+
 	# Cruce: boca abierta donde hay unión, pared donde no, y la banda según el camino.
 	var hub: bool = _belt_shape == BeltShape.HUB
 	_set_piece_visible(_belt_hub, hub)
@@ -1667,6 +1815,8 @@ func _update_belt_shape(sides: Dictionary[int, int]) -> void:
 		var linked: bool = hub and sides.has(side)
 		_set_piece_visible(arm.get("open"), linked)
 		_set_piece_visible(arm.get("closed"), hub and not linked)
+		# Con acople, el larguero acaba en su franja naranja (sesión 51): sin punta.
+		_set_piece_visible(arm.get("tip"), linked and side != dock_front_side and side != dock_back_side)
 	# Esquinas: con los dos lados abiertos, poste en inglete; con uno cerrado, su pared sigue recta hasta la boca
 	# de al lado (César: en la T se veían esquinas donde tenía que ir pared recta).
 	for post_corner: int in _belt_hub_posts:

@@ -310,7 +310,7 @@ func _build_hint() -> Array[PackedStringArray]:
 			if _builder.is_held_picked():
 				parts.append(_note_hint(tr("BUILD_HINT_HELD") % tr(held.name_key)))
 			parts.append(_key_hint(&"build_place", "BUILD_HINT_PLACE"))
-			if held.belt_speed > 0.0:
+			if held.belt_speed > 0.0 or held.is_pipe:   # tramo de cintas o de tuberías
 				parts.append(PackedStringArray(["%s + %s" % [InputLabels.action_text(&"build_place"), tr("INPUT_DRAG")],
 						tr("BUILD_HINT_BELT_LINE")]))
 			parts.append(_key_hint(&"build_rotate", "BUILD_HINT_ROTATE"))

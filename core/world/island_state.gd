@@ -108,6 +108,12 @@ var taut_cables: Dictionary[Vector2i, bool] = {}
 var _networks: Array[PowerNetwork] = []
 var _network_by_id: Dictionary[int, PowerNetwork] = {}
 var _networks_dirty: bool = true
+## Redes de fluidos (sesión 51): grupos de tuberías y construcciones con puertos de fluidos que se tocan. Se recalculan
+## solo cuando se coloca, quita o carga algo. Al recalcularlas se rehace la red eléctrica si cambia el consumo de
+## algún pozo (gasta según las salidas conectadas).
+var _fluid_networks: Array[FluidNetwork] = []
+var _fluid_network_by_id: Dictionary[int, FluidNetwork] = {}
+var _fluids_dirty: bool = true
 
 ## Siguiente id libre. Nunca se reutilizan ids, ni tras quitar ni tras cargar.
 var _next_id: int = 1
@@ -181,6 +187,7 @@ func place(data: BuildingData, origin: Vector2i, rotation: int = 0, flipped: boo
 	_next_id += 1
 	_links_dirty = true
 	_networks_dirty = true
+	_fluids_dirty = true
 	building_placed.emit(placed)
 	return placed
 
@@ -215,6 +222,7 @@ func drop(placed: PlacedBuilding, origin: Vector2i, rotation: int = 0, flipped: 
 	buildings[placed.id] = placed
 	_links_dirty = true
 	_networks_dirty = true
+	_fluids_dirty = true
 	# La vista distingue soltar de construir (C2b): al soltar no hay efecto de construir.
 	_dropping = true
 	building_placed.emit(placed)
@@ -254,6 +262,7 @@ func remove(id: int) -> PlacedBuilding:
 	cables = kept
 	_links_dirty = true
 	_networks_dirty = true
+	_fluids_dirty = true
 	if had_cables:
 		cables_changed.emit()
 	building_removed.emit(placed)
@@ -363,6 +372,7 @@ func load_data(data: Dictionary) -> void:
 	_rock_timer = clampf(float(data.get("rock_timer", 0.0)), 0.0, ROCK_SPAWN_TIME)
 	_sticks_timer = clampf(float(data.get("sticks_timer", 0.0)), 0.0, STICKS_SPAWN_TIME)
 	_networks_dirty = true
+	_fluids_dirty = true
 	var max_id: int = 0
 	var list: Variant = data.get("buildings", [])
 	if list is Array:
@@ -712,6 +722,8 @@ func _cable_key(a: int, b: int) -> Vector2i:
 ## Agrupa en redes las construcciones unidas por cables (búsqueda en anchura).
 ## Una construcción con conexiones pero sin cables forma una red ella sola.
 func _rebuild_networks() -> void:
+	if _fluids_dirty:
+		_rebuild_fluid_networks()   # fija las salidas conectadas de los pozos, de las que depende su consumo
 	_networks.clear()
 	_network_by_id.clear()
 	var neighbours: Dictionary[int, Array] = {}
@@ -737,6 +749,133 @@ func _rebuild_networks() -> void:
 					pending.append(other)
 		_networks.append(network)
 	_networks_dirty = false
+
+
+# --- Fluidos (sesión 51, `Fluidos.md`) ---
+
+## Redes de fluidos actuales (las recalcula si algo cambió).
+func get_fluid_networks() -> Array[FluidNetwork]:
+	if _fluids_dirty:
+		_rebuild_fluid_networks()
+	return _fluid_networks
+
+
+## Red de fluidos de una construcción, o null si no está en ninguna (no es tubería ni tiene puertos de fluidos).
+func get_fluid_network(id: int) -> FluidNetwork:
+	if _fluids_dirty:
+		_rebuild_fluid_networks()
+	return _fluid_network_by_id.get(id, null)
+
+
+## Agrupa en redes las tuberías y las construcciones con puertos de fluidos que se tocan (búsqueda en anchura). Dos
+## tuberías vecinas se unen; un puerto de fluidos se une a la tubería que tiene delante o a otro puerto de fluidos que
+## lo mira de frente. Cuenta de paso las salidas conectadas de cada construcción (`PlacedBuilding.pump_outlets`).
+func _rebuild_fluid_networks() -> void:
+	_fluid_networks.clear()
+	_fluid_network_by_id.clear()
+	_fluids_dirty = false
+	var neighbours: Dictionary[int, Array] = {}
+	var outlets: Dictionary[int, int] = {}
+	for id: int in buildings:
+		var placed: PlacedBuilding = buildings[id]
+		if placed.data.is_pipe:
+			for side: int in 4:
+				var other: PlacedBuilding = get_at(placed.origin + PortData.side_offset(side as PortData.PortSide))
+				# Solo por un extremo (sesión 51): el de esta tubería o el de la vecina.
+				if other != null and other.data.is_pipe \
+						and (placed.has_pipe_end(side) or other.has_pipe_end((side + 2) % 4)):
+					_link_fluid(neighbours, id, other.id)
+		var port_links: Array[bool] = []
+		for port: PortData in placed.data.fluid_ports:
+			var cell: Vector2i = port.get_grid_cell(placed.origin, placed.data.size, placed.rotation, placed.flipped)
+			var side: PortData.PortSide = port.get_grid_side(placed.rotation, placed.flipped)
+			var target: Vector2i = cell + PortData.side_offset(side)
+			var other: PlacedBuilding = get_at(target)
+			var linked: bool = other != null and other != placed \
+					and (other.data.is_pipe or _faces_fluid_port(other, target, side))
+			port_links.append(linked)
+			if linked:
+				_link_fluid(neighbours, id, other.id)
+				outlets[id] = outlets.get(id, 0) + 1
+		placed.fluid_links = port_links
+	var power_changed: bool = false
+	for id: int in buildings:
+		var placed: PlacedBuilding = buildings[id]
+		var connected: int = outlets.get(id, 0)
+		if placed.pump_outlets != connected:
+			placed.pump_outlets = connected
+			power_changed = power_changed or placed.data.pump_flow > 0.0
+		if (not placed.data.is_pipe and placed.data.fluid_ports.is_empty()) or _fluid_network_by_id.has(id):
+			continue
+		var network := FluidNetwork.new()
+		var pending: Array[int] = [id]
+		_fluid_network_by_id[id] = network
+		while not pending.is_empty():
+			var current: int = pending.pop_back()
+			network.add(buildings[current])
+			for other_id: int in neighbours.get(current, []):
+				if not _fluid_network_by_id.has(other_id):
+					_fluid_network_by_id[other_id] = network
+					pending.append(other_id)
+		_fluid_networks.append(network)
+	if power_changed:
+		_networks_dirty = true   # un pozo gasta según sus salidas conectadas: la red eléctrica cambia
+
+
+func _link_fluid(neighbours: Dictionary[int, Array], a: int, b: int) -> void:
+	if not neighbours.has(a):
+		neighbours[a] = []
+	if not neighbours.has(b):
+		neighbours[b] = []
+	neighbours[a].append(b)
+	neighbours[b].append(a)
+
+
+## ¿Se abre el brazo de la tubería de `origin` hacia la casilla vecina `origin + offset`? Sí si ahí hay otra tubería o
+## un puerto de fluidos que la mira de frente.
+func pipe_opens_toward(origin: Vector2i, offset: Vector2i) -> bool:
+	var own: PlacedBuilding = get_at(origin)
+	return pipe_side_state(origin, offset, own.pipe_ends() if own != null else 0) != PIPE_SIDE_CLOSED
+
+
+## Qué hay al lado de la tubería de `origin` hacia `offset` (lo usan la vista y el fantasma para elegir su forma):
+## cerrado, otra tubería unida, el puerto de fluidos de una máquina que la mira o un extremo libre (ahí, tapa).
+## `own_ends`: los extremos de la tubería (`PlacedBuilding.pipe_ends`); el fantasma pasa los suyos.
+const PIPE_SIDE_CLOSED: int = 0
+const PIPE_SIDE_PIPE: int = 1
+const PIPE_SIDE_PORT: int = 2
+const PIPE_SIDE_FREE: int = 3
+
+
+func pipe_side_state(origin: Vector2i, offset: Vector2i, own_ends: int) -> int:
+	var cell: Vector2i = origin + offset
+	var side: int = PortData.PortSide.NORTH
+	if offset.x > 0:
+		side = PortData.PortSide.EAST
+	elif offset.y > 0:
+		side = PortData.PortSide.SOUTH
+	elif offset.x < 0:
+		side = PortData.PortSide.WEST
+	var mine: bool = (own_ends & (1 << side)) != 0
+	var other: PlacedBuilding = get_at(cell)
+	if other == null:
+		return PIPE_SIDE_FREE if mine else PIPE_SIDE_CLOSED
+	if other.data.is_pipe:
+		return PIPE_SIDE_PIPE if mine or other.has_pipe_end((side + 2) % 4) else PIPE_SIDE_CLOSED
+	if _faces_fluid_port(other, cell, side as PortData.PortSide):
+		return PIPE_SIDE_PORT
+	return PIPE_SIDE_FREE if mine else PIPE_SIDE_CLOSED
+
+
+## ¿Tiene `placed` un puerto de fluidos en la casilla `cell` que mira hacia el lado contrario a `side` (de frente al que mira
+## hacia él)?
+func _faces_fluid_port(placed: PlacedBuilding, cell: Vector2i, side: PortData.PortSide) -> bool:
+	var opposite: PortData.PortSide = ((side + 2) % 4) as PortData.PortSide
+	for port: PortData in placed.data.fluid_ports:
+		if port.get_grid_cell(placed.origin, placed.data.size, placed.rotation, placed.flipped) == cell \
+				and port.get_grid_side(placed.rotation, placed.flipped) == opposite:
+			return true
+	return false
 
 
 # --- Naturaleza (B2.7, D-057, D-069) ---

@@ -151,6 +151,7 @@ CATALOG_POWER,Energía,Energia,Power
 CATALOG_PRODUCTION,Producción,Producció,Production
 CATALOG_LOGISTICS,Logística,Logística,Logistics
 CATALOG_STORAGE,Almacenes,Magatzems,Storage
+CATALOG_FLUIDS,Fluidos,Fluids,Fluids
 CATALOG_LOCKED,Bloqueada,Bloquejada,Locked
 CATALOG_NO_BLUEPRINT,Sin plano,Sense plànol,No blueprint
 CATALOG_NEEDS_BLUEPRINT,Repara una estructura para aprender su plano,Repara una estructura per aprendre'n el plànol,Repair a structure to learn its blueprint
@@ -295,3 +296,9 @@ BOOK_ROUTE,Ruta completa (por unidad),Ruta completa (per unitat),Full chain (per
 BOOK_ROUTE_RAW,En bruto:,En brut:,Raw:
 BOOK_ROUTE_STATIONS,Pasa por:,Passa per:,Made in:
 BOOK_BUILD,Construir,Construir,Build
+BUILDING_PIPE,Tubería,Canonada,Pipe
+BUILDING_PIPE_DESC,Lleva agua entre pozos y máquinas. Se une a las tuberías vecinas y a los puertos de fluidos que la miran.,Porta aigua entre pous i màquines. S'uneix a les canonades veïnes i als ports de fluids que la miren.,Carries water between wells and machines. Joins neighbouring pipes and fluid ports that face it.
+BUILDING_WELL,Pozo,Pou,Well
+BUILDING_WELL_DESC,Saca agua del subsuelo en cualquier sitio. Cada salida con tubería da 8 L/min y gasta 1 de energía.,Treu aigua del subsòl a qualsevol lloc. Cada sortida amb canonada dóna 8 L/min i gasta 1 d'energia.,Draws water from underground anywhere. Each outlet with a pipe gives 8 L/min and uses 1 power.
+CATALOG_PUMP_USES,Consume %d de energía y da %d L/min por cada salida con tubería,Consumeix %d d'energia i dóna %d L/min per cada sortida amb canonada,Uses %d power and gives %d L/min per piped outlet
+FLUID_WATER,Agua,Aigua,Water

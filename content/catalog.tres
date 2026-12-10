@@ -69,6 +69,8 @@
 [ext_resource type="Resource" path="res://content/recipes/make_fertilizer.tres" id="102_make_fertilizer"]
 [ext_resource type="Resource" path="res://content/buildings/assembler.tres" id="103_assembler"]
 [ext_resource type="Resource" path="res://content/buildings/constructor.tres" id="104_constructor"]
+[ext_resource type="Resource" path="res://content/buildings/pipe.tres" id="105_pipe"]
+[ext_resource type="Resource" path="res://content/buildings/well.tres" id="106_well"]
 [ext_resource type="Resource" path="res://content/recipes/make_fabric.tres" id="70_make_fabric"]
 [ext_resource type="Resource" path="res://content/recipes/make_backpack_module.tres" id="71_make_module"]
 
@@ -76,6 +78,6 @@
 script = ExtResource("1_catalog")
 items = Array[ExtResource("2_itemscript")]([ExtResource("4_wood"), ExtResource("5_stone"), ExtResource("6_gravel"), ExtResource("13_seed"), ExtResource("90_pinecone"), ExtResource("15_ore"), ExtResource("16_charcoal"), ExtResource("17_ingot"), ExtResource("18_slag"), ExtResource("21_iron"), ExtResource("22_cell"), ExtResource("28_coil"), ExtResource("34_biter"), ExtResource("35_drill"), ExtResource("40_timber"), ExtResource("41_tile"), ExtResource("61_fiber"), ExtResource("62_rope"), ExtResource("63_esparto_seed"), ExtResource("65_plank"), ExtResource("67_rush"), ExtResource("68_rush_cutting"), ExtResource("69_fabric"), ExtResource("91_resin"), ExtResource("92_date"), ExtResource("93_date_seed"), ExtResource("94_tar"), ExtResource("96_crushed_slag"), ExtResource("97_crushed_charcoal"), ExtResource("101_fertilizer")])
 recipes = Array[ExtResource("3_recipescript")]([ExtResource("7_crush"), ExtResource("19_smelt"), ExtResource("26_charcoal_recipe"), ExtResource("32_coil_recipe"), ExtResource("36_make_biter"), ExtResource("37_make_drill"), ExtResource("42_make_timber"), ExtResource("43_make_tile"), ExtResource("64_make_rope"), ExtResource("66_make_plank"), ExtResource("70_make_fabric"), ExtResource("71_make_module"), ExtResource("95_make_tar"), ExtResource("98_crush_slag"), ExtResource("99_crush_charcoal"), ExtResource("100_resmelt_slag"), ExtResource("102_make_fertilizer")])
-buildings = Array[ExtResource("8_buildingscript")]([ExtResource("9_crusher"), ExtResource("10_conveyor"), ExtResource("11_pole"), ExtResource("12_solar"), ExtResource("14_cutter"), ExtResource("20_furnace"), ExtResource("25_extractor"), ExtResource("27_kiln"), ExtResource("29_chest"), ExtResource("30_logistic"), ExtResource("31_wheel"), ExtResource("33_workbench"), ExtResource("104_constructor"), ExtResource("103_assembler"), ExtResource("70_farm_plot")])
+buildings = Array[ExtResource("8_buildingscript")]([ExtResource("9_crusher"), ExtResource("10_conveyor"), ExtResource("11_pole"), ExtResource("12_solar"), ExtResource("14_cutter"), ExtResource("20_furnace"), ExtResource("25_extractor"), ExtResource("27_kiln"), ExtResource("29_chest"), ExtResource("30_logistic"), ExtResource("31_wheel"), ExtResource("33_workbench"), ExtResource("104_constructor"), ExtResource("103_assembler"), ExtResource("70_farm_plot"), ExtResource("105_pipe"), ExtResource("106_well")])
 veins = Array[ExtResource("23_veinscript")]([ExtResource("24_malachite")])
 repair_sites = Array[ExtResource("38_repairscript")]([ExtResource("39_test_ruin"), ExtResource("60_shelter")])

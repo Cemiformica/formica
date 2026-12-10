@@ -8,7 +8,7 @@ const CATALOG: Catalog = preload("res://content/catalog.tres")
 ## La herramienta de cable va en la barra de construcción y en el catálogo como una construcción más.
 const CABLE_TOOL: CableTool = preload("res://content/tools/cable_tool.tres")
 ## Orden de las categorías del catálogo (C2.3).
-const CATALOG_CATEGORIES: Array[StringName] = [&"power", &"production", &"logistics", &"storage"]
+const CATALOG_CATEGORIES: Array[StringName] = [&"power", &"production", &"logistics", &"fluids", &"storage"]
 
 var _items_by_id: Dictionary[StringName, ItemData] = {}
 var _recipes_by_id: Dictionary[StringName, RecipeData] = {}

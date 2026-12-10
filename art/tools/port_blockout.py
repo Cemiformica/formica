@@ -1,4 +1,5 @@
-# Puerto estándar de cinta (B3, D-079). Genera en la escena abierta dos objetos, «port_input» y
+# Puerto estándar de cinta (B3, D-079; v4 en la sesión 51: marco hexagonal alargado y redondeado, franja de color
+# alrededor de la boca, tornillos de latón y placa de flechas en relieve, como el puerto de fluidos). Genera en la escena abierta dos objetos, «port_input» y
 # «port_output», iguales salvo la flecha: verde y hacia dentro (entrada) o ámbar y hacia fuera (salida).
 # Convenciones: el puerto se modela en el lado NORTE (+Y) de una casilla de 1 m. El origen es el centro
 # de la casilla, a ras de suelo, así que Godot solo tiene que ponerlo en el centro de la casilla del
@@ -182,6 +183,90 @@ def hex_strip(bm, d_in: float, d_out: float, y0: float, y1: float) -> list:
     return faces
 
 
+# --- v4 (sesión 51, César): marco hexagonal alargado y redondeado, como el puerto de fluidos ---
+# Boca en ARCO (César: la cinta chocaba con los lados inclinados): mitad de arriba hexagonal y lados rectos abajo, con el
+# ancho del carril de la cinta (0,34 m de medio ancho a 0,23 m de alto; su franja naranja, 0,38 m). Es el perfil de la
+# artesa, «medio hexágono». Mismo alto que antes (de 0,11 a 0,49 m, centro 0,3): tubería, lengüeta y máquinas no cambian.
+# Esquinas en (x, z), en orden: punta derecha, techo, punta izquierda y abajo.
+MOUTH_ARCH = [(0.355, 0.27), (0.215, 0.49), (-0.215, 0.49), (-0.355, 0.27), (-0.355, 0.11), (0.355, 0.11)]
+BAND_ARCH = [(0.4, 0.285), (0.24, 0.535), (-0.24, 0.535), (-0.4, 0.285), (-0.4, 0.07), (0.4, 0.07)]
+FRAME_ARCH = [(0.44, 0.3), (0.27, 0.6), (-0.27, 0.6), (-0.44, 0.3), (-0.44, 0.0), (0.44, 0.0)]
+ROUND = 0.2                      # fracción de cada lado que ocupa el redondeo de las esquinas
+ROUND_POINTS = 3
+BAND_W = 0.045                   # franja de color alrededor de la boca (verde entra, ámbar sale)
+BRASS = (10, 2)
+SEAT = (5, 5)                    # rebaje donde asienta la placa de las flechas
+PLATE = (5, 4)
+
+
+def rounded_hex(w: float, h: float, k_bottom: float = None):
+    # Hexágono alargado (puntas a ±w en X, lados planos a ±h en Z) con las esquinas redondeadas; lista de (x, z).
+    # `k_bottom`: medio ancho del lado de abajo, si no es el del hexágono regular (el marco tiene el pie ancho).
+    k = w - h * math.tan(math.radians(30))
+    kb = k if k_bottom is None else k_bottom
+    corners = [Vector((w, 0.0)), Vector((k, h)), Vector((-k, h)), Vector((-w, 0.0)), Vector((-kb, -h)), Vector((kb, -h))]
+    out = []
+    for i in range(6):
+        c, prev, nxt = corners[i], corners[i - 1], corners[(i + 1) % 6]
+        a, b = c + (prev - c) * ROUND, c + (nxt - c) * ROUND
+        for n in range(ROUND_POINTS):
+            t = n / (ROUND_POINTS - 1)
+            out.append(a * (1 - t) ** 2 + c * 2 * t * (1 - t) + b * t ** 2)
+    return out
+
+
+def rounded_poly(corners):
+    # Contorno de esquinas [(x, z)] con las esquinas redondeadas (misma cantidad de puntos para todos); lista de Vector.
+    cs = [Vector(c) for c in corners]
+    out = []
+    for i in range(len(cs)):
+        c, prev, nxt = cs[i], cs[i - 1], cs[(i + 1) % len(cs)]
+        a, b = c + (prev - c) * ROUND, c + (nxt - c) * ROUND
+        for n in range(ROUND_POINTS):
+            t = n / (ROUND_POINTS - 1)
+            out.append(a * (1 - t) ** 2 + c * 2 * t * (1 - t) + b * t ** 2)
+    return out
+
+
+def poly_prism_y(bm, outline, y0: float, y1: float) -> list:
+    # Prisma a lo largo de Y con el contorno `outline` [Vector (x, z)]; devuelve sus caras.
+    back = [bm.verts.new((p.x, y0, p.y)) for p in outline]
+    front = [bm.verts.new((p.x, y1, p.y)) for p in outline]
+    faces = [bm.faces.new(back), bm.faces.new(list(reversed(front)))]
+    for i in range(len(outline)):
+        j = (i + 1) % len(outline)
+        faces.append(bm.faces.new((back[i], back[j], front[j], front[i])))
+    return faces
+
+
+def hex_annulus_y(bm, outer, inner, y0: float, y1: float, cz: float) -> dict:
+    # Aro entre dos contornos (misma cantidad de puntos) a lo largo de Y. Devuelve sus caras por grupo.
+    of = [bm.verts.new((p.x, y1, cz + p.y)) for p in outer]
+    ob = [bm.verts.new((p.x, y0, cz + p.y)) for p in outer]
+    inf = [bm.verts.new((p.x, y1, cz + p.y)) for p in inner]
+    inb = [bm.verts.new((p.x, y0, cz + p.y)) for p in inner]
+    groups = {"front": [], "back": [], "outer": [], "inner": []}
+    n = len(outer)
+    for a in range(n):
+        b = (a + 1) % n
+        groups["front"].append(bm.faces.new((inf[a], inf[b], of[b], of[a])))
+        groups["back"].append(bm.faces.new((ob[a], ob[b], inb[b], inb[a])))
+        groups["outer"].append(bm.faces.new((of[a], of[b], ob[b], ob[a])))
+        groups["inner"].append(bm.faces.new((inb[a], inb[b], inf[b], inf[a])))
+    return groups
+
+
+def prism_up(bm, outline, cx: float, cy: float, z0: float, z1: float) -> list:
+    # Prisma vertical de contorno `outline` [(x, y)] en planta; devuelve sus caras.
+    low = [bm.verts.new((cx + x, cy + y, z0)) for x, y in outline]
+    high = [bm.verts.new((cx + x, cy + y, z1)) for x, y in outline]
+    faces = [bm.faces.new(list(reversed(low))), bm.faces.new(high)]
+    for i in range(len(outline)):
+        j = (i + 1) % len(outline)
+        faces.append(bm.faces.new((low[i], low[j], high[j], high[i])))
+    return faces
+
+
 def build_port(name: str, inward: bool, arrow_color: tuple, mat) -> None:
     for child_name in ("belt_tongue_" + name.split("_")[-1],):
         old_child = bpy.data.objects.get(child_name)
@@ -197,151 +282,101 @@ def build_port(name: str, inward: bool, arrow_color: tuple, mat) -> None:
         if old_mesh is not None and old_mesh.users == 0:
             bpy.data.meshes.remove(old_mesh)
 
-    # 1) Marco: caja con un túnel hexagonal (booleana), y después bisel por ángulo.
     bm = bmesh.new()
-    bmesh.ops.create_cube(bm, size=1.0)
-    bmesh.ops.scale(bm, vec=(WIDTH, DEPTH, HEIGHT), verts=bm.verts)
-    bmesh.ops.translate(bm, vec=(0.0, OUTER_Y - DEPTH / 2, HEIGHT / 2), verts=bm.verts)
-    mesh = bpy.data.meshes.new(name)
-    bm.to_mesh(mesh); bm.free()
-    obj = bpy.data.objects.new(name, mesh)
-    bpy.context.collection.objects.link(obj)
-
-    cutter_bm = bmesh.new()
-    hex_prism(cutter_bm, MOUTH_W, MOUTH_H, OUTER_Y - DEPTH - 0.05, OUTER_Y + 0.05, HEX_Z)
-    bmesh.ops.recalc_face_normals(cutter_bm, faces=cutter_bm.faces)
-    cutter_mesh = bpy.data.meshes.new("port_cutter")
-    cutter_bm.to_mesh(cutter_mesh); cutter_bm.free()
-    cutter = bpy.data.objects.new("port_cutter", cutter_mesh)
-    bpy.context.collection.objects.link(cutter)
-
-    boolean = obj.modifiers.new("hole", "BOOLEAN")
-    boolean.operation = "DIFFERENCE"
-    boolean.object = cutter
-    # Bisel: un escalón hexagonal hundido BEZEL_D alrededor de la boca.
-    bezel_bm = bmesh.new()
-    hex_prism(bezel_bm, MOUTH_W + BEZEL_W, MOUTH_H + BEZEL_W, OUTER_Y - BEZEL_D, OUTER_Y + 0.05, HEX_Z)
-    bmesh.ops.recalc_face_normals(bezel_bm, faces=bezel_bm.faces)
-    bezel_mesh = bpy.data.meshes.new("port_bezel_cutter")
-    bezel_bm.to_mesh(bezel_mesh); bezel_bm.free()
-    bezel_cutter = bpy.data.objects.new("port_bezel_cutter", bezel_mesh)
-    bpy.context.collection.objects.link(bezel_cutter)
-    bezel_mod = obj.modifiers.new("bezel", "BOOLEAN")
-    bezel_mod.operation = "DIFFERENCE"
-    bezel_mod.object = bezel_cutter
-    bevel = obj.modifiers.new("bevel", "BEVEL")
-    bevel.width = 0.015
-    bevel.segments = 1   # un solo segmento: compensa los remaches (presupuesto de triángulos)
-    bevel.limit_method = "ANGLE"
-    bevel.angle_limit = math.radians(30)
-    deps = bpy.context.evaluated_depsgraph_get()
-    evaluated = obj.evaluated_get(deps)
-    new_mesh = bpy.data.meshes.new_from_object(evaluated)
-    obj.modifiers.clear()
-    old_mesh = obj.data
-    obj.data = new_mesh
-    bpy.data.meshes.remove(old_mesh)
-    new_mesh.name = name  # después de borrar la vieja, para que no quede «port_input.001»
-    bpy.data.objects.remove(cutter, do_unlink=True)
-    bpy.data.meshes.remove(cutter_mesh)
-    bpy.data.objects.remove(bezel_cutter, do_unlink=True)
-    bpy.data.meshes.remove(bezel_mesh)
-
-    # 2) Añadidos: tapón oscuro al fondo del túnel (no se ve a través) y flecha encima.
-    bm = bmesh.new()
-    bm.from_mesh(new_mesh)
-    plug = hex_prism(bm, MOUTH_W + 0.01, MOUTH_H + 0.01, OUTER_Y - DEPTH, OUTER_Y - DEPTH + 0.03, HEX_Z)
-    # Flecha v3 («flecha 2»): placa hexagonal baja sobre la tapa con TRES chevrones en fila, que apuntan a +Y
-    # (salida) o a −Y (entrada). Misma familia visual que los chevrones de la banda de la cinta.
-    y_mid = OUTER_Y - DEPTH / 2
+    colors = {}
+    def paint(faces, color):
+        for f in faces:
+            colors[f] = color
+    y0, y1 = OUTER_Y - DEPTH, OUTER_Y
+    mouth = rounded_poly(MOUTH_ARCH)
+    band = rounded_poly(BAND_ARCH)
+    frame = rounded_poly(FRAME_ARCH)
+    # 1) Marco: hexágono alargado y redondeado, con el túnel de la boca (oscuro por dentro).
+    body = hex_annulus_y(bm, frame, band, y0, y1 - 0.012, 0.0)
+    paint(body["front"] + body["back"] + body["outer"], FRAME)
+    paint(body["inner"], MOUTH)
+    # 2) Franja de color alrededor de la boca, a ras de la cara (sobresale 1,2 cm del marco).
+    strip = hex_annulus_y(bm, band, mouth, y1 - 0.03, y1, 0.0)
+    paint(strip["front"] + strip["outer"], arrow_color)
+    paint(strip["inner"] + strip["back"], MOUTH)
+    tunnel = hex_annulus_y(bm, band, mouth, y0, y1 - 0.03, 0.0)
+    paint(tunnel["inner"], MOUTH)
+    paint(tunnel["front"] + tunnel["back"] + tunnel["outer"], MOUTH)
+    # 3) Tapón oscuro al fondo del túnel (por detrás, del gris del marco: no asoma si la máquina no lo tapa).
+    # Sesión 51: 5 cm de grosor (antes 3): el frente queda por delante de los sillares del horno (3 cm) y no parpadea
+    plug = poly_prism_y(bm, mouth, y0, y0 + 0.05)
+    paint(plug, MOUTH)
+    # 4) Cuatro tornillos de latón en el marco, entre la franja y el borde (en las puntas y arriba; abajo queda la artesa).
+    for n in range(4):
+        k = n * ROUND_POINTS + ROUND_POINTS // 2
+        p = (band[k] + frame[k]) * 0.5
+        paint(hex_rivet((p.x, y1 - 0.012, p.y), (0, 1, 0), 0.016, 0.02, bm=bm), BRASS)
+    # 5) Placa de las flechas en lo alto, como la del puerto de fluidos: rebaje, hexágono en relieve, dos tornillos y tres
+    #    flechas que apuntan a +Y (salida) o a −Y (entrada).
+    top = FRAME_ARCH[1][1]
+    y_mid = (y0 + y1) / 2
+    plate_outline = [(p.x, p.y) for p in rounded_hex(0.15, 0.085)]
+    seat_outline = [(p.x, p.y) for p in rounded_hex(0.165, 0.097)]
+    paint(prism_up(bm, seat_outline, 0.0, y_mid, top - 0.01, top + 0.003), SEAT)
+    paint(prism_up(bm, plate_outline, 0.0, y_mid, top - 0.005, top + 0.016), PLATE)
+    for sx in (-1, 1):
+        paint(hex_rivet((sx * 0.11, y_mid, top + 0.018), (0, 0, 1), 0.012, 0.01, bm=bm), BRASS)
     sign = -1.0 if inward else 1.0
-    plate_z0, plate_z1 = HEIGHT - 0.002, HEIGHT + 0.008
-    chev_z0, chev_z1 = plate_z1 - 0.002, plate_z1 + 0.012
-    pw, ph = 0.16, 0.10                      # medio ancho / medio alto de la placa hexagonal (en planta)
-    pk = pw - ph * math.tan(math.radians(30))
-    plate_outline = [(pw, 0.0), (pk, ph), (-pk, ph), (-pw, 0.0), (-pk, -ph), (pk, -ph)]
-    plate_low = [bm.verts.new((x, y_mid + y, plate_z0)) for x, y in plate_outline]
-    plate_high = [bm.verts.new((x, y_mid + y, plate_z1)) for x, y in plate_outline]
-    plate = [bm.faces.new(plate_low), bm.faces.new(plate_high)]
-    for i in range(6):
-        j = (i + 1) % 6
-        plate.append(bm.faces.new((plate_low[i], plate_low[j], plate_high[j], plate_high[i])))
-    arrow = []
-    ca, ct, cd, cstep = 0.085, 0.022, 0.04, 0.052   # medio ancho, grosor, flecha de la punta y paso entre chevrones
+    ca, ct, cd, cstep = 0.06, 0.017, 0.03, 0.04
     chevron = [(-ca, 0.0), (0.0, cd), (ca, 0.0), (ca, -ct), (0.0, cd - ct), (-ca, -ct)]
-    # Centrados en la placa: el trío ocupa de −ct a cd + 2·cstep respecto al primero.
     shift = -((cd + 2 * cstep) - ct) / 2
     for n in range(3):
         base = shift + n * cstep
-        low = [bm.verts.new((x, y_mid + sign * (base + y), chev_z0)) for x, y in chevron]
-        high = [bm.verts.new((x, y_mid + sign * (base + y), chev_z1)) for x, y in chevron]
-        arrow.extend([bm.faces.new(low), bm.faces.new(high)])
-        for i in range(len(chevron)):
-            j = (i + 1) % len(chevron)
-            arrow.append(bm.faces.new((low[i], low[j], high[j], high[i])))
-    # Seis tornillos hexagonales en las esquinas del bisel, sobre su cara hundida (no pasan de y = 0,5).
-    rivets = []
-    w, h = MOUTH_W + BEZEL_W / 2, MOUTH_H + BEZEL_W / 2
-    k = w - h * math.tan(math.radians(30))
-    for (bx, bz) in ((w, 0.0), (k, h), (-k, h), (-w, 0.0), (-k, -h), (k, -h)):
-        rivets.extend(hex_rivet((bx, OUTER_Y - BEZEL_D, HEX_Z + bz), (0, 1, 0), 0.014, 0.024, bm=bm))
-    # Listón del color de la flecha que rodea toda la boca, justo por fuera del bisel (César, sesión 49):
-    # verde entra, ámbar sale. Sin tocar las cantoneras ni el travesaño de abajo.
-    strip = hex_strip(bm, 0.004, 0.022, OUTER_Y - 0.006, OUTER_Y + 0.006)
-    # Anillo a mitad del túnel, solo en las paredes de arriba y el techo (el suelo, libre para la lengüeta).
-    ring = tunnel_ring(bm, OUTER_Y - DEPTH / 2)
-    # Cantoneras en las dos aristas verticales de delante: sobresalen 1,5 cm por los lados y 1 cm por delante del marco
-    # (hasta y = 0,495, sin pasar de la casilla), para que su cara frontal no quede en el mismo plano que la del marco.
-    posts = []
-    for sx in (-1.0, 1.0):
-        posts.extend(box_faces(bm, (0.04, 0.05, HEIGHT - 0.03), (sx * (WIDTH / 2 - 0.005), OUTER_Y - 0.015, (HEIGHT - 0.03) / 2)))
-    # Travesaños arriba y abajo: cierran el marco con las cantoneras. Mismo saliente lateral (1,5 cm) y frontal (1 cm).
-    # El de arriba sube 5 mm sobre la tapa para que su cara superior no coincida con la del marco.
-    bar_w = WIDTH + 0.03
-    posts.extend(box_faces(bm, (bar_w, 0.05, 0.035), (0.0, OUTER_Y - 0.015, HEIGHT - 0.0125)))
-    posts.extend(box_faces(bm, (bar_w, 0.05, 0.03), (0.0, OUTER_Y - 0.015, 0.015)))
+        outline = [(x, sign * (base + y)) for x, y in chevron]
+        if sign < 0:
+            outline.reverse()
+        paint(prism_up(bm, outline, 0.0, y_mid, top + 0.012, top + 0.024), arrow_color)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-
-    # 3) Colores: túnel y tapón oscuros, flecha de su color, el resto del marco gris.
-    uv = bm.loops.layers.uv.active or bm.loops.layers.uv.new("UVMap")
-    arrow_set, plug_set, rivet_set = set(arrow), set(plug), set(rivets)
-    strip_set, dark_set = set(strip), set(ring) | set(posts) | set(plate)
+    uv = bm.loops.layers.uv.new("UVMap")
     for f in bm.faces:
-        color = FRAME
-        c = f.calc_center_median()
-        near_mouth = abs(c.x) < MOUTH_W + BEZEL_W + 0.02 and abs(c.z - HEX_Z) < MOUTH_H + BEZEL_W + 0.03
-        # Todo lo que queda por dentro del bisel (paredes y los biseles del borde de la boca) va oscuro.
-        in_tunnel = near_mouth and f.normal.y > -0.5 and c.y < OUTER_Y - BEZEL_D - 0.002
-        in_bezel = near_mouth and c.y > OUTER_Y - BEZEL_D - 0.002 and c.y < OUTER_Y - 0.002
-        if in_bezel:
-            color = BEZEL
-        if f in plug_set or in_tunnel:
-            color = MOUTH
-        if f in dark_set:
-            color = BEZEL
-        if f in strip_set:
-            color = arrow_color
-        if f in plug_set and f.normal.y < -0.5:
-            # La cara de DETRÁS del tapón va del gris del marco: así, si el cuerpo de la máquina no tapa
-            # del todo el fondo del puerto, no asoma un hexágono oscuro por detrás (César, caja logística).
-            color = FRAME
-        if f in arrow_set:
-            color = arrow_color
-        if f in rivet_set:
-            color = RIVET
-        target = swatch_uv(*color)
+        target = swatch_uv(*colors.get(f, FRAME))
         for loop in f.loops:
             loop[uv].uv = target
-    bm.to_mesh(new_mesh); bm.free()
-
-    new_mesh.materials.clear()
-    new_mesh.materials.append(mat)
-    for p in new_mesh.polygons:
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.materials.append(mat)
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(obj)
+    for p in mesh.polygons:
         p.use_smooth = True
-    new_mesh.set_sharp_from_angle(angle=math.radians(30))
-    tris = sum(len(p.vertices) - 2 for p in new_mesh.polygons)
+    mesh.set_sharp_from_angle(angle=math.radians(35))
+    tris = sum(len(p.vertices) - 2 for p in mesh.polygons)
     tris += build_tongue(obj, mat)
     print(name, "triángulos (con lengüeta):", tris)
+
+
+# Perfil de la pared de la cinta (copiado de conveyor_blockout.py, `wall_profile`): si cambia allí, cambiarlo aquí.
+BELT_BAND_HALF, BELT_BAND_TOP, BELT_BAND_THICK = 0.19, 0.125, 0.01
+BELT_WALL_TOP_X, BELT_WALL_TOP_Z, BELT_LIP = 0.27, 0.23, 0.08
+BELT_SHELL_BOTTOM, BELT_KNEE_Z = (0.29, 0.06), 0.13
+BELT_ROUND, BELT_ROUND_POINTS = 0.3, 4
+
+
+def belt_wall_profile():
+    bx, bz = BELT_SHELL_BOTTOM
+    floor_z = BELT_BAND_TOP - BELT_BAND_THICK
+    xo = BELT_WALL_TOP_X + BELT_LIP
+    pts = [(xo, BELT_WALL_TOP_Z), (BELT_WALL_TOP_X, BELT_WALL_TOP_Z), (BELT_BAND_HALF, floor_z), (BELT_BAND_HALF, bz), (bx, bz),
+           (xo, BELT_KNEE_Z)]
+    out = []
+    for i, c in enumerate(pts):
+        c = Vector(c)
+        if i not in (0, 1, 5):
+            out.append((c.x, c.y))
+            continue
+        prev, nxt = Vector(pts[i - 1]), Vector(pts[(i + 1) % len(pts)])
+        a, b = c + (prev - c) * BELT_ROUND, c + (nxt - c) * BELT_ROUND
+        for k in range(BELT_ROUND_POINTS):
+            t = k / (BELT_ROUND_POINTS - 1)
+            p = a * (1 - t) ** 2 + c * 2 * t * (1 - t) + b * t ** 2
+            out.append((p.x, p.y))
+    return out
 
 
 def build_tongue(port_obj, mat) -> int:
@@ -349,11 +384,18 @@ def build_tongue(port_obj, mat) -> int:
     # y su misma banda animada (material «belt_band»), para que la cinta parezca seguir dentro de la máquina. Godot la
     # muestra SOLO si el puerto está conectado. Se llama «belt_tongue_input» o «belt_tongue_output».
     # Los números del perfil son los de conveyor_blockout.py: si cambian allí, cambiarlos aquí.
-    band_half, band_top, wall_x, wall_z, lip, bottom = 0.19, 0.125, 0.27, 0.23, 0.06, (0.28, 0.06)
+    # v4 (sesión 51, César): el perfil redondeado de la pared de la cinta (conveyor_blockout.py, `wall_profile`), con las
+    # dos paredes y el fondo en una sola pieza, para que la cinta siga dentro de la boca sin escalón.
+    band_half, band_top = 0.19, 0.125
     name = "belt_tongue_" + port_obj.name.split("_")[-1]
     y0, y1 = OUTER_Y - DEPTH + 0.03, OUTER_Y + 0.015   # del tapón del fondo al borde de la casilla
-    profile = [(-wall_x - lip, wall_z), (-wall_x, wall_z), (-band_half, band_top - 0.01), (band_half, band_top - 0.01),
-               (wall_x, wall_z), (wall_x + lip, wall_z), (bottom[0], bottom[1]), (-bottom[0], bottom[1])]
+    east = belt_wall_profile()
+    i_floor = next(i for i, (x, z) in enumerate(east) if abs(x - BELT_BAND_HALF) < 1e-6 and z > BELT_SHELL_BOTTOM[1] + 1e-6)
+    i_bottom = next(i for i, (x, z) in enumerate(east) if abs(x - BELT_BAND_HALF) < 1e-6 and abs(z - BELT_SHELL_BOTTOM[1]) < 1e-6)
+    top_part = east[:i_floor + 1]            # de fuera arriba a la orilla de la banda
+    bottom_part = east[i_bottom + 1:]        # del fondo de fuera al codo
+    mirror = lambda pts: [(-x, z) for x, z in pts]
+    profile = top_part + mirror(top_part)[::-1] + mirror(bottom_part)[::-1] + bottom_part
     bm = bmesh.new()
     back = [bm.verts.new((x, y0, z)) for x, z in profile]
     front = [bm.verts.new((x, y1, z)) for x, z in profile]
@@ -397,7 +439,7 @@ def build_tongue(port_obj, mat) -> int:
     tongue.parent = port_obj
     for p in mesh.polygons:
         p.use_smooth = True
-    mesh.set_sharp_from_angle(angle=math.radians(30))
+    mesh.set_sharp_from_angle(angle=math.radians(40))   # como la cinta (SMOOTH de conveyor_blockout.py): misma luz, sin corte
     return sum(len(p.vertices) - 2 for p in mesh.polygons)
 
 

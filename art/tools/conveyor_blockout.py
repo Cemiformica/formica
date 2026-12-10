@@ -1,4 +1,4 @@
-# Blockout de la cinta transportadora básica (B3.7). Tramo recto de una casilla, a juego con los puertos
+# Blockout de la cinta transportadora básica (B3.7; v3 en la sesión 51: cantos redondeados y latón, como los puertos). Tramo recto de una casilla, a juego con los puertos
 # (César: toda la logística comparte aspecto): artesa gris del Nexo con perfil de MEDIO HEXÁGONO (la mitad
 # de abajo de la boca de los puertos, D-079), paredes gruesas con larguero naranja y remaches
 # hexagonales, dos traviesas con pies y la banda («belt_band», con su propio material para que Godot la
@@ -39,8 +39,52 @@ OUTER_KNEE_Z = 0.13     # altura donde la cara exterior deja de ser vertical y s
 ROLLER_R = 0.06         # radio de la vuelta de banda en los extremos
 TEX_PER_M = 2           # repeticiones de la textura de la banda por metro (cada una: nervio + chevrón)
 
-FRAME, RIVET, FOOT = (5, 3), (5, 5), (5, 4)   # los mismos grises que el puerto estándar
+FRAME, FOOT = (5, 3), (5, 4)   # los mismos grises que el puerto estándar
+RIVET = (10, 2)         # tornillos y pies de latón, como los del puerto (sesión 51)
+# v3 (sesión 51, César: a juego con los puertos nuevos): cantos redondeados y sombreado suave en paredes, largueros y
+# postes, sin bisel fijo. Mismo perfil por fuera: sigue encajando con los puertos y su lengüeta.
+ROUND = 0.3             # fracción de cada lado que ocupa el redondeo de una esquina
+ROUND_POINTS = 4
+SMOOTH = 40.0           # ángulo de suavizado: el redondeo (4 puntos) sale suave; los biseles de 45° y las aristas de 90°, duros
 ACCENT = (4, 2)         # naranja del horno y del extractor: el acento de toda la maquinaria
+
+
+def rounded_profile(points, corners):
+    # Perfil [(a, z)] con las esquinas de `corners` (índices) redondeadas por una curva de Bézier.
+    out = []
+    n = len(points)
+    for i in range(n):
+        c = Vector(points[i])
+        if i not in corners:
+            out.append((c.x, c.y))
+            continue
+        prev, nxt = Vector(points[i - 1]), Vector(points[(i + 1) % n])
+        a, b = c + (prev - c) * ROUND, c + (nxt - c) * ROUND
+        for k in range(ROUND_POINTS):
+            t = k / (ROUND_POINTS - 1)
+            p = a * (1 - t) ** 2 + c * 2 * t * (1 - t) + b * t ** 2
+            out.append((p.x, p.y))
+    return out
+
+
+def wall_profile(sx=1):
+    # Perfil de la pared (medio hexágono por dentro, cara de fuera vertical) con las dos esquinas de arriba y el codo de
+    # fuera redondeados. sx = −1: la pared del oeste (reflejada y en el otro sentido).
+    bx, bz = SHELL_BOTTOM
+    floor_z = BAND_TOP - BAND_THICK
+    xo = WALL_TOP_X + LIP
+    east = rounded_profile([(xo, WALL_TOP_Z), (WALL_TOP_X, WALL_TOP_Z), (BAND_HALF, floor_z), (BAND_HALF, bz), (bx, bz),
+                            (xo, OUTER_KNEE_Z)], {0, 1, 5})
+    if sx > 0:
+        return east
+    return [(-x, z) for x, z in reversed(east)]
+
+
+def rail_profile(c):
+    # Larguero naranja: moldura de 3 × 5,5 cm con las cuatro esquinas redondeadas, centrada en `c` (a lo ancho) y a 0,175 m.
+    w, h, cz = 0.03, 0.055, 0.175
+    return rounded_profile([(c - w / 2, cz - h / 2), (c + w / 2, cz - h / 2), (c + w / 2, cz + h / 2), (c - w / 2, cz + h / 2)],
+                           {0, 1, 2, 3})
 
 
 def swatch_uv(row, col):
@@ -160,7 +204,7 @@ def join_parts(name, objects, parent, material):
     obj.parent = parent
     for poly in mesh.polygons:
         poly.use_smooth = True
-    mesh.set_sharp_from_angle(angle=math.radians(30))
+    mesh.set_sharp_from_angle(angle=math.radians(SMOOTH))
     return obj
 
 
@@ -253,10 +297,10 @@ def build_corner(root, pal, band, turn, wall_profiles):
     xo = WALL_TOP_X + LIP
     parts = []
     for sx, wall in wall_profiles:
-        parts.append(make("tmp_corner_wall", bend(bevel_sharp(seg_prism(wall, -0.5, 0.5, n), 0.008), turn), root, pal, FRAME))
-        # Larguero sin bisel y sin remaches: en la curva apenas se ven y ahorran ~300 triángulos.
-        rail = seg_prism(rect_profile(sx * (xo + 0.012), 0.175, 0.03, 0.055), -0.5, 0.5, n)
-        parts.append(make("tmp_corner_rail", bend(rail, turn), root, pal, ACCENT))
+        parts.append(make("tmp_corner_wall", bend(seg_prism(wall, -0.5, 0.5, n), turn), root, pal, FRAME, sharp=SMOOTH))
+        # Larguero sin remaches: en la curva apenas se ven y ahorran triángulos.
+        rail = seg_prism(rail_profile(sx * (xo + 0.012)), -0.5, 0.5, n)
+        parts.append(make("tmp_corner_rail", bend(rail, turn), root, pal, ACCENT, sharp=SMOOTH))
     floor = seg_prism(rect_profile(0.0, (floor_z + bz) / 2, 2 * BAND_HALF, floor_z - bz), -0.5, 0.5 - 2 * ROLLER_R, n)
     parts.append(make("tmp_corner_floor", bend(floor, turn), root, pal, FRAME))
     # Una traviesa en el centro de la curva, con sus pies.
@@ -277,6 +321,110 @@ def build_corner(root, pal, band, turn, wall_profiles):
     return pieces
 
 
+def corner_fillet(xo, steps=6):
+    # Esquina curva del cruce (sesión 51): el perfil de la pared (en distancia a la cara de fuera) girado de 180° a 270°
+    # alrededor del eje vertical en (xo, xo). Sus dos caras planas coinciden con el principio de las paredes de los brazos.
+    profile = wall_profile(1)
+    bm = bmesh.new()
+    rings = []
+    for k in range(steps + 1):
+        a = math.pi + (math.pi / 2) * k / steps
+        rings.append([bm.verts.new((xo + (xo - x) * math.cos(a), xo + (xo - x) * math.sin(a), z)) for x, z in profile])
+    n = len(profile)
+    bm.faces.new(rings[0])
+    bm.faces.new(list(reversed(rings[-1])))
+    for k in range(steps):
+        a, b = rings[k], rings[k + 1]
+        for i in range(n):
+            j = (i + 1) % n
+            bm.faces.new((a[i], a[j], b[j], b[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
+# --- Acople con el puerto (sesión 51, César): capota en arco con la forma de la boca del puerto ---
+# En el extremo que se une a una máquina (no a otra cinta), Godot enseña «belt_dock_front» o «belt_dock_back»: una capota
+# que se apoya en las paredes de la cinta y entra unos centímetros en la boca (MOUTH_ARCH de port_blockout.py, algo menor).
+DOCK_LEN = 0.16          # lo que ocupa dentro de la casilla de la cinta
+RAIL_TIP_FROM = 0.4      # el larguero de la recta llega hasta aquí; de aquí al borde, su punta (se esconde con acople)
+DOCK_RING_Y = (0.38, 0.42)   # franja naranja de la capota: se une con el larguero, que acaba en ella
+DOCK_INTO = 0.03         # lo que entra en la boca del puerto
+DOCK_THICK = 0.035
+# Contorno de la boca del puerto, idéntico al de port_blockout.py (MOUTH_ARCH, redondeo 0,2 con 3 puntos): la capota lo
+# sigue 3 mm por dentro, así no queda franja entre ella y la franja de color del puerto (César).
+MOUTH_ARCH = [(0.355, 0.27), (0.215, 0.49), (-0.215, 0.49), (-0.355, 0.27), (-0.355, 0.11), (0.355, 0.11)]
+MOUTH_ROUND, MOUTH_ROUND_POINTS = 0.2, 3
+DOCK_GAP = 0.003
+DOCK_FOOT_Z = 0.125      # la capota baja por los lados hasta el codo de la pared: cierra el hueco con el puerto (César)
+RING_FOOT_Z = 0.1475     # la franja naranja baja justo hasta el canto de abajo del larguero (de 0,1475 a 0,2025 m)
+RING_OUT = 0.025         # cuánto sobresale la franja: hasta la cara de fuera del larguero (0,377 m)
+
+
+def mouth_arch_points():
+    # Los puntos redondeados de la boca (como `rounded_poly` del puerto), solo el arco: de la punta derecha al techo y a
+    # la punta izquierda.
+    cs = [Vector(c) for c in MOUTH_ARCH]
+    pts = []
+    for i in range(4):
+        c, prev, nxt = cs[i], cs[i - 1], cs[(i + 1) % len(cs)]
+        a, b = c + (prev - c) * MOUTH_ROUND, c + (nxt - c) * MOUTH_ROUND
+        for k in range(MOUTH_ROUND_POINTS):
+            t = k / (MOUTH_ROUND_POINTS - 1)
+            pts.append(a * (1 - t) ** 2 + c * 2 * t * (1 - t) + b * t ** 2)
+    return pts
+
+
+def offset_inward(points, d):
+    # Desplaza una línea abierta `d` hacia el centro de la boca (0, 0,3).
+    center = Vector((0.0, 0.3))
+    out = []
+    for i, p in enumerate(points):
+        prev = points[max(i - 1, 0)]
+        nxt = points[min(i + 1, len(points) - 1)]
+        t = (nxt - prev).normalized()
+        n = Vector((t.y, -t.x))
+        if n.dot(p - center) < 0.0:
+            n = -n
+        out.append(p - n * d)
+    return out
+
+
+def dock_profile():
+    # Perfil cerrado de la capota (X, Z): el arco de fuera (3 mm dentro de la boca), con sus pies, y de vuelta el de dentro.
+    arch = mouth_arch_points()
+    def side(d):
+        pts = offset_inward(arch, d)
+        return [Vector((pts[0].x, DOCK_FOOT_Z))] + pts + [Vector((pts[-1].x, DOCK_FOOT_Z))]
+    outer = side(DOCK_GAP)
+    inner = side(DOCK_GAP + DOCK_THICK)
+    return [(p.x, p.y) for p in outer] + [(p.x, p.y) for p in reversed(inner)]
+
+
+def dock_piece(root, pal, front):
+    y1 = 0.5 + DOCK_INTO
+    y0 = DOCK_RING_Y[0]   # empieza donde la franja naranja (no asoma por detrás de ella)
+    prof = dock_profile()
+    parts = [make("tmp_dock_hood", prism_x_profile(prof, y0, y1), root, pal, FRAME, sharp=SMOOTH)]
+    # Banda oscura alrededor, donde la capota se mete en la boca (marca la unión), y dos tornillos de latón por lado.
+    # Franja naranja (César: del material de los largueros), que baja por los lados y envuelve la punta del larguero.
+    arch = mouth_arch_points()
+    def ring_side(d):
+        pts = offset_inward(arch, d)
+        return [Vector((pts[0].x, RING_FOOT_Z))] + pts + [Vector((pts[-1].x, RING_FOOT_Z))]
+    ring_out = ring_side(DOCK_GAP - RING_OUT)
+    ring_in = ring_side(DOCK_GAP + 0.002)
+    ring_prof = [(p.x, p.y) for p in ring_out] + [(p.x, p.y) for p in reversed(ring_in)]
+    parts.append(make("tmp_dock_ring", prism_x_profile(ring_prof, DOCK_RING_Y[0], DOCK_RING_Y[1]), root, pal, ACCENT, sharp=SMOOTH))
+    side_x = arch[0].x - DOCK_GAP
+    for sx in (-1, 1):
+        parts.append(make("tmp_dock_bolt", hex_rivet((sx * side_x, 0.5 - DOCK_LEN * 0.2, 0.3), (sx, 0, 0), 0.016, 0.02), root, pal, RIVET))
+    name = "belt_dock_front" if front else "belt_dock_back"
+    obj = join_parts(name, parts, root, pal)
+    if not front:
+        obj.data.transform(Matrix.Rotation(math.pi, 4, "Z"))
+    return obj
+
+
 def hub_post(sx, sy):
     # Poste de la esquina (sx, sy) del cruce: lo que comparten la pared que va a lo largo de Y (perfil de medio
     # hexágono en X) y la que va a lo largo de X (el mismo perfil en Y). Los dos perfiles son convexos, así que
@@ -284,7 +432,7 @@ def hub_post(sx, sy):
     bx, bz = SHELL_BOTTOM
     floor_z = BAND_TOP - BAND_THICK
     xo = WALL_TOP_X + LIP
-    profile = [(xo, WALL_TOP_Z), (WALL_TOP_X, WALL_TOP_Z), (BAND_HALF, floor_z), (BAND_HALF, bz), (bx, bz), (xo, OUTER_KNEE_Z)]
+    profile = wall_profile(1)
     cx = sum(a for a, _ in profile) / len(profile)
     cz = sum(b for _, b in profile) / len(profile)
     lines = []   # (normal hacia fuera en (u, z), d): u * nu + z * nz <= d
@@ -342,28 +490,37 @@ def build_hub(root, pal, band, wall_profiles):
     #   - los dos abiertos: «miter», el perfil de medio hexágono en las dos direcciones (esquina de un marco);
     #   - norte cerrado: «a», la pared cerrada sigue recta hasta la boca del este (a lo largo de X);
     #   - este cerrado: «b», lo mismo a lo largo de Y. Con los dos cerrados, las dos a la vez.
-    top = (WALL_TOP_X + xo) / 2
-    miter = [make("tmp_post_miter", hub_post(1, 1), root, pal, FRAME, 0.008),
-             make("tmp_post_rivet", hex_rivet((top, top, WALL_TOP_Z), (0, 0, 1), 0.022, 0.012), root, pal, RIVET)]
+    # v3 (sesión 51, César: «las esquinas interiores quedan raro»): en lugar del inglete, una esquina curva, el perfil de la
+    # pared girado un cuarto de vuelta alrededor de la esquina de fuera (xo, xo), como la pared de dentro de una curva.
+    r_top = xo - (WALL_TOP_X + xo) / 2
+    c45 = math.cos(math.radians(45))
+    miter = [make("tmp_post_miter", corner_fillet(xo), root, pal, FRAME, sharp=SMOOTH),
+             make("tmp_post_floor", box((xo - BAND_HALF, xo - BAND_HALF, floor_z - bz), ((BAND_HALF + xo) / 2, (BAND_HALF + xo) / 2, (floor_z + bz) / 2)),
+                  root, pal, FRAME),
+             make("tmp_post_rivet", hex_rivet((xo - r_top * c45, xo - r_top * c45, WALL_TOP_Z), (0, 0, 1), 0.022, 0.012), root, pal, RIVET)]
     pieces.append(join_parts("belt_hub_post_miter", miter, root, pal))
-    profile = [(xo, WALL_TOP_Z), (WALL_TOP_X, WALL_TOP_Z), (BAND_HALF, floor_z), (BAND_HALF, bz), (bx, bz), (xo, OUTER_KNEE_Z)]
-    pieces.append(join_parts("belt_hub_post_a", [make("tmp_post_a", prism_y_profile(profile, BAND_HALF, xo), root, pal, FRAME, 0.008)],
+    profile = wall_profile(1)
+    pieces.append(join_parts("belt_hub_post_a", [make("tmp_post_a", prism_y_profile(profile, BAND_HALF, xo), root, pal, FRAME, sharp=SMOOTH)],
                              root, pal))
-    pieces.append(join_parts("belt_hub_post_b", [make("tmp_post_b", prism_x_profile(profile, BAND_HALF, xo), root, pal, FRAME, 0.008)],
+    pieces.append(join_parts("belt_hub_post_b", [make("tmp_post_b", prism_x_profile(profile, BAND_HALF, xo), root, pal, FRAME, sharp=SMOOTH)],
                              root, pal))
     # Boca abierta al norte: dos paredes (el perfil de la cinta) desde el borde del centro hasta el borde de
     # la casilla, sus largueros donde se ven y el fondo bajo la banda.
     arm = []
     for sx, wall in wall_profiles:
-        arm.append(make("tmp_arm_wall", prism_x_profile(wall, xo, 0.5), root, pal, FRAME, 0.008))   # desde el poste
-        arm.append(make("tmp_arm_rail", box((0.03, 0.5 - xo, 0.055), (sx * (xo + 0.012), (xo + 0.5) / 2, 0.175)), root, pal, ACCENT, 0.006))
+        arm.append(make("tmp_arm_wall", prism_x_profile(wall, xo, 0.5), root, pal, FRAME, sharp=SMOOTH))   # desde el poste
+        arm.append(make("tmp_arm_rail", prism_x_profile(rail_profile(sx * (xo + 0.012)), xo, RAIL_TIP_FROM), root, pal, ACCENT, sharp=SMOOTH))
     arm.append(make("tmp_arm_floor", box((2 * BAND_HALF, 0.5 - BAND_HALF, floor_z - bz), (0.0, (BAND_HALF + 0.5) / 2, (floor_z + bz) / 2)),
                     root, pal, FRAME))
     pieces.append(join_parts("belt_hub_arm_open", arm, root, pal))
+    # Puntas de los largueros del brazo (sesión 51): aparte, para esconderlas en el brazo que lleva acople, como en la recta.
+    tips = [make("tmp_arm_tip", prism_x_profile(rail_profile(sx * (xo + 0.012)), RAIL_TIP_FROM, 0.5), root, pal, ACCENT, sharp=SMOOTH)
+            for sx in (-1, 1)]
+    pieces.append(join_parts("belt_hub_arm_tip", tips, root, pal))
     # Lado cerrado al norte: pared a lo ancho, con su larguero por fuera.
-    profile = [(xo, WALL_TOP_Z), (WALL_TOP_X, WALL_TOP_Z), (BAND_HALF, floor_z), (BAND_HALF, bz), (bx, bz), (xo, OUTER_KNEE_Z)]
-    closed = [make("tmp_closed_wall", prism_y_profile(profile, -BAND_HALF, BAND_HALF), root, pal, FRAME, 0.008),   # entre los postes
-              make("tmp_closed_rail", box((2 * xo, 0.03, 0.055), (0.0, xo + 0.012, 0.175)), root, pal, ACCENT, 0.006)]
+    profile = wall_profile(1)
+    closed = [make("tmp_closed_wall", prism_y_profile(profile, -BAND_HALF, BAND_HALF), root, pal, FRAME, sharp=SMOOTH),   # entre los postes
+              make("tmp_closed_rail", prism_y_profile(rail_profile(xo + 0.012), -xo, xo), root, pal, ACCENT, sharp=SMOOTH)]
     pieces.append(join_parts("belt_hub_arm_closed", closed, root, pal))
     for piece in pieces:
         piece.hide_set(True)
@@ -420,7 +577,7 @@ def roller_band(front: bool):
     return bm
 
 
-def make(name, bm, parent, material, color=None, bevel=0.0, uv_mode="palette"):
+def make(name, bm, parent, material, color=None, bevel=0.0, uv_mode="palette", sharp=30.0):
     if bevel > 0.0:
         bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=1, affect="EDGES",
                         profile=0.5, clamp_overlap=True)
@@ -451,7 +608,7 @@ def make(name, bm, parent, material, color=None, bevel=0.0, uv_mode="palette"):
     obj.parent = parent
     for p in mesh.polygons:
         p.use_smooth = True
-    mesh.set_sharp_from_angle(angle=math.radians(30))
+    mesh.set_sharp_from_angle(angle=math.radians(sharp))
     return obj
 
 
@@ -478,14 +635,11 @@ def build():
     # Paredes gruesas (perfil de medio hexágono por dentro, cara exterior vertical), de borde a borde. Una
     # cinta recta nunca tiene uniones por los costados: si las tiene, Godot la dibuja como curva o cruce.
     for side, sx in (("east", 1), ("west", -1)):
-        wall = [(sx * xo, WALL_TOP_Z), (sx * WALL_TOP_X, WALL_TOP_Z), (sx * BAND_HALF, floor_z),
-                (sx * BAND_HALF, bz), (sx * bx, bz), (sx * xo, OUTER_KNEE_Z)]
-        if sx < 0:
-            wall.reverse()
+        wall = wall_profile(sx)
         wall_profiles.append((sx, wall))
-        make("wall_" + side, prism_x_profile(wall, -0.5, 0.5), root, pal, FRAME, 0.008)
+        make("wall_" + side, prism_x_profile(wall, -0.5, 0.5), root, pal, FRAME, sharp=SMOOTH)
         # Larguero naranja a lo largo de la cara exterior, con dos remaches hexagonales grandes.
-        make("rail_" + side, box((0.03, 1.0, 0.055), (sx * (xo + 0.012), 0.0, 0.175)), root, pal, ACCENT, 0.006)
+        make("rail_" + side, prism_x_profile(rail_profile(sx * (xo + 0.012)), -RAIL_TIP_FROM, RAIL_TIP_FROM), root, pal, ACCENT, sharp=SMOOTH)
         for i, y in enumerate((-0.25, 0.25)):
             make("rivet_%s_%d" % (side, i), hex_rivet((sx * (xo + 0.027), y, 0.175), (sx, 0, 0), 0.02, 0.02),
                  root, pal, RIVET)
@@ -499,12 +653,22 @@ def build():
         for sx in (-1, 1):
             make("sleeper_foot_%d_%d" % (i, sx > 0), hex_rivet((sx * (xo + 0.035), y, (bz + 0.02) + 0.012), (0, 0, 1), 0.03, 0.025),
                  root, pal, RIVET)
+    # Puntas de los largueros (sesión 51): aparte, para que Godot las esconda donde hay acople (su franja sigue el larguero).
+    for front in (True, False):
+        sign = 1 if front else -1
+        tips = [make("tmp_rail_tip", prism_x_profile(rail_profile(sx * (xo + 0.012)), min(sign * RAIL_TIP_FROM, sign * 0.5),
+                                                      max(sign * RAIL_TIP_FROM, sign * 0.5)), root, pal, ACCENT, sharp=SMOOTH)
+                for sx in (-1, 1)]
+        join_parts("belt_rail_tip_" + ("front" if front else "back"), tips, root, pal)
     edge = 0.5 - ROLLER_R   # donde acaba la banda recta y empieza la curva (o el tramo de unión)
     make("belt_band", band_strip(-edge, edge), root, band, uv_mode="band")
     make("belt_join_front", band_strip(edge, 0.5), root, band, uv_mode="band")
     make("belt_join_back", band_strip(-0.5, -edge), root, band, uv_mode="band")
     make("belt_end_front", roller_band(True), root, band, uv_mode="keep")
     make("belt_end_back", roller_band(False), root, band, uv_mode="keep")
+    # Acoples con los puertos (sesión 51): en Blender, escondidos (Godot los enseña en los extremos unidos a una máquina).
+    for front in (True, False):
+        dock_piece(root, pal, front).hide_set(True)
     # Curvas en L (C2b).
     for turn in (1, -1):
         build_corner(root, pal, band, turn, wall_profiles)

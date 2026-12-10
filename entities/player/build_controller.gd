@@ -59,7 +59,8 @@ const CARRY_HEIGHT: float = 0.2
 const CARRY_BOB: float = 0.03
 ## Construir cintas arrastrando (C2b, como en Alchemy Factory): tope de casillas por tramo.
 const DRAG_MAX_CELLS: int = 64
-enum DragCell { OK, EXISTING_BELT, BLOCKED, NO_MATERIALS }
+## EXISTING_PIPE (sesión 51): una tubería que ya estaba en el tramo; se respeta, sin fantasma y sin cobrarla.
+enum DragCell { OK, EXISTING_BELT, BLOCKED, NO_MATERIALS, EXISTING_PIPE }
 
 ## ¿Estamos en el modo construcción?
 var active: bool = false
@@ -129,6 +130,7 @@ var _cable_bad_material: StandardMaterial3D
 var _ghost_model: Node3D = null
 var _ghost_body: Node3D = null
 var _ghost_ports: Array[Node3D] = []
+var _ghost_fluid_ports: Array[Node3D] = []
 var _ghost_data: BuildingData = null
 ## ¿Es el fantasma de algo que se mueve? (entonces lleva sus colores, no el material translúcido)
 var _ghost_carried: bool = false
@@ -356,7 +358,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		flipped = not flipped
 	elif event.is_action_pressed("build_place") and Aim.pointer_ready():
 		var held: BuildingData = get_held()
-		if _carried == null and held != null and held.belt_speed > 0.0 and _has_target:
+		if _carried == null and held != null and (held.belt_speed > 0.0 or held.is_pipe) and _has_target:   # cintas y tuberías (sesión 51)
 			_start_drag()
 		else:
 			_try_place()
@@ -742,14 +744,24 @@ func _update_ghost_model(building: BuildingData, ground_y: float) -> void:
 		var join_island: IslandState = WorldState.get_island(island_id)
 		var join_origin: Vector2i = _target_origin
 		var group: StringName = building.connect_group
-		BuildingView.show_joins(_ghost_body, func(offset: Vector2i) -> bool:
-				return join_island.joins_at(join_origin + offset, group))
+		if building.is_pipe:
+			var ghost_ends: int = PlacedBuilding.pipe_ends_for(rotation_steps, 0)   # una sola tubería: recta
+			BuildingView.show_pipe_shape(_ghost_body, func(offset: Vector2i) -> int:
+					return join_island.pipe_side_state(join_origin, offset, ghost_ends), join_origin)
+		else:
+			BuildingView.show_joins(_ghost_body, func(offset: Vector2i) -> bool:
+					return join_island.joins_at(join_origin + offset, group))
 	var ghost_ports: Array[PortData] = building.ports_for(output_turn)
 	for i: int in _ghost_ports.size():
 		var port: PortData = ghost_ports[i]
 		var cell: Vector2i = port.get_grid_cell(_target_origin, building.size, rotation_steps, flipped)
 		_ghost_ports[i].global_position = GridMath.cell_center(cell, ground_y + lift)
 		_ghost_ports[i].rotation.y = GridMath.rotation_to_yaw(port.get_grid_side(rotation_steps, flipped))
+	for i: int in mini(_ghost_fluid_ports.size(), building.fluid_ports.size()):
+		var fluid_port: PortData = building.fluid_ports[i]
+		var fluid_cell: Vector2i = fluid_port.get_grid_cell(_target_origin, building.size, rotation_steps, flipped)
+		_ghost_fluid_ports[i].global_position = GridMath.cell_center(fluid_cell, ground_y + lift)
+		_ghost_fluid_ports[i].rotation.y = GridMath.rotation_to_yaw(fluid_port.get_grid_side(rotation_steps, flipped))
 
 
 ## Crea el fantasma de una construcción: su modelo y sus puertos, todo con el material translúcido
@@ -767,6 +779,11 @@ func _build_ghost_model(building: BuildingData, carried: bool = false) -> void:
 	var port_list: Array[PortData] = building.ports_for(output_turn)   # los de la variante elegida con F (sesión 50)
 	if building.belt_speed > 0.0:
 		port_list = []
+	_ghost_fluid_ports.clear()
+	for _fluid_port: PortData in building.fluid_ports:   # puertos de fluidos azules (sesión 51)
+		var fluid_node := BuildingView.PORT_FLUID_SCENE.instantiate() as Node3D
+		_ghost_model.add_child(fluid_node)
+		_ghost_fluid_ports.append(fluid_node)
 	for port: PortData in port_list:
 		var scene: PackedScene = BuildingView.PORT_INPUT_SCENE
 		if port.kind == PortData.Kind.OUTPUT:
@@ -781,8 +798,8 @@ func _build_ghost_model(building: BuildingData, carried: bool = false) -> void:
 		if not carried:
 			mesh.material_override = _ghost_material
 			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if mesh.name.begins_with("belt_tongue") or mesh.name.begins_with("belt_join"):
-			mesh.visible = false
+		if mesh.name.begins_with("belt_tongue") or mesh.name.begins_with("belt_join") or mesh.name.begins_with("belt_dock"):
+			mesh.visible = false   # el acople de la cinta (sesión 51) solo sale ya colocada, junto a una máquina
 		# Cinta (C2b): en el fantasma, siempre recta (sin curvas ni cruce).
 		if mesh.name.begins_with("belt_corner") or mesh.name.begins_with("belt_hub"):
 			mesh.visible = false
@@ -861,7 +878,8 @@ func _try_place() -> void:
 	if problem != "":
 		place_failed.emit(problem)
 		return
-	var result: PlacedBuilding = island.place(building, _target_origin, rotation_steps, flipped and building.can_flip(), output_turn)
+	var result: PlacedBuilding = island.place(building, _target_origin, rotation_steps, flipped and building.can_flip(),
+			0 if building.is_pipe else output_turn)
 	if result == null:
 		place_failed.emit("BUILD_NO_ROOM")
 		return
@@ -1003,6 +1021,18 @@ func _drag_path(to: Vector2i) -> void:
 		_drag_rotations.append(_rotation_for_step(step))
 
 
+## Tuberías del tramo (sesión 51): por dónde entra la casilla `i` respecto a su giro (`PlacedBuilding.pipe_ends_for`):
+## 0 = por detrás (recta), 1 = por su derecha, 2 = por su izquierda (curva). A las cintas no les afecta.
+func _drag_turn(i: int) -> int:
+	var front: int = _drag_rotations[i]
+	var back: int = ((_drag_rotations[i - 1] if i > 0 else front) + 2) % 4
+	if back == (front + 1) % 4:
+		return 1
+	if back == (front + 3) % 4:
+		return 2
+	return 0
+
+
 ## Giro de la cuadrícula para mirar hacia `step`: norte 0, este 1, sur 2, oeste 3.
 static func _rotation_for_step(step: Vector2i) -> int:
 	if step.y < 0:
@@ -1032,7 +1062,9 @@ func _update_drag(building: BuildingData, _ground_y: float) -> void:   # cada ci
 		var state: DragCell = DragCell.OK
 		if cut:
 			state = DragCell.BLOCKED
-		elif existing != null and existing.is_belt():
+		elif building.is_pipe and existing != null and existing.data.is_pipe:
+			state = DragCell.EXISTING_PIPE   # una tubería que ya está: se empalma con ella
+		elif building.belt_speed > 0.0 and existing != null and existing.is_belt():
 			state = DragCell.EXISTING_BELT if _can_cross(existing, i) else DragCell.BLOCKED
 		elif not island.can_place(building, cell, _drag_rotations[i]):
 			state = DragCell.BLOCKED
@@ -1096,7 +1128,7 @@ func _rebuild_drag_preview(building: BuildingData, island: IslandState) -> void:
 	preview_belts.resize(_drag_cells.size())
 	for i: int in _drag_cells.size():
 		if planned.has(_drag_cells[i]):
-			preview_belts[i] = preview.add_for_preview(building, _drag_cells[i], _drag_rotations[i])
+			preview_belts[i] = preview.add_for_preview(building, _drag_cells[i], _drag_rotations[i], false, _drag_turn(i))
 		elif _drag_states[i] == DragCell.EXISTING_BELT:
 			# Cinta que ya está y que el tramo cruza: su fantasma enseña cómo quedará (el cruce) (César).
 			var existing: PlacedBuilding = island.get_at(_drag_cells[i])
@@ -1158,7 +1190,7 @@ func _finish_drag() -> void:
 		if not inventory.has_items(building.cost):
 			short_of_materials = true
 			break
-		var result: PlacedBuilding = island.place(building, _drag_cells[i], _drag_rotations[i])
+		var result: PlacedBuilding = island.place(building, _drag_cells[i], _drag_rotations[i], false, _drag_turn(i))
 		if result == null:
 			continue
 		for item: ItemData in building.cost:

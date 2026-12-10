@@ -3,9 +3,10 @@ extends Node
 ## Ejecuta con F6 y mira la pestaña Salida: cada comprobación imprime OK o FALLO.
 ##
 ## Plano de la prueba (x hacia la derecha = este; las cintas miran al este, giro 1):
-##   fila 0:  [A]→[b1]→[b2]→[b3]→ (nada)      [c]→[B]
-##             0    1    2    3                  5   6
-##   fila 4:  [D][E]   dos trituradoras pegadas, salida de D frente a entrada de E
+## La trituradora ocupa 2 × 1 (entrada al oeste, salida al este) desde la sesión 47.
+##   fila 0:  [A  ]→[b1]→[b2]→[b3]→ (nada)      [c]→[B  ]
+##             0 1    2    3    4                  6   7 8
+##   fila 4:  [D  ][E  ]   dos trituradoras pegadas, salida de D frente a entrada de E
 ##
 ## Cintas en L, T y X (C2b, D-118), más abajo (giro: 0 = mira al norte, 1 = al este, 2 = al sur):
 ##   fila 12: L        p (0,12)→ entra por el costado oeste de q (1,12)↑
@@ -26,7 +27,9 @@ var _failures: int = 0
 
 
 func _ready() -> void:
-	var crusher: BuildingData = Content.find_building(&"crusher")
+	# Desde la sesión 47 la trituradora gasta energía: aquí se prueba sin red, con una copia que no la necesita.
+	var crusher: BuildingData = Content.find_building(&"crusher").duplicate() as BuildingData
+	crusher.power = 0.0
 	var conveyor: BuildingData = Content.find_building(&"conveyor")
 	var stone: ItemData = Content.find_item(&"stone")
 	var gravel: ItemData = Content.find_item(&"gravel")
@@ -36,13 +39,13 @@ func _ready() -> void:
 	WorldState.reset()
 	var island: IslandState = WorldState.get_island(&"test_logistics")
 	var a: PlacedBuilding = island.place(crusher, Vector2i(0, 0))
-	var b1: PlacedBuilding = island.place(conveyor, Vector2i(1, 0), 1)
-	var b2: PlacedBuilding = island.place(conveyor, Vector2i(2, 0), 1)
-	var b3: PlacedBuilding = island.place(conveyor, Vector2i(3, 0), 1)
-	var c: PlacedBuilding = island.place(conveyor, Vector2i(5, 0), 1)
-	var b: PlacedBuilding = island.place(crusher, Vector2i(6, 0))
+	var b1: PlacedBuilding = island.place(conveyor, Vector2i(2, 0), 1)
+	var b2: PlacedBuilding = island.place(conveyor, Vector2i(3, 0), 1)
+	var b3: PlacedBuilding = island.place(conveyor, Vector2i(4, 0), 1)
+	var c: PlacedBuilding = island.place(conveyor, Vector2i(6, 0), 1)
+	var b: PlacedBuilding = island.place(crusher, Vector2i(7, 0))
 	var d: PlacedBuilding = island.place(crusher, Vector2i(0, 4))
-	var e: PlacedBuilding = island.place(crusher, Vector2i(1, 4))
+	var e: PlacedBuilding = island.place(crusher, Vector2i(2, 4))
 
 	# 1) Conexiones: A→b1, b1→b2, b2→b3, c→B y D→E (máquinas pegadas). b3 no conecta con nada.
 	_check("5 conexiones", island.get_links().size() == 5)
@@ -75,7 +78,7 @@ func _ready() -> void:
 	# 6) Guardar y cargar: los ítems de las cintas y las conexiones vuelven.
 	var restored := IslandState.new()
 	restored.load_data(JSON.parse_string(JSON.stringify(island.to_data())))
-	var r3: PlacedBuilding = restored.get_at(Vector2i(3, 0))
+	var r3: PlacedBuilding = restored.get_at(Vector2i(4, 0))
 	_check("cargada: ítems de la cinta", r3 != null and r3.belt_items.size() == b3.belt_items.size() and r3.belt_items[0] == gravel)
 	_check("cargada: avance de la cinta", r3 != null and is_equal_approx(r3.belt_progress[0], b3.belt_progress[0]))
 	_check("cargada: 5 conexiones", restored.get_links().size() == 5)
@@ -256,7 +259,7 @@ func _ready() -> void:
 
 	# 13) Máquina → costado de una cinta, y cinta → máquina por un costado.
 	var k: PlacedBuilding = island.place(crusher, Vector2i(0, 26))
-	var v: PlacedBuilding = island.place(conveyor, Vector2i(1, 26), 0)
+	var v: PlacedBuilding = island.place(conveyor, Vector2i(2, 26), 0)
 	var w: PlacedBuilding = island.place(conveyor, Vector2i(5, 26), 0)
 	var z: PlacedBuilding = island.place(crusher, Vector2i(6, 26))
 	_check("costado: la trituradora echa a la cinta", _linked(island, k, v))

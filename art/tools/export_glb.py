@@ -19,7 +19,8 @@ import bpy
 KEEP = ("ember_window", "cable_insulator", "belt_tongue", "belt_end", "belt_join", "belt_side", "belt_corner", "belt_hub", "status_light", "work_lamp",
         "lantern_flame", "hearth_flame", "hearth_embers", "cross_mark",
         "glass_pane",   # el cristal de la trituradora (sesión 47): Godot le pone un material transparente
-        "input_mid")    # entrada central de la ensambladora (sesión 50): Godot la enseña solo en la variante E3
+        "input_mid",    # entrada central de la ensambladora (sesión 50): Godot la enseña solo en la variante E3
+        "belt_dock", "belt_rail_tip")   # cinta (sesión 51): acople con el puerto y puntas de los largueros
 
 
 def _is_kept(name: str) -> bool:
