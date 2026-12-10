@@ -2,7 +2,7 @@
 # Como el almacén del extractor: abajo, una caja metálica rígida de la altura del marco de los puertos
 # (0,62 m), sin patas, con base oscura, franja naranja y reborde; encima, el caparazón de hormiga (segmentos
 # oscuros abombados con anillos naranjas) y las antenas con las luces de estado. Mirillas hundidas que se
-# llenan y el emblema pintado en los costados de la casilla de atrás.
+# llenan. Sin emblema desde la sesión 47 (César).
 # La caja es la PROPIA cámara (ya no hay túnel): ocupa las dos casillas y queda a ras de los dos puertos.
 # Tiene NUEVE versiones (C2b: entrada detrás, a la derecha o a la izquierda de la casilla de atrás × salida
 # recta, a la derecha o a la izquierda de la de delante) y Godot enseña solo la elegida con F. Las tres
@@ -343,10 +343,7 @@ def build_chamber(name: str, out: int, inn: int, root, mat):
             objs.extend(window_parts(tag, sx, row_y, root, mat))
             ore = finish("store_ore_" + tag, box((0.012, WIN_W, WIN_H), (sx * (HALF_X - 0.044), row_y, WIN_Z)), ORE, root, mat, 0.0)
             hang(ore, fill, fill_pos)
-    # Emblema de la colonia pintado, entre la mirilla de atrás y el reborde (como en el extractor).
-    for sx in back_sides:
-        objs.extend(crest.add_crest(finish, root, mat, (sx * HALF_X, WIN_Y, 0.5), (sx, 0.0, 0.0), scale=0.5, style="painted",
-                                    prefix="crest_%s_%s" % (suffix, "e" if sx > 0 else "w")))
+    # (Sin emblema en los costados: César, sesión 47.)
     # Caparazón: dos segmentos detrás y, delante, dos a todo lo ancho (salida recta) o uno; los que quedan
     # sobre un puerto lateral, más estrechos, para dejarlo libre. Anillos naranjas entre segmentos.
     narrow_out = (-HALF_X, SIDE_X) if out > 0 else (-SIDE_X, HALF_X)
@@ -385,7 +382,7 @@ def build() -> None:
     root = empty(ROOT, (0, 0, 0), None, "PLAIN_AXES", 0.3)
 
     # --- Cámara: nueve versiones (entrada detrás, derecha o izquierda × salida recta, derecha o izquierda);
-    #     Godot enseña la elegida con F. Cada una lleva sus mirillas y su emblema. ---
+    #     Godot enseña la elegida con F. Cada una lleva sus mirillas. ---
     for turn, name in enumerate(VERSION_NAMES):
         pivot_pos = Vector((0.0, BEND_Y, 0.0))
         pivot = empty(name, pivot_pos, root, "PLAIN_AXES", 0.1)

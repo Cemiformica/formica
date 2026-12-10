@@ -32,6 +32,10 @@ extends Resource
 @export var cost: Dictionary[ItemData, int] = {}
 ## Receta fija si es una máquina (vacío = no es máquina: caja, cinta, generador…).
 @export var recipe: RecipeData
+## Máquinas con varias recetas (sesión 47, trituradora: piedra, escoria, carbón): todas las que se pueden elegir en su
+## ventana, con pestañas. `recipe` es la que hace al colocarla (la primera de la lista). Vacío = una sola receta, la
+## de `recipe`. Con varias recetas, los puertos de salida no deben llevar filtro de ítem.
+@export var recipes: Array[RecipeData] = []
 ## Banco de trabajo (C1.5): recetas que se fabrican a mano desde su ventana, al instante y de 1 en 1 con
 ## selector de cantidad (D-067). Con recetas aquí, la construcción no es una máquina (sin `recipe`).
 @export var crafting_recipes: Array[RecipeData] = []

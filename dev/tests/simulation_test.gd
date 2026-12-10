@@ -8,7 +8,9 @@ var _failures: int = 0
 
 
 func _ready() -> void:
-	var crusher: BuildingData = Content.find_building(&"crusher")
+	# Desde la sesión 47 la trituradora gasta energía: aquí se prueba sin red, con una copia que no la necesita.
+	var crusher: BuildingData = Content.find_building(&"crusher").duplicate() as BuildingData
+	crusher.power = 0.0
 	var stone: ItemData = Content.find_item(&"stone")
 	var gravel: ItemData = Content.find_item(&"gravel")
 
@@ -49,6 +51,49 @@ func _ready() -> void:
 	await get_tree().create_timer(1.0).timeout
 	var steps: int = Simulation.tick_count - before
 	_check("tiempo real: ~10 pasos en 1 s (%d)" % steps, steps >= 8 and steps <= 12)
+
+	# 5) Varias recetas (sesión 47): receta elegible, entrada que solo admite lo de la actual, guardado.
+	Simulation.running = false
+	var slag: ItemData = Content.find_item(&"slag")
+	var second := RecipeData.new()   # receta de prueba: 2 escoria → 1 piedra en 4 s
+	second.id = &"test_crush_slag"
+	second.inputs = {slag: 2}
+	second.outputs = {stone: 1}
+	second.duration = 4.0
+	var multi: BuildingData = crusher.duplicate() as BuildingData
+	multi.id = &"test_multi_crusher"
+	multi.recipe = crusher.recipe
+	multi.recipes = [crusher.recipe, second]
+	multi.ports = []   # sin puertos: solo se prueba la receta
+	Content._buildings_by_id[multi.id] = multi
+	Content._recipes_by_id[second.id] = second
+	var mm: PlacedBuilding = island.place(multi, Vector2i(8, 0))
+	_check("multi: empieza con la primera receta", mm != null and mm.recipe == crusher.recipe)
+	_check("multi: una casilla por ingrediente de cada receta", mm.input.get_slot_count() == 2)
+	var any_port := PortData.new()
+	_check("multi: admite piedra y no escoria", mm.can_accept(stone, any_port) and not mm.can_accept(slag, any_port))
+	mm.input.add_item(stone, 3)
+	Simulation.advance(3.0)
+	_check("multi: hace grava con la primera", mm.output.get_total(gravel) == 1)
+	_check("multi: no cambia a una receta que no es suya", not mm.set_recipe(RecipeData.new()))
+	mm.progress = 1.0
+	_check("multi: cambia de receta y reinicia el ciclo", mm.set_recipe(second) and mm.recipe == second and mm.progress == 0.0)
+	_check("multi: ahora admite escoria y no piedra", mm.can_accept(slag, any_port) and not mm.can_accept(stone, any_port))
+	mm.input.add_item(slag, 4)
+	Simulation.advance(4.0)
+	_check("multi: con la grava de antes en la única casilla de salida, espera sin gastar escoria", mm.output.get_total(gravel) == 1 and mm.input.get_total(slag) == 4 and mm.progress == 0.0)
+	mm.output.remove_item(gravel, 1)   # vaciar la salida, como pide la ventana
+	Simulation.advance(8.0)
+	_check("multi: 2 ciclos de la segunda: 2 de piedra y sin escoria", mm.output.get_total(stone) == 2 and mm.input.get_total(slag) == 0)
+	_check("multi: lo que quedaba de la primera sigue en su casilla", mm.input.get_total(stone) == 2)
+	var saved: Dictionary = mm.to_data()
+	_check("multi: guarda su receta", saved.get("recipe") == "test_crush_slag")
+	var loaded: PlacedBuilding = PlacedBuilding.from_data(saved)
+	_check("multi: al cargar vuelve con su receta", loaded != null and loaded.recipe == second)
+	var plain: PlacedBuilding = island.place(crusher, Vector2i(12, 0))
+	_check("una receta: sin clave 'recipe' en el guardado y sin pestañas", not plain.to_data().has("recipe") and plain.selectable_recipes().size() == 1)
+	Content._buildings_by_id.erase(multi.id)
+	Content._recipes_by_id.erase(second.id)
 
 	WorldState.reset()
 	if _failures == 0:

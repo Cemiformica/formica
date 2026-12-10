@@ -83,7 +83,7 @@ func _step() -> void:
 ## Una máquina avanza si tiene los ingredientes y si TODO lo que va a producir cabe en la salida.
 ## Si no, espera sin perder el progreso. Al completar el ciclo consume y produce a la vez.
 func _step_machine(placed: PlacedBuilding) -> void:
-	var recipe: RecipeData = placed.data.recipe
+	var recipe: RecipeData = placed.recipe
 	if not placed.input.has_items(recipe.inputs) or not placed.output_fits(recipe.outputs):
 		return
 	placed.progress += TICK

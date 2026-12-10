@@ -3,10 +3,12 @@
 [ext_resource type="Script" uid="uid://dtbuu1lcqqvkm" path="res://core/content/building_data.gd" id="1_building"]
 [ext_resource type="Script" uid="uid://dhv4e1pjshngy" path="res://core/content/item_data.gd" id="2_itemscript"]
 [ext_resource type="Script" uid="uid://dkooqj2ouj1ft" path="res://core/content/port_data.gd" id="3_portscript"]
-[ext_resource type="Resource" path="res://content/items/wood.tres" id="4_wood"]
+[ext_resource type="Resource" path="res://content/items/plank.tres" id="4_plank"]
 [ext_resource type="Resource" path="res://content/items/stone.tres" id="5_stone"]
-[ext_resource type="Resource" path="res://content/items/gravel.tres" id="6_gravel"]
+[ext_resource type="Resource" path="res://content/items/copper_coil.tres" id="6_coil"]
 [ext_resource type="Resource" path="res://content/recipes/crush_stone.tres" id="7_crush"]
+[ext_resource type="PackedScene" path="res://assets/models/buildings/crusher.glb" id="8_model"]
+[ext_resource type="Texture2D" path="res://assets/textures/icons/buildings/crusher.png" id="9_icon"]
 
 [sub_resource type="Resource" id="Resource_in"]
 script = ExtResource("3_portscript")
@@ -15,16 +17,24 @@ side = 3
 [sub_resource type="Resource" id="Resource_out"]
 script = ExtResource("3_portscript")
 kind = 1
+cell = Vector2i(1, 0)
 side = 1
-item_filter = ExtResource("6_gravel")
 
 [resource]
 script = ExtResource("1_building")
 id = &"crusher"
 name_key = "BUILDING_CRUSHER"
+icon = ExtResource("9_icon")
+category = &"production"
+scene = ExtResource("8_model")
+size = Vector2i(2, 1)
+height = 1
 cost = Dictionary[ExtResource("2_itemscript"), int]({
-ExtResource("4_wood"): 6,
-ExtResource("5_stone"): 4
+ExtResource("4_plank"): 4,
+ExtResource("5_stone"): 4,
+ExtResource("6_coil"): 2
 })
 recipe = ExtResource("7_crush")
+power = -1.0
+power_connections = 1
 ports = Array[ExtResource("3_portscript")]([SubResource("Resource_in"), SubResource("Resource_out")])

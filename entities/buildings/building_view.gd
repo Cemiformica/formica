@@ -67,6 +67,24 @@ const JAW_BITE: float = 0.6
 const ANTENNA_SWAY: float = 0.22
 const LOG_WOOD: int = 4
 const CHIPS_COLOR: Color = Color(0.85, 0.68, 0.45)
+## Trituradora (sesión 47, D-404): vueltas de los rodillos y de los engranajes (radianes/s, con el «calor»); color del
+## cristal (si un modelo lo trae), del polvo que cae por el peine según lo que sale (gris la grava, negro el carbón, pardo
+## rojizo la escoria; lo demás, el polvo de siempre) y de los TROCITOS que saltan donde muerden los rodillos según lo que
+## entra (César: «que se vea triturar algo»).
+const ROLLER_SPIN: float = 3.5
+const GEAR_SPIN: float = 2.5
+const CHUNK_COLORS: Dictionary[StringName, Color] = {
+	&"stone": Color(0.62, 0.6, 0.56),
+	&"slag": Color(0.42, 0.22, 0.16),
+	&"charcoal": Color(0.13, 0.12, 0.11),
+}
+const CHUNK_DEFAULT_COLOR: Color = Color(0.55, 0.52, 0.48)
+const GLASS_COLOR: Color = Color(0.72, 0.88, 1.0, 0.22)
+const CRUSH_DUST_COLORS: Dictionary[StringName, Color] = {
+	&"gravel": Color(0.72, 0.71, 0.68),
+	&"crushed_charcoal": Color(0.16, 0.15, 0.14),
+	&"crushed_slag": Color(0.45, 0.25, 0.18),
+}
 ## Rueda hidráulica (D-094): vueltas por segundo de la rueda (radianes/s), cada cuánto salpica y de qué color.
 const WHEEL_SPIN: float = 0.8
 ## La rueda baja un poco para que sus aspas entren en el agua (C5.3d: tocaban la superficie por arriba).
@@ -234,6 +252,14 @@ var _jaw_signs: Array[float] = []
 var _antennas: Array[Node3D] = []
 var _chips_origin: Node3D = null
 var _bite_closed: bool = false
+## Solo la trituradora (sesión 47): rodillos (giran en X, cada uno en un sentido), engranajes de los costados (giran en Z)
+## y los trocitos que saltan entre los rodillos, con el material de su color.
+var _is_crusher: bool = false
+var _rollers: Array[Node3D] = []
+var _roller_signs: Array[float] = []
+var _gears: Array[Node3D] = []
+var _chunks: GPUParticles3D = null
+var _chunk_material: StandardMaterial3D = null
 var _store_logs: Array[Node3D] = []
 ## Talador (sesión 32): una madeja de esparto en el sitio de cada tronco, para cuando guarda fibra.
 var _store_bundles: Array[Node3D] = []
@@ -1097,6 +1123,34 @@ func _setup_machine_visuals(model: Node3D) -> void:
 		if antenna != null:
 			_antennas.append(antenna)
 	_chips_origin = model.find_child("chips_origin", true, false) as Node3D
+	# Trituradora (sesión 47): antenas a los lados norte y sur, engranajes, rodillos, pinzas y, si lo hay, cristal.
+	for side: String in ["north", "south"]:
+		var side_sign: float = 1.0 if side == "north" else -1.0
+		var side_antenna := model.find_child("antenna_pivot_" + side, true, false) as Node3D
+		if side_antenna != null:
+			_antennas.append(side_antenna)
+		var gear := model.find_child("gear_pivot_" + side, true, false) as Node3D
+		if gear != null:
+			_gears.append(gear)
+		var roller := model.find_child("roller_pivot_" + side, true, false) as Node3D
+		if roller != null:
+			_rollers.append(roller)
+			_roller_signs.append(side_sign)
+			_is_crusher = true
+	var crush_origin := model.find_child("crush_origin", true, false) as Node3D
+	if crush_origin != null:
+		_chunks = _make_chunks()
+		_chunk_material = (_chunks.draw_pass_1 as BoxMesh).material as StandardMaterial3D
+		crush_origin.add_child(_chunks)
+	var glass := model.find_child("glass_pane", true, false) as MeshInstance3D
+	if glass != null:
+		var glass_material := StandardMaterial3D.new()
+		glass_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		glass_material.albedo_color = GLASS_COLOR
+		glass_material.roughness = 0.05
+		glass_material.metallic_specular = 0.8
+		glass.material_override = glass_material
+		glass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var log_index: int = 0
 	while true:
 		var log_node := model.find_child("store_log_%d" % log_index, true, false) as Node3D
@@ -1210,6 +1264,14 @@ func _update_machine_visuals(delta: float) -> void:
 				_store_bundles[i].visible = i >= logs and i < logs + bundles
 			if _store_rushes[i] != null:
 				_store_rushes[i].visible = i >= logs + bundles and i < logs + bundles + rushes
+	for i: int in _rollers.size():
+		_rollers[i].rotation.x += _roller_signs[i] * ROLLER_SPIN * _heat * delta
+	for gear: Node3D in _gears:
+		gear.rotation.z += GEAR_SPIN * _heat * delta
+	if _chunks != null:
+		_chunks.emitting = _heat > 0.5
+		if _chunks.emitting:
+			_chunk_material.albedo_color = _crush_chunk_color()
 	if _crank != null:
 		_crank.rotation.x += CRANK_SPIN * _heat * delta
 	if _spool != null:
@@ -1230,7 +1292,61 @@ func _update_machine_visuals(delta: float) -> void:
 		_dust_timer -= delta
 		if _dust_timer <= 0.0:
 			_dust_timer = DUST_INTERVAL
-			DustPuff.spawn(self, _dust_origin.global_position)
+			var dust_color: Variant = _crush_dust_color()
+			if dust_color != null:
+				DustPuff.spawn(self, _dust_origin.global_position, dust_color)
+			else:
+				DustPuff.spawn(self, _dust_origin.global_position)
+
+
+## Trituradora (sesión 47): trocitos facetados que saltan a lo largo de los rodillos y vuelven a caer dentro. Baratos:
+## pocos, cortos y sin dibujar de lejos. El color lo pone `_crush_chunk_color()`.
+func _make_chunks() -> GPUParticles3D:
+	var particles := GPUParticles3D.new()
+	particles.amount = 12
+	particles.lifetime = 0.6
+	particles.emitting = false
+	var process := ParticleProcessMaterial.new()
+	process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	process.emission_box_extents = Vector3(0.45, 0.02, 0.06)   # a lo largo del túnel (X del modelo)
+	process.direction = Vector3.UP
+	process.spread = 30.0
+	process.initial_velocity_min = 1.0
+	process.initial_velocity_max = 1.8
+	process.gravity = Vector3(0.0, -9.8, 0.0)
+	process.scale_min = 0.6
+	process.scale_max = 1.3
+	particles.process_material = process
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3.ONE * 0.035
+	var material := StandardMaterial3D.new()
+	material.roughness = 0.9
+	material.albedo_color = CHUNK_DEFAULT_COLOR
+	mesh.material = material
+	particles.draw_pass_1 = mesh
+	particles.visibility_aabb = AABB(Vector3(-1.0, -1.0, -1.0), Vector3(2.0, 2.0, 2.0))
+	particles.visibility_range_end = 40.0
+	particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return particles
+
+
+## Trituradora: color de los trocitos según lo que entra con la receta de ahora.
+func _crush_chunk_color() -> Color:
+	if placed.is_machine():
+		for item: ItemData in placed.recipe.inputs:
+			if CHUNK_COLORS.has(item.id):
+				return CHUNK_COLORS[item.id]
+	return CHUNK_DEFAULT_COLOR
+
+
+## Trituradora (sesión 47): color del polvo según lo que sale con la receta de ahora; null si no es una trituradora.
+func _crush_dust_color() -> Variant:
+	if not _is_crusher or not placed.is_machine():
+		return null
+	for item: ItemData in placed.recipe.outputs:
+		if CRUSH_DUST_COLORS.has(item.id):
+			return CRUSH_DUST_COLORS[item.id]
+	return null
 
 
 ## Humo de juguete: pocas «piedrecitas» de humo facetadas (icosaedro achatado, como el resto del arte
@@ -1620,6 +1736,14 @@ func _update_status_lights(delta: float) -> void:
 		# Extractor (antenas, César): verde si al almacén le cabe más mineral, ámbar si está lleno.
 		var full: bool = placed.vein_item != null and placed.output.get_total(placed.vein_item) >= placed.data.output_capacity
 		color = STATUS_COLOR if full else STATUS_OK_COLOR
+	elif _is_crusher:
+		# Trituradora (sesión 47): verde trabajando, ámbar esperando material y rojo sin energía.
+		if island != null and not island.is_powered(placed.id):
+			color = STATUS_TRIPPED_COLOR
+		elif _heat > 0.5:
+			color = STATUS_OK_COLOR
+		else:
+			color = STATUS_COLOR
 	elif placed.fuse_tripped:
 		color = STATUS_TRIPPED_COLOR
 		_status_time += delta

@@ -58,6 +58,9 @@ var belt_exits: Dictionary[int, Array] = {}
 ## es, desde la sesión 33, el lado sin girar de la boca a la que le toca pasar (D-241). No se guardan.
 var out_turn: int = 0
 var in_turn: int = 0
+## Máquinas: la receta que hace ahora (sesión 47). Casi siempre `data.recipe`; con varias (`data.recipes`) se elige en la
+## ventana y se guarda.
+var recipe: RecipeData = null
 ## Conexiones que salen de aquí y que entran aquí (las rellena `IslandState` al recalcularlas; no se
 ## guardan). Guardarlas en la construcción ahorra buscarlas en cada paso (rendimiento, C2b). No modificar.
 var links_out: Array = []
@@ -91,13 +94,20 @@ func _init(p_id: int, p_data: BuildingData, p_origin: Vector2i, p_rotation: int 
 	if data.output_turns:
 		output_turn = posmod(p_turn, BuildingData.TURN_COUNT)
 	if data.recipe != null:
-		# Una casilla por ingrediente y otra por producto.
+		recipe = data.recipe
+		# Una casilla por ingrediente y otra por producto (con varias recetas, los de todas ellas: lo que sobre de la
+		# receta anterior se queda en su casilla y no estorba).
 		var accepted: Array[ItemData] = []
-		accepted.assign(data.recipe.inputs.keys())
+		var output_slots: int = 1
+		for option: RecipeData in selectable_recipes():
+			for ingredient: ItemData in option.inputs:
+				if not accepted.has(ingredient):
+					accepted.append(ingredient)
+			output_slots = maxi(output_slots, option.outputs.size())
 		var any_item: Array[ItemData] = []
 		input = Inventory.new(maxi(accepted.size(), 1), accepted)
 		input.slot_items = accepted.duplicate()   # cada casilla, para su ingrediente (sesión 28)
-		output = Inventory.new(maxi(data.recipe.outputs.size(), 1), any_item, false)
+		output = Inventory.new(output_slots, any_item, false)
 	elif is_harvester() or is_extractor():
 		# Talador y extractor solo tienen salida: ahí dejan lo que sacan hasta que la cinta se lo lleva.
 		var any_item: Array[ItemData] = []
@@ -106,6 +116,24 @@ func _init(p_id: int, p_data: BuildingData, p_origin: Vector2i, p_rotation: int 
 		# Almacén (arcón o caja logística): admite cualquier ítem.
 		var any_item: Array[ItemData] = []
 		output = Inventory.new(data.storage_slots, any_item, true)
+
+
+## Las recetas que se pueden elegir: `data.recipes` o, si no hay lista, solo la de `data.recipe` (sesión 47).
+func selectable_recipes() -> Array[RecipeData]:
+	if not data.recipes.is_empty():
+		return data.recipes
+	var single: Array[RecipeData] = [data.recipe]
+	return single
+
+
+## Cambia la receta que hace (sesión 47): vuelve a empezar el ciclo; lo que ya hay dentro se queda donde está. Devuelve
+## false si no es una de sus recetas o ya hacía esa.
+func set_recipe(new_recipe: RecipeData) -> bool:
+	if new_recipe == null or new_recipe == recipe or not selectable_recipes().has(new_recipe):
+		return false
+	recipe = new_recipe
+	progress = 0.0
+	return true
 
 
 ## Se ha movido a otro sitio (C2.5): olvida lo que dependía de dónde estaba.
@@ -293,6 +321,8 @@ func can_accept(item: ItemData, port: PortData) -> bool:
 	if is_machine():
 		if not input.accepted_items.is_empty() and not input.accepted_items.has(item):
 			return false
+		if not recipe.inputs.has(item):
+			return false   # con varias recetas, solo entra lo de la que hace ahora (sesión 47)
 		var one: Dictionary[ItemData, int] = {item: 1}
 		return input.can_add_all(one)
 	if is_storage():
@@ -629,12 +659,12 @@ func rates_per_minute(island: IslandState = null) -> Dictionary:
 	var inputs: Dictionary = {}
 	var outputs: Dictionary = {}
 	var approx: bool = false
-	if is_machine() and data.recipe.duration > 0.0:
-		var cycles: float = 60.0 / data.recipe.duration
-		for item: ItemData in data.recipe.inputs:
-			inputs[item] = data.recipe.inputs[item] * cycles
-		for item: ItemData in data.recipe.outputs:
-			outputs[item] = data.recipe.outputs[item] * cycles
+	if is_machine() and recipe.duration > 0.0:
+		var cycles: float = 60.0 / recipe.duration
+		for item: ItemData in recipe.inputs:
+			inputs[item] = recipe.inputs[item] * cycles
+		for item: ItemData in recipe.outputs:
+			outputs[item] = recipe.outputs[item] * cycles
 	elif is_extractor() and vein_item != null:
 		outputs[vein_item] = 60.0 / data.extract_time
 	elif is_harvester() and data.harvest_time > 0.0:
@@ -708,6 +738,8 @@ func to_data() -> Dictionary:
 	if output != null:
 		result["out"] = output.to_data()
 		result["progress"] = progress
+	if is_machine() and not data.recipes.is_empty():
+		result["recipe"] = String(recipe.id)
 	if is_harvester():
 		result["target"] = String(harvest_target)
 	if data.power > 0.0:
@@ -745,9 +777,12 @@ static func from_data(entry: Dictionary) -> PlacedBuilding:
 			Vector2i(int(entry["x"]), int(entry["y"])), int(entry.get("r", 0)), entry.get("flip", false) == true,
 			int(entry.get("turn", 0)))
 	if placed.is_machine():
+		var saved_recipe: RecipeData = Content.find_recipe(StringName(str(entry.get("recipe", ""))))
+		if saved_recipe != null:
+			placed.set_recipe(saved_recipe)   # si ya no es una de sus recetas, se queda con la de siempre
 		placed.input.load_data(_as_array(entry.get("in")))
 		placed.output.load_data(_as_array(entry.get("out")))
-		placed.progress = clampf(float(entry.get("progress", 0.0)), 0.0, building_data.recipe.duration)
+		placed.progress = clampf(float(entry.get("progress", 0.0)), 0.0, placed.recipe.duration)
 	elif placed.is_harvester():
 		placed.output.load_data(_as_array(entry.get("out")))
 		placed.progress = clampf(float(entry.get("progress", 0.0)), 0.0, building_data.harvest_time)

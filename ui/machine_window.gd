@@ -31,6 +31,10 @@ var _output_box: VBoxContainer
 var _output_grid: InventoryGrid
 var _recipe_box: VBoxContainer
 var _recipe_row: HBoxContainer
+## Máquinas con varias recetas (sesión 47, trituradora): una pestaña por receta, con el icono de lo que sale. Solo se ven
+## si la máquina tiene más de una.
+var _recipe_tabs_row: HBoxContainer
+var _recipe_tabs: Dictionary[RecipeData, UiTabButton] = {}
 var _rates_box: VBoxContainer
 var _rates_row: UiRateRow
 ## Talador sin nada que producir (p. ej. esparto sin matas a su alcance): «0/min» con el icono de lo que cosecha, para que
@@ -125,6 +129,10 @@ func _ready() -> void:
 	_recipe_box = VBoxContainer.new()
 	_recipe_box.add_theme_constant_override("separation", 8)
 	_recipe_box.add_child(UiSection.new(tr("WINDOW_RECIPE")))
+	_recipe_tabs_row = HBoxContainer.new()
+	_recipe_tabs_row.add_theme_constant_override("separation", 6)
+	_recipe_tabs_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_recipe_box.add_child(_recipe_tabs_row)
 	_recipe_row = HBoxContainer.new()
 	_recipe_row.add_theme_constant_override("separation", 4)
 	_recipe_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -205,7 +213,8 @@ func open_for(view: BuildingView) -> void:
 	_progress_box.visible = placed.is_machine() or placed.is_extractor() or placed.is_harvester()
 	_harvest_box.visible = placed.is_harvester()
 	_fuse_button.visible = placed.data.power > 0.0
-	_build_recipe(placed.data.recipe if placed.is_machine() else null)
+	_build_recipe_tabs(placed)
+	_build_recipe(placed.recipe if placed.is_machine() else null)
 	_refresh()
 	WindowManager.open(_window)
 	view.set_window_open(true)
@@ -214,6 +223,31 @@ func open_for(view: BuildingView) -> void:
 		WindowManager.other_inventory = placed.input
 	elif placed.is_storage():
 		WindowManager.other_inventory = placed.output
+
+
+## Pestañas de las recetas de una máquina que tiene varias (sesión 47). Con una sola, no sale ninguna.
+func _build_recipe_tabs(placed: PlacedBuilding) -> void:
+	for child: Node in _recipe_tabs_row.get_children():
+		child.queue_free()
+	_recipe_tabs.clear()
+	_recipe_tabs_row.visible = false
+	if not placed.is_machine():
+		return
+	var options: Array[RecipeData] = placed.selectable_recipes()
+	if options.size() <= 1:
+		return
+	_recipe_tabs_row.visible = true
+	for option: RecipeData in options:
+		var product: ItemData = option.outputs.keys()[0] if not option.outputs.is_empty() else null
+		var title: String = tr(option.name_key) if option.name_key != "" else (tr(product.name_key) if product != null else String(option.id))
+		var tab := UiTabButton.new(title)
+		if product != null:
+			tab.icon = product.icon
+			tab.expand_icon = false
+			tab.add_theme_constant_override("icon_max_width", 22)
+		tab.pressed.connect(_on_recipe_chosen.bind(option))
+		_recipe_tabs_row.add_child(tab)
+		_recipe_tabs[option] = tab
 
 
 ## «2 [mineral] + 1 [carbón] → 1 [lingote] + 1 [escoria]» con los iconos de los ítems.
@@ -274,7 +308,7 @@ func _refresh() -> void:
 		_rates_zero.visible = true
 	var duration: float = 0.0
 	if placed.is_machine():
-		duration = placed.data.recipe.duration
+		duration = placed.recipe.duration
 	elif placed.is_extractor():
 		duration = placed.data.extract_time
 	elif placed.is_harvester():
@@ -292,6 +326,13 @@ func _refresh() -> void:
 		for stack: ItemStack in placed.output.slots:
 			if stack != null and stack.item.id != placed.harvest_target:
 				lines.append(tr("WINDOW_HARVEST_WAIT"))
+				ok = false
+				break
+	if placed.is_machine() and not placed.data.recipes.is_empty():
+		# Varias recetas (sesión 47): tras cambiar de receta espera a que salga lo anterior, como el talador.
+		for stack: ItemStack in placed.output.slots:
+			if stack != null and not placed.recipe.outputs.has(stack.item):
+				lines.append(tr("WINDOW_RECIPE_WAIT"))
 				ok = false
 				break
 	if island != null and (placed.data.power != 0.0 or placed.data.power_connections > 0):
@@ -322,6 +363,9 @@ func _refresh() -> void:
 	if placed.is_harvester():
 		for target: StringName in _harvest_tabs:
 			_harvest_tabs[target].set_active(placed.harvest_target == target)
+	if placed.is_machine():
+		for option: RecipeData in _recipe_tabs:
+			_recipe_tabs[option].set_active(placed.recipe == option)
 	var has_info: bool = _harvest_box.visible or _recipe_box.visible or _rates_box.visible or _status_box.visible \
 			or _fuse_button.visible
 	_info.visible = has_info
@@ -334,6 +378,14 @@ func _on_harvest_target(target: StringName) -> void:
 		return
 	_view.placed.harvest_target = target
 	_view.placed.progress = 0.0
+	_refresh()
+
+
+## Máquina con varias recetas: cambia la que hace (sesión 47). Lo ya guardado dentro se queda hasta usarse o sacarse.
+func _on_recipe_chosen(chosen: RecipeData) -> void:
+	if not is_instance_valid(_view) or _view.placed == null or not _view.placed.set_recipe(chosen):
+		return
+	_build_recipe(chosen)
 	_refresh()
 
 

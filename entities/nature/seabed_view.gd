@@ -121,7 +121,7 @@ const GRASS_CLUMP_RADIUS: float = 0.55
 ## un umbral más bajo (TURF_PATCH), así rodean las matas altas y llegan más lejos; TURF_PER_CELL mechones por casilla como
 ## mucho, con la probabilidad de la pradera (`amount`, o `fade` frente a la roca) y el borde de la mancha más ralo.
 const TURF_PATCH: float = 0.28
-const TURF_PER_CELL: int = 4
+const TURF_PER_CELL: int = 5
 const STONE_CHANCE: float = 0.14
 const STONE_KELP_CHANCE: float = 0.6
 const STONE_TUFT_CHANCE: float = 0.7

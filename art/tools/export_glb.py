@@ -17,7 +17,8 @@
 import bpy
 
 KEEP = ("ember_window", "cable_insulator", "belt_tongue", "belt_end", "belt_join", "belt_side", "belt_corner", "belt_hub", "status_light", "work_lamp",
-        "lantern_flame", "hearth_flame", "hearth_embers", "cross_mark")
+        "lantern_flame", "hearth_flame", "hearth_embers", "cross_mark",
+        "glass_pane")   # el cristal de la trituradora (sesión 47): Godot le pone un material transparente
 
 
 def _is_kept(name: str) -> bool:
