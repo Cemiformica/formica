@@ -1,0 +1,9 @@
+[gd_resource type="Resource" script_class="ItemData" format=3]
+
+[ext_resource type="Script" path="res://core/content/item_data.gd" id="1_item"]
+
+[resource]
+script = ExtResource("1_item")
+id = &"copper_sheet"
+name_key = "ITEM_COPPER_SHEET"
+color = Color(0.9, 0.5, 0.3, 1)

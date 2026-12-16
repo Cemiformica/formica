@@ -15,6 +15,8 @@
 [ext_resource type="Resource" path="res://content/recipes/make_tar.tres" id="15_tar"]
 [ext_resource type="PackedScene" path="res://assets/models/buildings/constructor.glb" id="20_model"]
 [ext_resource type="Texture2D" path="res://assets/textures/icons/buildings/constructor.png" id="21_icon"]
+[ext_resource type="Resource" path="res://content/recipes/make_copper_sheet.tres" id="120_sheet"]
+[ext_resource type="Resource" path="res://content/recipes/make_copper_screw.tres" id="121_screw"]
 
 [sub_resource type="Resource" id="Resource_in"]
 script = ExtResource("3_portscript")
@@ -41,7 +43,7 @@ ExtResource("6_coil"): 2,
 ExtResource("7_stone"): 4
 })
 recipe = ExtResource("10_plank")
-recipes = Array[ExtResource("4_recipescript")]([ExtResource("10_plank"), ExtResource("11_timber"), ExtResource("12_tile"), ExtResource("13_coil"), ExtResource("14_rope"), ExtResource("15_tar")])
+recipes = Array[ExtResource("4_recipescript")]([ExtResource("10_plank"), ExtResource("11_timber"), ExtResource("12_tile"), ExtResource("13_coil"), ExtResource("14_rope"), ExtResource("15_tar"), ExtResource("120_sheet"), ExtResource("121_screw")])
 power = -1.0
 power_connections = 1
 ports = Array[ExtResource("3_portscript")]([SubResource("Resource_in"), SubResource("Resource_out")])

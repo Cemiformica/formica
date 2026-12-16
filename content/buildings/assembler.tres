@@ -11,6 +11,8 @@
 [ext_resource type="Resource" path="res://content/recipes/make_fertilizer.tres" id="17_fertilizer"]
 [ext_resource type="PackedScene" path="res://assets/models/buildings/assembler.glb" id="20_model"]
 [ext_resource type="Texture2D" path="res://assets/textures/icons/buildings/assembler.png" id="21_icon"]
+[ext_resource type="Resource" path="res://content/recipes/make_copper_gear.tres" id="120_gear"]
+[ext_resource type="Resource" path="res://content/recipes/make_small_motor.tres" id="121_motor"]
 
 [sub_resource type="Resource" id="Resource_in_north"]
 script = ExtResource("3_portscript")
@@ -47,7 +49,7 @@ ExtResource("6_coil"): 4,
 ExtResource("7_iron"): 2
 })
 recipe = ExtResource("16_fabric")
-recipes = Array[ExtResource("4_recipescript")]([ExtResource("16_fabric"), ExtResource("17_fertilizer")])
+recipes = Array[ExtResource("4_recipescript")]([ExtResource("16_fabric"), ExtResource("17_fertilizer"), ExtResource("120_gear"), ExtResource("121_motor")])
 power = -1.0
 power_connections = 1
 ports = Array[ExtResource("3_portscript")]([SubResource("Resource_in_north"), SubResource("Resource_in_south"), SubResource("Resource_out")])

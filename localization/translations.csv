@@ -324,3 +324,7 @@ WINDOW_SPRAY,Riego,Reg,Watering
 WINDOW_SPRAY_PLOTS,Parcelas regadas: %d de %d,Parcel·les regades: %d de %d,Watered plots: %d of %d
 WINDOW_SPRAY_BONUS,Lo plantado en ellas crece un %d %% más rápido,El que s'hi planta creix un %d %% més ràpid,Crops on them grow %d %% faster
 WINDOW_SPRAY_NO_PLOTS,Pon parcelas alrededor del aspersor,Posa parcel·les al voltant de l'aspersor,Place plots around the sprinkler
+ITEM_COPPER_SHEET,Chapa de cobre,Xapa de coure,Copper sheet
+ITEM_COPPER_SCREW,Tornillo de cobre,Cargol de coure,Copper screw
+ITEM_COPPER_GEAR,Engranaje de cobre,Engranatge de coure,Copper gear
+ITEM_SMALL_MOTOR,Motor pequeño,Motor petit,Small motor

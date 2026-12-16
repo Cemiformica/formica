@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="RecipeData" format=3]
+
+[ext_resource type="Script" path="res://core/content/recipe_data.gd" id="1_recipe"]
+[ext_resource type="Script" path="res://core/content/item_data.gd" id="2_itemscript"]
+[ext_resource type="Resource" path="res://content/items/copper_ingot.tres" id="3_in"]
+[ext_resource type="Resource" path="res://content/items/copper_screw.tres" id="4_out"]
+
+[resource]
+script = ExtResource("1_recipe")
+id = &"make_copper_screw"
+inputs = Dictionary[ExtResource("2_itemscript"), int]({
+ExtResource("3_in"): 1
+})
+outputs = Dictionary[ExtResource("2_itemscript"), int]({
+ExtResource("4_out"): 8
+})
+duration = 3.0
