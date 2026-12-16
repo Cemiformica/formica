@@ -328,3 +328,11 @@ ITEM_COPPER_SHEET,Chapa de cobre,Xapa de coure,Copper sheet
 ITEM_COPPER_SCREW,Tornillo de cobre,Cargol de coure,Copper screw
 ITEM_COPPER_GEAR,Engranaje de cobre,Engranatge de coure,Copper gear
 ITEM_SMALL_MOTOR,Motor pequeño,Motor petit,Small motor
+ITEM_CANTEEN,Cantimplora,Cantimplora,Canteen
+ITEM_TORCH,Antorcha,Torxa,Torch
+ITEM_COPPER_LANTERN,Farol de cobre,Fanal de coure,Copper lantern
+TAB_MATERIALS,Materiales,Materials,Materials
+TAB_EQUIPMENT,Equipo,Equip,Equipment
+TAB_MATERIALS_ONE,Material,Material,Material
+TAB_EQUIPMENT_ONE,Equipo,Equip,Equipment
+COST_CLICK_HINT,Pulsa para ver cómo se consigue,Prem per veure com s'aconsegueix,Click to see how to get it

@@ -9,3 +9,4 @@ id = &"stone_tile"
 name_key = "ITEM_STONE_TILE"
 icon = ExtResource("2_icon")
 color = Color(0.72, 0.71, 0.64, 1)
+category = 1

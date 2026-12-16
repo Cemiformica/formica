@@ -9,3 +9,4 @@ id = &"tar"
 name_key = "ITEM_TAR"
 icon = ExtResource("2_icon")
 color = Color(0.2, 0.12, 0.1, 1)
+category = 1

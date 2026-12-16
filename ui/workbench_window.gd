@@ -9,14 +9,20 @@ extends CanvasLayer
 ## - **Mochila compacta** (`PlayerInventoryPanel` con casillas pequeñas), que se maneja como siempre.
 ## Se fabrica **al instante** con lo del inventario del jugador, y mientras está abierta el banco se anima (D-095).
 ## E, Esc o el botón de cerrar la cierran. Las recetas son las de `BuildingData.crafting_recipes` del banco.
-## Herramienta = el producto se coge en puño (`ItemData.HeldGrip.FIST`); lo demás, componente.
+## Herramienta = el producto se coge en puño (`ItemData.HeldGrip.FIST`); lo demás, según `ItemData.category`
+## (materiales, componentes o equipo; las mejoras van con el equipo). Sesión 56.
+## Pulsar un ingrediente de la lista salta a su receta si se hace en este banco (con «Atrás» para volver); si no,
+## pide abrir el libro de recetas en ese ítem (`book_requested`, lo conecta `GameHud`).
 ## Cada pulsación de Fabricar suena una vez (sesión 28, César): un golpe corto que se puede solapar si se pulsa
 ## muy deprisa, con un poco de variación de tono para que no canse.
 ## Mejoras (sesión 40): una receta con `upgrade` (el módulo de mochila) no da ítems; su tarjeta usa el nombre y el icono
 ## de la receta, se hace de una en una, cada módulo tiene su coste (`RecipeData.upgrade_levels`) y al fabricarla añade
 ## 8 casillas a la mochila. Un nivel sin coste sale bloqueado.
 
-const CARD_SIZE: Vector2 = Vector2(132, 124)
+## Se emite al pulsar un ingrediente que no se hace en este banco: el libro de recetas debe abrirse en él.
+signal book_requested(item: ItemData)
+
+const CARD_SIZE: Vector2 = Vector2(150, 124)
 const CARD_ICON: float = 64.0
 const COLUMNS: int = 3
 ## Filas de tarjetas a la vista; si hay más, la rejilla se desplaza.
@@ -27,8 +33,12 @@ const MAX_AMOUNT: int = 99
 const CRAFT_SOUND: AudioStream = preload("res://assets/audio/craft_bench.wav")
 const CRAFT_SOUND_DB: float = 2.0   # subido 6 dB (antes −4) a petición de César (sesión 36)
 const CRAFT_PITCH_JITTER: float = 0.06   # ± variación de tono en cada golpe
-## Pestañas: todo, componentes y herramientas.
-enum Tab { ALL, COMPONENTS, TOOLS }
+## Pestañas: todo, materiales, componentes, herramientas y equipo (en este orden, que es el de los botones).
+enum Tab { ALL, MATERIALS, COMPONENTS, TOOLS, EQUIPMENT }
+const TAB_KEYS: Array[String] = ["TAB_ALL", "TAB_MATERIALS", "TAB_COMPONENTS", "TAB_TOOLS", "TAB_EQUIPMENT"]
+const TAB_ONE_KEYS: Array[String] = ["", "TAB_MATERIALS_ONE", "TAB_COMPONENTS_ONE", "TAB_TOOLS_ONE", "TAB_EQUIPMENT_ONE"]
+## Cuántos pasos recuerda «Atrás».
+const HISTORY_LIMIT: int = 30
 
 var _window: UiWindow
 var _tabs: Array[Button] = []
@@ -49,6 +59,9 @@ var _recipes: Array[RecipeData] = []
 var _shown: Array[RecipeData] = []
 var _selected: RecipeData = null
 var _amount: int = 1
+## Recetas por las que se ha pasado al pulsar ingredientes: {"recipe", "tab", "amount"}.
+var _history: Array[Dictionary] = []
+var _back: UiTabButton
 var _craft_player: AudioStreamPlayer
 
 
@@ -82,12 +95,20 @@ func _ready() -> void:
 func _make_recipes_column() -> VBoxContainer:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 10)
-	column.add_child(UiSection.new(tr("WINDOW_RECIPES")))
+	var head := HBoxContainer.new()
+	column.add_child(head)
+	var section := UiSection.new(tr("WINDOW_RECIPES"))
+	section.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(section)
+	_back = UiTabButton.new("<  " + tr("BOOK_BACK"))
+	_back.pressed.connect(_go_back)
+	_back.visible = false
+	head.add_child(_back)
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 6)
 	column.add_child(tabs)
-	for tab: Tab in [Tab.ALL, Tab.COMPONENTS, Tab.TOOLS]:
-		var button := UiTabButton.new(tr(["TAB_ALL", "TAB_COMPONENTS", "TAB_TOOLS"][tab]))
+	for tab: Tab in [Tab.ALL, Tab.MATERIALS, Tab.COMPONENTS, Tab.TOOLS, Tab.EQUIPMENT]:
+		var button := UiTabButton.new(tr(TAB_KEYS[tab]))
 		button.pressed.connect(_show_tab.bind(tab))
 		tabs.add_child(button)
 		_tabs.append(button)
@@ -129,6 +150,8 @@ func _make_detail_column() -> VBoxContainer:
 	_detail_can = _make_label("", 13, UiStyle.GREEN)
 	info.add_child(_detail_can)
 	_costs = UiCostList.new()
+	_costs.clickable = true
+	_costs.item_pressed.connect(_on_cost_pressed)
 	column.add_child(_costs)
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -191,6 +214,7 @@ func open_for(view: BuildingView) -> void:
 	_window.set_title(tr(view.placed.data.name_key), "%d × %d" % [view.placed.data.size.x, view.placed.data.size.y])
 	_recipes = view.placed.data.crafting_recipes
 	_selected = null
+	_history.clear()
 	_show_tab(_tab)
 	WindowManager.open(_window)
 	view.set_window_open(true)
@@ -199,6 +223,10 @@ func open_for(view: BuildingView) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if WindowManager.is_showing(_window) and event.is_action_pressed("interact"):
 		WindowManager.close()
+		get_viewport().set_input_as_handled()
+	elif WindowManager.is_showing(_window) and event is InputEventKey and event.pressed and not event.echo \
+			and (event as InputEventKey).keycode == KEY_BACKSPACE:
+		_go_back()
 		get_viewport().set_input_as_handled()
 
 
@@ -209,7 +237,7 @@ func _show_tab(tab: Tab) -> void:
 		_tabs[i].set_active(i == tab)
 	_shown.clear()
 	for recipe: RecipeData in _recipes:
-		if tab == Tab.ALL or (tab == Tab.TOOLS) == _is_tool(recipe):
+		if tab == Tab.ALL or _tab_of(recipe) == tab:
 			_shown.append(recipe)
 	for card: UiCard in _cards:
 		card.queue_free()
@@ -281,6 +309,60 @@ func _recipe_icon(recipe: RecipeData) -> Texture2D:
 	return product.icon if product != null else null
 
 
+## Pestaña a la que pertenece una receta: herramienta si se coge en puño, equipo si es una mejora, y si no, la
+## categoría de su producto.
+func _tab_of(recipe: RecipeData) -> Tab:
+	if _is_upgrade(recipe):
+		return Tab.EQUIPMENT
+	if _is_tool(recipe):
+		return Tab.TOOLS
+	var item: ItemData = _product(recipe)
+	if item == null:
+		return Tab.COMPONENTS
+	match item.category:
+		ItemData.Category.MATERIAL:
+			return Tab.MATERIALS
+		ItemData.Category.EQUIPMENT:
+			return Tab.EQUIPMENT
+	return Tab.COMPONENTS
+
+
+## Receta de este banco que da `item` (null si no se hace aquí).
+func _recipe_for(item: ItemData) -> RecipeData:
+	for recipe: RecipeData in _recipes:
+		if not _is_upgrade(recipe) and recipe.outputs.has(item):
+			return recipe
+	return null
+
+
+## Pulsar un ingrediente: salta a su receta si se hace en este banco; si no, pide el libro de recetas.
+func _on_cost_pressed(item: ItemData) -> void:
+	var recipe: RecipeData = _recipe_for(item)
+	if recipe == null:
+		book_requested.emit(item)
+		return
+	if recipe == _selected:
+		return
+	if _selected != null:
+		_history.append({"recipe": _selected, "tab": _tab, "amount": _amount})
+		if _history.size() > HISTORY_LIMIT:
+			_history.pop_front()
+	_selected = recipe
+	_amount = 1
+	_show_tab(Tab.ALL)   # en «Todo» siempre está
+
+
+## «Atrás»: vuelve a la receta anterior, en su pestaña y con su cantidad.
+func _go_back() -> void:
+	if _history.is_empty():
+		return
+	var last: Dictionary = _history.pop_back()
+	_selected = last["recipe"]
+	_show_tab(last["tab"])
+	_amount = last["amount"]
+	_refresh()
+
+
 func _is_tool(recipe: RecipeData) -> bool:
 	var item: ItemData = _product(recipe)
 	return item != null and item.held_grip == ItemData.HeldGrip.FIST
@@ -313,6 +395,7 @@ func _craftable(recipe: RecipeData) -> int:
 func _refresh() -> void:
 	if not is_instance_valid(_costs):
 		return
+	_back.visible = not _history.is_empty()
 	for i: int in _cards.size():
 		var can: int = _craftable(_shown[i])
 		if _is_upgrade(_shown[i]):
@@ -341,7 +424,7 @@ func _refresh() -> void:
 	var can_make: int = _craftable(recipe)
 	_detail_icon.texture = product.icon if product != null else null
 	_detail_name.text = _recipe_name(recipe)
-	_detail_kind.text = tr("TAB_TOOLS_ONE") if _is_tool(recipe) else tr("TAB_COMPONENTS_ONE")
+	_detail_kind.text = tr(TAB_ONE_KEYS[_tab_of(recipe)])
 	_detail_can.text = tr("CRAFT_CAN_MAKE") % can_make if can_make > 0 else tr("CRAFT_CANNOT_MAKE")
 	_detail_can.add_theme_color_override("font_color", UiStyle.GREEN if can_make > 0 else UiStyle.RED)
 	_costs.show_costs(recipe.inputs, WorldState.player_inventory, _amount)

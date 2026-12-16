@@ -9,3 +9,4 @@ id = &"timber"
 name_key = "ITEM_TIMBER"
 icon = ExtResource("2_icon")
 color = Color(0.82, 0.62, 0.4, 1)
+category = 1

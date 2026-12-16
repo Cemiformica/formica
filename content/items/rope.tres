@@ -9,3 +9,4 @@ id = &"rope"
 name_key = "ITEM_ROPE"
 icon = ExtResource("2_icon")
 color = Color(0.78, 0.6, 0.38, 1)
+category = 1

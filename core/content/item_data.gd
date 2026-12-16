@@ -28,3 +28,10 @@ enum HeldGrip { HOLD, FIST }
 ## el aparato apunta a +X. Si falta, Mira lleva una barrita del color del ítem.
 @export var held_model: PackedScene
 @export var held_grip: HeldGrip = HeldGrip.HOLD
+
+## Grupo del ítem en la pestaña del banco (sesión 56, César: el equipo no encajaba en «Componentes»). Las herramientas
+## no lo usan: se reconocen porque se cogen en puño (`HeldGrip.FIST`).
+enum Category { COMPONENT, MATERIAL, EQUIPMENT }
+## COMPONENT es lo normal (bobina, chapa, motor…); MATERIAL, lo procesado de un solo ingrediente (madero, tablón,
+## cuerda…); EQUIPMENT, lo que lleva Mira para vivir (cantimplora, antorcha, farol).
+@export var category: Category = Category.COMPONENT

@@ -33,6 +33,8 @@ func _ready() -> void:
 	add_child(_machine_window)
 	_workbench_window = WorkbenchWindow.new()
 	add_child(_workbench_window)
+	# Pulsar un ingrediente que no se hace en el banco abre el libro de recetas en él (sesión 56).
+	_workbench_window.book_requested.connect(func(item: ItemData) -> void: book.show_item(item))
 	player.building_opened.connect(_on_building_opened)
 	var catalog := CatalogWindow.new()
 	add_child(catalog)

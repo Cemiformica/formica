@@ -9,3 +9,4 @@ id = &"fabric"
 name_key = "ITEM_FABRIC"
 icon = ExtResource("2_icon")
 color = Color(0.62, 0.7, 0.4, 1)
+category = 1

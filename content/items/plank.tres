@@ -9,3 +9,4 @@ id = &"plank"
 name_key = "ITEM_PLANK"
 icon = ExtResource("2_icon")
 color = Color(0.86, 0.68, 0.46, 1)
+category = 1

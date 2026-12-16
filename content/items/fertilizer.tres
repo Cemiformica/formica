@@ -9,3 +9,4 @@ id = &"fertilizer"
 name_key = "ITEM_FERTILIZER"
 icon = ExtResource("2_icon")
 color = Color(0.3, 0.22, 0.15, 1)
+category = 1
