@@ -195,6 +195,7 @@ ROOT_STEPS = 7                        # tramos de cada raíz (más = curva más 
 
 
 ROOT_CURVES = {}                      # raíz -> (puntos, radios), para poner el musgo encima
+ROOT_CUT_GROW = 0.03                  # m que el cortador de las raíces sobresale del de la boca (evita planos coincidentes)
 MOUTH_ROOT_ANGLE = math.radians(45)   # las dos raíces de la boca, a 45° del oeste
 
 
@@ -269,6 +270,9 @@ LONG_WIGGLE = 0.45                    # m de lado y la mitad arriba o abajo, en 
 LIMB_CLEARANCE = 1.8
 LIMB_CLASH_DEGREES = 35
 LIMB_RETRY_RISE = 0.55
+# Ramas cuyo extremo se sube unos metros para que no asome un trocito entre dos bolas de hojas (sesión 53, César: «esa rama
+# un poco atravesada no queda bien»). Clave: número de bola (el último número del nombre `limb_T_K`); valor: metros hacia arriba.
+LIMB_END_LIFT = {8: 0.6}
 
 
 def wiggly(p0, p1, wiggle, rng, steps=4):
@@ -298,7 +302,7 @@ def branches(root, mat, rng, blobs):
         base_z = c.z - drop + rng.uniform(-0.3, 0.3)
         for attempt in range(5):
             anchor = point_at(leader, base_z + attempt * LIMB_RETRY_RISE)
-            end = c - (c - anchor).normalized() * rr * 0.3 - Vector((0, 0, 0.15))
+            end = c - (c - anchor).normalized() * rr * 0.3 - Vector((0, 0, 0.15)) + Vector((0, 0, LIMB_END_LIFT.get(k, 0.0)))
             pts = wiggly(anchor, end, LIMB_WIGGLE, wiggle)
             mid = pts[len(pts) // 2]
             heading = (end - anchor).normalized()
@@ -383,7 +387,7 @@ def paint(bm, color):
             loop[uv].uv = swatch_uv(*color)
 
 
-def carve(targets, cutter_bm, mat):
+def carve(targets, cutter_bm, mat, wall_color=None):
     # Booleano exacto: resta el cortador a cada objeto. Las caras nuevas toman el color del cortador (fondo oscuro).
     paint(cutter_bm, HOLLOW)
     me = bpy.data.meshes.new("cutter")
@@ -409,6 +413,16 @@ def carve(targets, cutter_bm, mat):
         new.name = name
         for p in new.polygons:
             p.use_smooth = True
+        if wall_color is not None:
+            # Las paredes nuevas del corte (color del hueco) pasan a otro color: así la pared de la raíz, que queda a la
+            # vista junto a la boca, es corteza y no una mancha negra.
+            uvl = new.uv_layers.active
+            hollow = swatch_uv(*HOLLOW)
+            bark = swatch_uv(*wall_color)
+            for p in new.polygons:
+                if (uvl.data[p.loop_indices[0]].uv - hollow).length < 1e-4:
+                    for li in p.loop_indices:
+                        uvl.data[li].uv = bark
         new.set_sharp_from_angle(angle=math.radians(30))
     bpy.data.objects.remove(cutter, do_unlink=True)
     bpy.data.meshes.remove(me)
@@ -455,8 +469,16 @@ def details(root, mat, rng):
     trunk_obj = bpy.data.objects[ROOT + "_trunk"]
     cut = mouth_cutter()
     gallery_cutters(cut)
-    # Talla también todas las raíces: nacen dentro del tronco y, si no, asomarían dentro del hueco.
-    carve([trunk_obj] + [bpy.data.objects["%s_root_%d" % (ROOT, k)] for k in range(ROOTS)], cut, mat)
+    # Talla también todas las raíces: nacen dentro del tronco y, si no, asomarían dentro del hueco. Las raíces se tallan con
+    # un cortador algo más grande (ROOT_CUT_GROW): con el mismo, la pared de la raíz y la del tronco quedaban en el mismo
+    # plano y parpadeaban dentro de la boca (sesión 53, César).
+    cut_roots = cut.copy()
+    bmesh.ops.recalc_face_normals(cut_roots, faces=cut_roots.faces)
+    cut_roots.normal_update()
+    for v in cut_roots.verts:
+        v.co += v.normal * ROOT_CUT_GROW
+    carve([trunk_obj], cut, mat)
+    carve([bpy.data.objects["%s_root_%d" % (ROOT, k)] for k in range(ROOTS)], cut_roots, mat, wall_color=BARK)
     # Setas de repisa: hexágonos planos medio metidos en el tronco, en grupos de dos o tres.
     for g, (z, deg) in enumerate(((2.4, 60), (3.6, 230), (4.8, 330))):
         for k in range(rng.choice((2, 3))):

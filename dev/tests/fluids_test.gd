@@ -232,6 +232,9 @@ func _ready() -> void:
 	# 11) Mecanismo de la bomba (sesión 52): las cuatro barras dan vueltas enteras sin estirar la biela.
 	_check("bomba: mecanismo", _pump_linkage_ok())
 
+	# 14) Caudal por tubería (sesión 53): reparto exacto en los puentes de la red, NAN en los bucles.
+	_flow_checks(well, pipe, mixer)
+
 	if _failures == 0:
 		print("--- Fluidos: TODO OK ---")
 	else:
@@ -244,6 +247,65 @@ func _check(label: String, condition: bool) -> void:
 	else:
 		_failures += 1
 		push_error("FALLO " + label)
+
+
+## Caudal de cada unión (`FluidNetwork.flow_between`) en una cadena, una T con dos máquinas y un bucle.
+func _flow_checks(well_data: BuildingData, pipe_data: BuildingData, mixer_data: BuildingData) -> void:
+	# Cadena: pozo (1 salida, 8 L/min) - tubería - tubería - máquina (pide 20): llega todo, 8 L/min.
+	var pump := PlacedBuilding.new(1, well_data, Vector2i(0, 0))
+	pump.pump_outlets = 1
+	pump.pump_running = true
+	var net := FluidNetwork.new()
+	var chain: Array[PlacedBuilding] = [pump, PlacedBuilding.new(2, pipe_data, Vector2i(2, 0)),
+			PlacedBuilding.new(3, pipe_data, Vector2i(3, 0)), PlacedBuilding.new(4, mixer_data, Vector2i(4, 0))]
+	for member: PlacedBuilding in chain:
+		net.add(member)
+	net.set_links(1, [2])
+	net.set_links(2, [1, 3, 3])   # repetida a propósito: no cuenta como bucle
+	net.set_links(3, [2, 4])
+	net.set_links(4, [3])
+	_check("caudal: la cadena lleva 8 L/min del pozo a la máquina",
+			is_equal_approx(net.flow_between(1, 2), 8.0) and is_equal_approx(net.flow_between(3, 4), 8.0))
+	_check("caudal: al revés es negativo", is_equal_approx(net.flow_between(4, 3), -8.0))
+	pump.pump_outlets = 8   # 64 L/min para una máquina que pide 20: la bomba no da de más
+	_check("caudal: la bomba solo da lo que se pide", is_equal_approx(net.flow_between(2, 3), 20.0))
+	pump.pump_running = false
+	_check("caudal: sin energía no pasa nada", is_zero_approx(net.flow_between(2, 3)))
+	_check("caudal: una unión que no existe da NAN", is_nan(net.flow_between(1, 99)))
+	# T: pozo - tubería (caja) - dos máquinas de 20: 8 de 40 piden, a cada una le llegan 4.
+	var tee := FluidNetwork.new()
+	var tee_pump := PlacedBuilding.new(1, well_data, Vector2i(0, 0))
+	tee_pump.pump_outlets = 1
+	tee_pump.pump_running = true
+	var tee_members: Array[PlacedBuilding] = [tee_pump, PlacedBuilding.new(2, pipe_data, Vector2i(2, 0)),
+			PlacedBuilding.new(3, mixer_data, Vector2i(2, -1)), PlacedBuilding.new(4, mixer_data, Vector2i(2, 1))]
+	for member: PlacedBuilding in tee_members:
+		tee.add(member)
+	tee.set_links(1, [2])
+	tee.set_links(2, [1, 3, 4])
+	tee.set_links(3, [2])
+	tee.set_links(4, [2])
+	_check("caudal: la T reparte 8 entre dos máquinas, 4 y 4",
+			is_equal_approx(tee.flow_between(1, 2), 8.0) and is_equal_approx(tee.flow_between(2, 3), 4.0)
+			and is_equal_approx(tee.flow_between(2, 4), 4.0))
+	# Bucle: tres tuberías en triángulo entre el pozo y la máquina: los extremos son exactos, el bucle no.
+	var loop := FluidNetwork.new()
+	var loop_pump := PlacedBuilding.new(1, well_data, Vector2i(0, 0))
+	loop_pump.pump_outlets = 1
+	loop_pump.pump_running = true
+	var loop_members: Array[PlacedBuilding] = [loop_pump, PlacedBuilding.new(2, pipe_data, Vector2i(2, 0)),
+			PlacedBuilding.new(3, pipe_data, Vector2i(3, 0)), PlacedBuilding.new(4, pipe_data, Vector2i(3, 1)),
+			PlacedBuilding.new(5, mixer_data, Vector2i(5, 0))]
+	for member: PlacedBuilding in loop_members:
+		loop.add(member)
+	loop.set_links(1, [2])
+	loop.set_links(2, [1, 3, 4])
+	loop.set_links(3, [2, 4])
+	loop.set_links(4, [2, 3, 5])
+	loop.set_links(5, [4])
+	_check("caudal: en un bucle solo son exactas las uniones fuera de él",
+			is_equal_approx(loop.flow_between(1, 2), 8.0) and is_equal_approx(loop.flow_between(4, 5), 8.0)
+			and is_nan(loop.flow_between(2, 3)) and is_nan(loop.flow_between(2, 4)) and is_nan(loop.flow_between(3, 4)))
 
 
 ## Las cuatro barras del pozo con las medidas del modelo (manivela en (0,48; 1,04) y balancín en (0; 1,52)).

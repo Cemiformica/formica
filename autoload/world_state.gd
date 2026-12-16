@@ -23,6 +23,9 @@ const MAX_BACKPACK_MODULES: int = 6
 
 ## Inventario del jugador: casillas 0–9, la barra; desde la 10, la mochila. Al cargar se rellena el MISMO
 ## objeto, así que las referencias siguen valiendo.
+## Modo creativo (sesión 53, solo desarrollo): construir gratis, todos los planos y desmontar sin devolver nada. Lo
+## enciende y apaga la K (`GameHud`) solo en el editor; no se guarda y empieza siempre apagado.
+var creative: bool = false
 var player_inventory: Inventory = Inventory.new(HOTBAR_SLOTS + START_BACKPACK_MODULES * BACKPACK_MODULE_SLOTS)
 ## Isla (o zona) donde está el jugador. Vacío = todavía ninguna.
 var current_island: StringName = &""
@@ -99,12 +102,25 @@ func learn_blueprint(building_id: StringName, quiet: bool = false) -> bool:
 
 ## ¿Se sabe ya el plano `building_id`?
 func knows_blueprint(building_id: StringName) -> bool:
-	return blueprints.has(building_id)
+	return creative or blueprints.has(building_id)
+
+
+## ¿Puede pagar el jugador este coste? En modo creativo, siempre.
+func can_pay(cost: Dictionary) -> bool:
+	return creative or player_inventory.has_items(cost)
+
+
+## Cobra el coste de la mochila (en modo creativo, nada).
+func pay(cost: Dictionary) -> void:
+	if creative:
+		return
+	for item: ItemData in cost:
+		player_inventory.remove_item(item, cost[item])
 
 
 ## ¿Está bloqueada en el catálogo? Por la progresión (`locked`, D-115) o porque aún no se ha aprendido su plano.
 func is_building_locked(data: BuildingData) -> bool:
-	return data != null and (data.locked or (data.needs_blueprint and not knows_blueprint(data.id)))
+	return data != null and not creative and (data.locked or (data.needs_blueprint and not knows_blueprint(data.id)))
 
 
 ## Escucha las reparaciones de una isla para aprender sus planos. Se ata el id y no la isla: atar la isla haría

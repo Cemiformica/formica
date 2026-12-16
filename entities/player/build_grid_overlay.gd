@@ -1,7 +1,7 @@
 class_name BuildGridOverlay
 extends MeshInstance3D
 ## Rejilla traslúcida de casillas (sesión 44, César: «malla traslúcida de casillas libres», D-355). En el modo construir
-## marca con un cuadro ámbar fino las casillas libres donde se puede construir, y en el modo desmontar marca en rojo suave
+## marca con un cuadro ámbar fino las casillas libres donde se puede construir, y en el modo desmontar marca en azul pálido
 ## las casillas ocupadas, solo en un círculo alrededor de donde se apunta y desvaneciéndose hacia el borde.
 ## Sesión 46 (César: los fps temblaban de 136 a 144 en el modo construir): la rejilla va en TROZOS de CHUNK × CHUNK
 ## casillas, cada uno su `ArrayMesh` de cuadritos, que se hacen la primera vez que la cruz se acerca y después solo se
@@ -44,8 +44,15 @@ const WAVE_REENTRY_MS: int = 400
 
 const FREE_LINE: Color = Color(1.0, 0.8, 0.3, 0.9)
 const FREE_FILL: Color = Color(1.0, 0.8, 0.3, 0.07)
-const OCCUPIED_LINE: Color = Color(1.0, 0.4, 0.3, 0.75)
-const OCCUPIED_FILL: Color = Color(1.0, 0.3, 0.25, 0.12)
+## Sesión 53 (César: las casillas bajo los objetos en rojo parecían seleccionadas para desmontar): la rejilla de lo ocupado
+## es azul pálido; el rojo queda solo para lo marcado y el recuadro de Mayús.
+const OCCUPIED_LINE: Color = Color(0.7, 0.88, 1.0, 0.7)
+const OCCUPIED_FILL: Color = Color(0.7, 0.88, 1.0, 0.09)
+## Casillas de lo marcado para desmontar (sesión 53, César): rojo, encima de la rejilla azul.
+const MARKED_LINE: Color = Color(1.0, 0.3, 0.25, 0.95)
+const MARKED_FILL: Color = Color(1.0, 0.25, 0.2, 0.3)
+## Cuánto se levanta el rojo sobre el azul (m), para que no coincidan en el mismo plano.
+const MARKED_LIFT: float = 0.012
 
 const SHADER_CODE: String = """
 shader_type spatial;
@@ -143,6 +150,9 @@ void fragment() {
 """
 
 var _material: ShaderMaterial
+## Casillas marcadas para desmontar: una malla pequeña aparte con el mismo shader en rojo (no obliga a rehacer los trozos).
+var _marked_material: ShaderMaterial
+var _marked_piece: MeshInstance3D
 var _mode: Mode = Mode.FREE
 var _wave_age: float = 99.0
 var _place_age: float = 99.0
@@ -178,6 +188,18 @@ func _init(mode: Mode = Mode.FREE) -> void:
 	_material.set_shader_parameter("wave_speed", WAVE_SPEED)
 	_material.set_shader_parameter("line_color", FREE_LINE if mode == Mode.FREE else OCCUPIED_LINE)
 	_material.set_shader_parameter("fill_color", FREE_FILL if mode == Mode.FREE else OCCUPIED_FILL)
+	_marked_material = ShaderMaterial.new()
+	_marked_material.shader = shader
+	_marked_material.render_priority = 1
+	for param: StringName in [&"fade_radius", &"line_width", &"corner_boost", &"corner_length", &"honey_scale", &"honey_alpha", &"wave_speed"]:
+		_marked_material.set_shader_parameter(param, _material.get_shader_parameter(param))
+	_marked_material.set_shader_parameter("line_color", MARKED_LINE)
+	_marked_material.set_shader_parameter("fill_color", MARKED_FILL)
+	_marked_piece = MeshInstance3D.new()
+	_marked_piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_marked_piece.material_override = _marked_material
+	_marked_piece.visible = false
+	add_child.call_deferred(_marked_piece)
 
 
 ## Muestra la rejilla alrededor del punto `point` (mundo; la cámara de Mira) de la isla `island`. Quita la casilla
@@ -224,16 +246,47 @@ func _update_around(island: IslandState, point: Vector3) -> void:
 		if not wanted.has(key) and _chunks.has(key):
 			_chunks[key].visible = false
 	_shown = wanted
-	_material.set_shader_parameter("focus", point)
-	_material.set_shader_parameter("hover_cell", Vector2(-99999.0, -99999.0))
-	_material.set_shader_parameter("wave_age", _wave_age)
-	_material.set_shader_parameter("place_age", _place_age)
+	_set_both("focus", point)
+	_set_both("hover_cell", Vector2(-99999.0, -99999.0))
+	_set_both("wave_age", _wave_age)
+	_set_both("place_age", _place_age)
 	visible = true
 
 
 ## La casilla que se apunta (late y de ahí salen las ondas pequeñas). Llamar después de `update_around`.
 func set_aim(point: Vector3) -> void:
-	_material.set_shader_parameter("hover_cell", Vector2(GridMath.world_to_cell(point)))
+	_set_both("hover_cell", Vector2(GridMath.world_to_cell(point)))
+
+
+## Pone un parámetro del shader en la rejilla normal y en la de lo marcado.
+func _set_both(param: StringName, value: Variant) -> void:
+	_material.set_shader_parameter(param, value)
+	_marked_material.set_shader_parameter(param, value)
+
+
+## Casillas que se pintan en rojo (lo marcado para desmontar); lista vacía las quita. Es una malla pequeña, se rehace entera.
+func set_marked_cells(island: IslandState, cells: Array[Vector2i]) -> void:
+	if cells.is_empty():
+		_marked_piece.mesh = null
+		_marked_piece.visible = false
+		return
+	var vertices := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var centers := PackedVector2Array()
+	for cell: Vector2i in cells:
+		_add_quad(vertices, uvs, cell, _cell_height(island, cell) + MARKED_LIFT)
+		var center := Vector2(cell.x + 0.5, cell.y + 0.5)
+		for _i: int in 6:
+			centers.append(center)
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_TEX_UV2] = centers
+	var array_mesh := ArrayMesh.new()
+	array_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	_marked_piece.mesh = array_mesh
+	_marked_piece.visible = true
 
 
 func _chunk_of(cell: Vector2i) -> Vector2i:

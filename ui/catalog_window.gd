@@ -406,7 +406,7 @@ func _show_detail(entry: Resource) -> void:
 func _can_afford(entry: Resource) -> bool:
 	if not entry is BuildingData:
 		return true
-	return WorldState.player_inventory.has_items((entry as BuildingData).cost)
+	return WorldState.can_pay((entry as BuildingData).cost)
 
 
 func _is_locked(entry: Resource) -> bool:

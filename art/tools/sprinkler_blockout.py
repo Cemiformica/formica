@@ -41,6 +41,7 @@ import cable_socket   # toma de cable común (Puertos-de-cable.md)
 ROOT = "sprinkler"
 PLINTH_R, PLINTH_H = 0.42, 0.07        # base hexagonal de hormigón
 BODY_R, BODY_Z1 = 0.24, 0.34           # cuerpo hexagonal gris (con la toma de cable en su cara este)
+HEAD_R = 0.13                          # radio de la cabeza (redonda, sesión 53)
 HEAD_Z = 1.0                           # altura del eje del cabezal
 PIPE_LOW_R = 0.15                      # tubo de abajo (con la toma de cable)
 TANK_R, TANK_Z0, TANK_Z1 = 0.11, 0.5, 0.7   # mirilla de cristal entre dos bridas
@@ -255,14 +256,15 @@ def build():
     # Cabeza de hormiga (gira): cabeza de cobre (sin ojos ni boca, César) y dos antenas acodadas que
     # terminan en las boquillas, una a cada lado.
     head = empty("sprinkler_head_pivot", root, (0.0, 0.0, HEAD_Z))
-    skull = sphere(1.0, 14, 8)
-    bmesh.ops.scale(skull, vec=(0.13, 0.11, 0.095), verts=skull.verts)
-    bmesh.ops.translate(skull, vec=(0.02, 0.0, 0.12), verts=skull.verts)
+    # Sesión 53 (César): cabeza redonda, algo más grande y centrada en el eje, para que al girar no parezca oscilar.
+    skull = sphere(HEAD_R, 18, 10)
+    bmesh.ops.scale(skull, vec=(1.0, 1.0, 0.92), verts=skull.verts)
+    bmesh.ops.translate(skull, vec=(0.0, 0.0, HEAD_R * 0.92 + 0.02), verts=skull.verts)
     finish("sprinkler_head", skull, COPPER, head, mat, smooth=True, sharp=80.0)
     finish("sprinkler_head_collar", round_cyl(0.05, -0.01, 0.06, 12, 0.01), COPPER, head, mat, smooth=True, sharp=60.0)
     for sy in (-1, 1):
-        root_p = Vector((0.03, sy * 0.05, 0.19))
-        elbow = Vector((0.0, sy * 0.14, 0.33))
+        root_p = Vector((0.0, sy * 0.07, HEAD_R * 1.5))
+        elbow = Vector((0.0, sy * 0.17, HEAD_R * 2.2 + 0.03))
         direction = Vector((0.0, sy * math.cos(TILT), math.sin(TILT)))
         tip = elbow + direction * 0.19
         finish("sprinkler_antenna_scape_%d" % (sy + 1), tube_3d(root_p, elbow, 0.022, sides=10), COPPER, head, mat, smooth=True, sharp=35.0)

@@ -248,6 +248,10 @@ var _socket_cables: Dictionary[int, int] = {}
 var _join_model: Node3D = null
 ## Con puertos de fluidos (sesión 51, el pozo): su modelo, para quitar el tapón (`fluid_cap_<n>`) de los puertos conectados.
 var _fluid_model: Node3D = null
+## Tubería (sesión 53): vecina por donde entra la pieza que se ve (recta o codo; lado de su primera letra), para el caudal
+## del letrero; 0 en la caja de unión (el letrero enseña entonces el de la red entera).
+var _pipe_from: int = 0
+var _pipe_is_hub: bool = false
 ## Parcela de cultivo (sesión 48, abono): grumos de abono sobre la tierra, tantos como cargas le queden. No se oscurece la
 ## tierra (César: parecería mojada, y eso queda para el riego): los grumos se ven quietos, como abono echado.
 const FERTILIZER_CRUMBS_PER_CHARGE: int = 14
@@ -322,6 +326,10 @@ var _pump_rod_base: float = 0.0
 var _pump_speed: float = 0.0   ## 0 = parada, 1 = a pleno
 var _pump_angle: float = 0.0
 var _pump_motor_angle: float = 0.0
+## Parcela (sesión 53): capa que oscurece la tierra mojada, compartida; y la humedad que enseña ahora.
+static var _wet_material: ShaderMaterial = null
+var _wet_shown: float = 0.0
+var _wet_applied: float = -1.0
 var _spray: SprinklerSpray = null   ## aspersor (sesión 52): cabezal que gira y chorro de gotas
 var _spool: Node3D = null
 var _coil_fill: Node3D = null
@@ -446,6 +454,10 @@ static func _join_offset(model: Node3D, letter: String) -> Vector2i:
 ## Tubería (sesión 51, v2): cada cuántas casillas lleva soporte una recta (en las coordenadas de la isla, así no depende
 ## de dónde empezó el tramo). La caja de unión lleva siempre el suyo; las curvas, ninguno.
 const PIPE_SUPPORT_EVERY: int = 4
+## Tierra mojada (sesión 53, D-447): segundos que tarda en oscurecerse al tocarla el agua y en aclararse al secarse.
+const WET_FADE_IN: float = 0.6
+const WET_FADE_OUT: float = 2.0
+const WET_SHADER: String = "res://assets/materials/soil_wet.gdshader"
 const PIPE_SHAPES: Dictionary[String, String] = {"ns": "pipe_straight_ns", "ew": "pipe_straight_ew", "ne": "pipe_bend_ne",
 		"es": "pipe_bend_es", "sw": "pipe_bend_sw", "nw": "pipe_bend_wn"}
 
@@ -497,8 +509,27 @@ func refresh_joins() -> void:
 		# Tubería (sesión 51): recta, curva o caja de unión según las vecinas y los puertos de fluidos que la miran.
 		var ends: int = placed.pipe_ends()
 		show_pipe_shape(_join_model, func(offset: Vector2i) -> int: return island.pipe_side_state(origin, offset, ends), origin)
+		_pick_pipe_entry()
 		return
 	show_joins(_join_model, func(offset: Vector2i) -> bool: return island.joins_at(origin + offset, group))
+
+
+## Tubería (sesión 53): qué pieza se ve y la vecina por donde entra (para el caudal del letrero, `get_note_text`).
+func _pick_pipe_entry() -> void:
+	_pipe_from = 0
+	_pipe_is_hub = true
+	for piece: String in PIPE_SHAPES.values():
+		if piece == "pipe_hub":
+			continue
+		var holder := _join_model.find_child(piece, true, false) as Node3D
+		if holder == null or not holder.visible:
+			continue
+		_pipe_is_hub = false
+		var straight: bool = piece.begins_with("pipe_straight")
+		var letter: String = ("w" if piece.ends_with("ew") else "s") if straight else piece.trim_prefix("pipe_bend_").left(1)
+		var behind: PlacedBuilding = island.get_at(placed.origin + _join_offset(_join_model, letter))
+		_pipe_from = behind.id if behind != null else 0
+		return
 
 
 ## Tapones de los puertos de fluidos: se ven solo en los que no tienen tubería ni puerto delante.
@@ -710,8 +741,36 @@ func _process(delta: float) -> void:
 		_update_pump(delta)
 	if _spray != null:
 		_spray.running = placed.pump_running
+	if placed.data.plant_height > 0.0:
+		_update_wet_soil(delta)
 	if placed.is_storage():
 		_update_storage_visuals()
+
+
+## Parcela: mojada del todo mientras tiene tiempo de humedad y el chorro ya la ha tocado; seca si no. El cambio se suaviza
+## (WET_FADE_IN al mojarse, WET_FADE_OUT al secarse) con la capa `soil_wet.gdshader`, que se quita cuando está seca.
+func _update_wet_soil(delta: float) -> void:
+	var target: float = 1.0 if placed.wet_seen and placed.wet_time_left > 0.0 else 0.0
+	var rate: float = 1.0 / (WET_FADE_IN if target > _wet_shown else WET_FADE_OUT)
+	_wet_shown = move_toward(_wet_shown, target, delta * rate)
+	if is_equal_approx(_wet_shown, _wet_applied):
+		return
+	_wet_applied = _wet_shown
+	if _wet_material == null:
+		var shader := load(WET_SHADER) as Shader
+		if shader == null:
+			return
+		_wet_material = ShaderMaterial.new()
+		_wet_material.shader = shader
+	var wet: bool = _wet_shown > 0.0
+	var eased: float = smoothstep(0.0, 1.0, _wet_shown)
+	for node: Node in find_children("*", "MeshInstance3D", true, false):
+		var mesh := node as MeshInstance3D
+		if mesh.material_overlay == _marked_material and _marked_material != null:
+			continue   # marcada para desmontar: manda el rojo
+		mesh.material_overlay = _wet_material if wet else null
+		if wet:
+			mesh.set_instance_shader_parameter(&"wetness", eased)
 
 
 ## Marca (o desmarca) la construcción para desmontarla: se tiñe de rojo (C2.2).
@@ -723,6 +782,7 @@ func set_marked(marked: bool) -> void:
 		_marked_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	for node: Node in find_children("*", "MeshInstance3D", true, false):
 		(node as MeshInstance3D).material_overlay = _marked_material if marked else null
+	_wet_applied = -1.0   # una parcela mojada vuelve a poner su capa al desmarcarla
 
 
 ## Efecto al colocar (B5.4, César), a juego con el sonido: mientras suena el zumbido la construcción crece
@@ -1228,16 +1288,42 @@ func get_footstep_surface(_at: Vector3, _collider: Object) -> StringName:
 
 func interact(by: Node) -> void:
 	super(by)
-	# E abre la ventana de la construcción (C1.3); el fusible se rearma desde ella.
+	# E abre la ventana de la construcción (C1.3); el fusible se rearma desde ella. Las tuberías no tienen ventana.
+	if placed != null and placed.data.is_pipe:
+		return
 	if by.has_method("open_building"):
 		by.open_building(self)
 
 
 ## Qué hace la E aquí, para el letrero de arriba. Las cintas no tienen ventana.
 func get_interact_hint_key() -> String:
-	if placed == null or placed.is_belt():
+	if placed == null or placed.is_belt() or placed.data.is_pipe:
 		return ""
 	return "HINT_OPEN"
+
+
+## Tuberías (sesión 53): al mirarlas, bajo la mira, lo que pasa por ellas: «Agua · 6 L/min», «Agua quieta», «Sin agua»… y,
+## si a la red le falta agua, cuánta llega de la que se pide.
+func get_note_text() -> String:
+	if placed == null or not placed.data.is_pipe or island == null:
+		return super()
+	var network: FluidNetwork = island.get_fluid_network(placed.id)
+	if network == null or not network.is_valid() or network.supply <= FluidNetwork.EPSILON:
+		return tr("PIPE_DRY")
+	var fluid_name: String = tr(network.fluid.name_key) if network.fluid != null else ""
+	var litres: float = network.flow_between(_pipe_from, placed.id) if _pipe_from != 0 else NAN
+	if _pipe_is_hub:
+		litres = minf(network.supply, network.demand)   # caja de unión: lo que mueve la red entera
+	var text: String
+	if is_nan(litres):
+		text = tr("PIPE_LOOP") % fluid_name
+	elif absf(litres) <= FluidNetwork.FLOW_ZERO:
+		text = tr("PIPE_STILL") % fluid_name
+	else:
+		text = tr("PIPE_FLOW") % [fluid_name, String.num(absf(litres), 1)]
+	if network.is_short():
+		text += "  ·  " + tr("PIPE_SHORT") % [String.num(network.supply, 1), String.num(network.demand, 1)]
+	return text
 
 
 ## Busca en el modelo las piezas que muestran el estado de la máquina y las prepara (todas son opcionales).
@@ -1399,6 +1485,16 @@ func _setup_sprinkler(model: Node3D) -> void:
 	_spray = SprinklerSpray.new()
 	add_child(_spray)
 	_spray.setup(head, nozzles, model.find_child("sprinkler_rotor_pivot", true, false) as Node3D)
+	_spray.jet_landed.connect(_on_jet_landed)
+
+
+## El chorro cae en un punto: si ahí hay una parcela regada, su tierra se oscurece desde ya (D-447).
+func _on_jet_landed(world_position: Vector3) -> void:
+	if island == null:
+		return
+	var target: PlacedBuilding = island.get_at(GridMath.world_to_cell(world_position))
+	if target != null and target.data.plant_height > 0.0:
+		target.wet_seen = true
 
 
 ## Pozo (sesión 52): busca las piezas del mecanismo. Si el modelo no las trae todas, no se anima.

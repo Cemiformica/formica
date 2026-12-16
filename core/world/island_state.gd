@@ -813,6 +813,7 @@ func _rebuild_fluid_networks() -> void:
 		while not pending.is_empty():
 			var current: int = pending.pop_back()
 			network.add(buildings[current])
+			network.set_links(current, neighbours.get(current, []))
 			for other_id: int in neighbours.get(current, []):
 				if not _fluid_network_by_id.has(other_id):
 					_fluid_network_by_id[other_id] = network
@@ -1456,9 +1457,49 @@ func rock_count() -> int:
 	return count
 
 
+## Parcelas que riega un aspersor: las de su cuadrado de `spray_radius` casillas alrededor (sin repetir).
+func plots_in_spray(sprinkler: PlacedBuilding) -> Array[PlacedBuilding]:
+	var found: Array[PlacedBuilding] = []
+	var radius: int = sprinkler.data.spray_radius
+	for dx: int in range(-radius, radius + 1):
+		for dy: int in range(-radius, radius + 1):
+			if dx == 0 and dy == 0:
+				continue
+			var other: PlacedBuilding = get_at(sprinkler.origin + Vector2i(dx, dy))
+			if other != null and other.data.plant_height > 0.0 and not found.has(other):
+				found.append(other)
+	return found
+
+
+## Riego (sesión 53, D-447): las parcelas que cubre un aspersor en marcha (su cuadrado de `spray_radius` casillas alrededor)
+## se quedan con WET_HOLD s de humedad; las demás la van perdiendo.
+func _step_watering(dt: float) -> void:
+	var sprinklers: Array[PlacedBuilding] = []
+	var plots: Array[PlacedBuilding] = []
+	for placed: PlacedBuilding in buildings.values():
+		if placed.data.spray_radius > 0 and placed.pump_running:
+			sprinklers.append(placed)
+		elif placed.data.plant_height > 0.0:
+			plots.append(placed)
+	for plot: PlacedBuilding in plots:
+		var covered: bool = false
+		for sprinkler: PlacedBuilding in sprinklers:
+			var gap: Vector2i = (plot.origin - sprinkler.origin).abs()
+			if maxi(gap.x, gap.y) <= sprinkler.data.spray_radius:
+				covered = true
+				break
+		if covered:
+			plot.wet_time_left = PlacedBuilding.WET_HOLD
+		else:
+			plot.wet_time_left = maxf(0.0, plot.wet_time_left - dt)
+			if plot.wet_time_left == 0.0:
+				plot.wet_seen = false
+
+
 ## Hace crecer los árboles y rebrotar los tocones `dt` segundos, y cada `ROCK_SPAWN_TIME` hace aparecer
 ## una roca en una casilla libre al azar dentro de `bounds` (si hay menos de `MAX_ROCKS`). Lo llama `Simulation`.
 func step_nature(dt: float) -> void:
+	_step_watering(dt)
 	for cell: Vector2i in nature:
 		var state: NatureState = nature[cell]
 		# Abono (sesión 48): solo se busca la parcela de lo que aún crece (o de la palmera que cuenta para dar fruto).
@@ -1466,7 +1507,10 @@ func step_nature(dt: float) -> void:
 		if (state.kind == NatureState.Kind.TREE or state.is_mat()) and (state.stage != NatureState.Stage.MATURE or state.is_palm()):
 			plot = plot_at(cell)
 		var fertilized: bool = plot != null and plot.fertilizer_charges > 0
-		if state.grow(dt * PlacedBuilding.FERTILIZER_SPEED if fertilized else dt):
+		var speed: float = PlacedBuilding.FERTILIZER_SPEED if fertilized else 1.0
+		if plot != null and plot.wet_time_left > 0.0:
+			speed *= PlacedBuilding.WATERED_SPEED   # regada (sesión 53)
+		if state.grow(dt * speed):
 			nature_changed.emit(cell)
 			if fertilized and state.stage == NatureState.Stage.MATURE:   # ha madurado o ha dado fruto: gasta una carga
 				plot.fertilizer_charges -= 1

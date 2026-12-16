@@ -28,7 +28,7 @@ HIDDEN = ("belt_join_", "tunnel_left", "tunnel_right", "tunnel_v", "belt_side_ea
           "input_mid",   # entrada central de la ensambladora (sesión 50): el icono enseña la variante E2
           "belt_dock")   # acople de la cinta con el puerto (sesión 51): el icono, sin él
 BUILDINGS = ["workbench", "water_wheel", "solar_panel", "power_pole", "conveyor", "tree_cutter",
-        "charcoal_kiln", "furnace", "extractor", "storage_chest", "logistic_box", "farm_plot", "crusher", "assembler", "constructor", "pipe", "well"]
+        "charcoal_kiln", "furnace", "extractor", "storage_chest", "logistic_box", "farm_plot", "crusher", "assembler", "constructor", "pipe", "well", "sprinkler"]
 
 
 PROPS = os.path.join(PROJECT, "assets", "models", "props")
@@ -217,11 +217,11 @@ def render_all(only=None):
             for ob in new:
                 if ob.name.startswith(HIDDEN):
                     ob.hide_render = True
-                # Tubería (sesión 51, v2): el icono enseña una recta este-oeste con su soporte.
+                # Tubería (sesión 51, v2): el icono enseña una recta este-oeste con su soporte y (sesión 53) la boca abierta al este.
                 if name == "well" and ob.name.startswith("fluid_cap_"):
                     ob.hide_render = False   # pozo (sesión 51): en el icono, con los tapones puestos
                 if name == "pipe" and ob.type == "MESH":
-                    ob.hide_render = not ob.name.startswith(("pipe_straight_ew", "pipe_support", "pipe_clamp_ew"))
+                    ob.hide_render = not ob.name.startswith(("pipe_straight_ew", "pipe_support", "pipe_clamp_ew", "pipe_flange_e"))
             frame_and_render(scene, cam, new, os.path.join(OUT_DIR, name + ".png"))
             for ob in new:
                 bpy.data.objects.remove(ob, do_unlink=True)

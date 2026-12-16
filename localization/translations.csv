@@ -312,3 +312,15 @@ WINDOW_PUMP_NO_OUTLET,Conecta una tubería a un puerto del pozo,Connecta una can
 WINDOW_FLUID_NETWORK,Red de fluidos: da %d L/min · piden %d,Xarxa de fluids: dóna %d L/min · demanen %d,Fluid network: gives %d L/min · needs %d
 WINDOW_FLUID_SHORT,Falta agua: las máquinas irán más lentas,Falta aigua: les màquines aniran més lentes,Not enough water: machines will run slower
 WINDOW_FLUID_MIXED,Hay fluidos distintos en la red,Hi ha fluids diferents a la xarxa,There are different fluids in the network
+PIPE_DRY,Sin agua,Sense aigua,No water
+PIPE_STILL,%s quieta,%s quieta,Still %s
+PIPE_FLOW,%s · %s L/min,%s · %s L/min,%s · %s L/min
+PIPE_LOOP,%s en circuito,%s en circuit,%s in a loop
+PIPE_SHORT,falta agua: llegan %s de %s L/min,falta aigua: arriben %s de %s L/min,short of water: %s of %s L/min
+HUD_CREATIVE,Modo creativo (K),Mode creatiu (K),Creative mode (K)
+HUD_CREATIVE_ON,Modo creativo activado,Mode creatiu activat,Creative mode on
+HUD_CREATIVE_OFF,Modo creativo desactivado,Mode creatiu desactivat,Creative mode off
+WINDOW_SPRAY,Riego,Reg,Watering
+WINDOW_SPRAY_PLOTS,Parcelas regadas: %d de %d,Parcel·les regades: %d de %d,Watered plots: %d of %d
+WINDOW_SPRAY_BONUS,Lo plantado en ellas crece un %d %% más rápido,El que s'hi planta creix un %d %% més ràpid,Crops on them grow %d %% faster
+WINDOW_SPRAY_NO_PLOTS,Pon parcelas alrededor del aspersor,Posa parcel·les al voltant de l'aspersor,Place plots around the sprinkler

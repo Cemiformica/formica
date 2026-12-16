@@ -702,7 +702,7 @@ func _can_place_here(building: BuildingData) -> bool:
 	var island: IslandState = WorldState.get_island(island_id)
 	if _carried != null:
 		return island.can_place(building, _target_origin, rotation_steps) # mover no cuesta nada
-	return island.can_place(building, _target_origin, rotation_steps) and WorldState.player_inventory.has_items(building.cost)
+	return island.can_place(building, _target_origin, rotation_steps) and WorldState.can_pay(building.cost)
 
 
 ## Rayo desde el centro de la pantalla, sin tocar al propio jugador.
@@ -869,8 +869,7 @@ func _try_place() -> void:
 	var building: BuildingData = get_held()
 	if building == null or not _has_target:
 		return
-	var inventory: Inventory = WorldState.player_inventory
-	if not inventory.has_items(building.cost):
+	if not WorldState.can_pay(building.cost):
 		place_failed.emit("BUILD_NO_MATERIALS")
 		return
 	var island: IslandState = WorldState.get_island(island_id)
@@ -883,8 +882,7 @@ func _try_place() -> void:
 	if result == null:
 		place_failed.emit("BUILD_NO_ROOM")
 		return
-	for item: ItemData in building.cost:
-		inventory.remove_item(item, building.cost[item])
+	WorldState.pay(building.cost)
 	_apply_copied_state(result)
 	_play_sound(PLACE_SOUND, BuildingView.cable_anchor(result))
 	_play_link_sounds(island, result)
@@ -1051,8 +1049,9 @@ func _update_drag(building: BuildingData, _ground_y: float) -> void:   # cada ci
 	var island: IslandState = WorldState.get_island(island_id)
 	var inventory: Inventory = WorldState.player_inventory
 	var affordable: int = DRAG_MAX_CELLS
-	for item: ItemData in building.cost:
-		affordable = mini(affordable, floori(float(inventory.get_total(item)) / building.cost[item]))
+	if not WorldState.creative:
+		for item: ItemData in building.cost:
+			affordable = mini(affordable, floori(float(inventory.get_total(item)) / building.cost[item]))
 	_drag_states.clear()
 	var used: int = 0
 	var cut: bool = false   # tras el primer obstáculo, todo lo que sigue sale en rojo y no se construye
@@ -1179,7 +1178,6 @@ func _finish_drag() -> void:
 	if building == null:
 		return
 	var island: IslandState = WorldState.get_island(island_id)
-	var inventory: Inventory = WorldState.player_inventory
 	var built: Array[PlacedBuilding] = []
 	var short_of_materials: bool = false
 	for i: int in _drag_cells.size():
@@ -1187,14 +1185,13 @@ func _finish_drag() -> void:
 			short_of_materials = true
 		if _drag_states[i] != DragCell.OK:
 			continue
-		if not inventory.has_items(building.cost):
+		if not WorldState.can_pay(building.cost):
 			short_of_materials = true
 			break
 		var result: PlacedBuilding = island.place(building, _drag_cells[i], _drag_rotations[i], false, _drag_turn(i))
 		if result == null:
 			continue
-		for item: ItemData in building.cost:
-			inventory.remove_item(item, building.cost[item])
+		WorldState.pay(building.cost)
 		built.append(result)
 		placed.emit(result)
 	if short_of_materials:

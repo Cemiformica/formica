@@ -6,12 +6,14 @@
 [ext_resource type="Resource" path="res://content/items/copper_ingot.tres" id="4_copper"]
 [ext_resource type="Resource" path="res://content/items/copper_coil.tres" id="5_coil"]
 [ext_resource type="PackedScene" path="res://assets/models/buildings/sprinkler.glb" id="9_model"]
+[ext_resource type="Texture2D" path="res://assets/textures/icons/buildings/sprinkler.png" id="90_icon"]
 
 [resource]
 script = ExtResource("1_building")
 id = &"sprinkler"
 footstep_surface = &"metal"
 name_key = "BUILDING_SPRINKLER"
+icon = ExtResource("90_icon")
 scene = ExtResource("9_model")
 category = &"fluids"
 size = Vector2i(1, 1)

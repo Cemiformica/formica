@@ -71,7 +71,7 @@ func setup(head: Node3D, nozzles: Array[Node3D], rotor: Node3D) -> void:
 		_launch_speed = launch_speed(height, start_radius, direction, LAND_RADIUS)
 		var velocity: Vector3 = direction * _launch_speed
 		_fall_time = (velocity.y + sqrt(velocity.y * velocity.y + 2.0 * GRAVITY * height)) / GRAVITY
-		_jets.append(_build_jet(start, velocity, height, _fall_time))
+		_jets.append(_build_jet(start, velocity, _fall_time))
 		_clouds.append(_build_cloud(start_radius, height, direction, _fall_time, index))
 
 
@@ -97,7 +97,7 @@ func _head_height() -> float:
 
 ## Cinta del chorro: dos cintas cruzadas (para que se vea desde cualquier lado) que siguen el arco de la boquilla, en el
 ## sistema del cabezal. UV.x cruza la cinta y UV.y va de 0 (boquilla) a 1 (suelo).
-func _build_jet(start: Vector3, velocity: Vector3, height: float, fall_time: float) -> MeshInstance3D:
+func _build_jet(start: Vector3, velocity: Vector3, fall_time: float) -> MeshInstance3D:
 	var shader: Shader = load(JET_SHADER_PATH) as Shader
 	if shader == null:
 		return null

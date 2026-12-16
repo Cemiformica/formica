@@ -60,6 +60,10 @@ var _pump_outlets_label: Label
 var _pump_flow_hex: UiHex
 var _pump_flow_label: Label
 var _pump_power_label: Label
+## Riego (aspersor, sesión 53): parcelas regadas de las que tiene alrededor y lo que ganan.
+var _spray_box: VBoxContainer
+var _spray_plots_label: Label
+var _spray_bonus_label: Label
 ## Columna de la información y su separador (se ocultan si no hay nada que enseñar).
 var _info: VBoxContainer
 var _info_separator: VSeparator
@@ -176,6 +180,15 @@ func _ready() -> void:
 	_pump_power_label = _make_label("", 14, UiStyle.SUBTLE)
 	_pump_box.add_child(_pump_power_label)
 	_info.add_child(_pump_box)
+	# Riego (aspersor)
+	_spray_box = VBoxContainer.new()
+	_spray_box.add_theme_constant_override("separation", 8)
+	_spray_box.add_child(UiSection.new(tr("WINDOW_SPRAY")))
+	_spray_plots_label = _make_label("", 14, UiStyle.TEXT)
+	_spray_box.add_child(_spray_plots_label)
+	_spray_bonus_label = _make_label("", 14, UiStyle.SUBTLE)
+	_spray_box.add_child(_spray_bonus_label)
+	_info.add_child(_spray_box)
 	# Estado
 	_status_box = VBoxContainer.new()
 	_status_box.add_theme_constant_override("separation", 8)
@@ -413,6 +426,20 @@ func _refresh() -> void:
 						if fluid_network.is_short():
 							lines.append(tr("WINDOW_FLUID_SHORT"))
 							ok = false
+	var is_spray: bool = placed.data.spray_radius > 0
+	_spray_box.visible = is_spray
+	if is_spray and island != null:
+		# Aspersor (sesión 53): cuántas parcelas de alrededor están regadas y cuánto más deprisa crece lo plantado.
+		var plots: Array[PlacedBuilding] = island.plots_in_spray(placed)
+		var watered: int = 0
+		for plot: PlacedBuilding in plots:
+			if plot.wet_time_left > 0.0:
+				watered += 1
+		_spray_plots_label.text = tr("WINDOW_SPRAY_PLOTS") % [watered, plots.size()]
+		_spray_bonus_label.text = tr("WINDOW_SPRAY_BONUS") % roundi((PlacedBuilding.WATERED_SPEED - 1.0) * 100.0)
+		if plots.is_empty():
+			lines.append(tr("WINDOW_SPRAY_NO_PLOTS"))
+			ok = false
 	if island != null and (placed.data.power != 0.0 or placed.data.power_connections > 0):
 		var network: PowerNetwork = island.get_network(placed.id)
 		if network != null:
@@ -424,7 +451,7 @@ func _refresh() -> void:
 			lines.append(tr("POWER_NO_POWER"))
 			ok = false
 	_status.text = "\n".join(lines)
-	if placed.is_harvester() or _recipe_options.size() > 1 or is_pump:
+	if placed.is_harvester() or _recipe_options.size() > 1 or is_pump or is_spray:
 		# Talador, máquinas con varias recetas y bombas: el hueco del estado está siempre reservado (invisible si no hay nada que
 		# decir), así la ventana no cambia de tamaño al cambiar lo que hacen.
 		_status_box.visible = true
@@ -443,7 +470,7 @@ func _refresh() -> void:
 	if placed.is_machine() and _recipe_options.size() > 1:
 		_recipe_picker.set_current(_recipe_options.find(placed.recipe))
 	var has_info: bool = _harvest_box.visible or _recipe_box.visible or _rates_box.visible or _status_box.visible \
-			or _fuse_button.visible or _pump_box.visible
+			or _fuse_button.visible or _pump_box.visible or _spray_box.visible
 	_info.visible = has_info
 	_info_separator.visible = has_info
 

@@ -13,6 +13,8 @@ var _machine_window: MachineWindow
 var _workbench_window: WorkbenchWindow
 var _toast: Label
 var _toast_tween: Tween = null
+## Aviso de la esquina mientras dura el modo creativo (sesión 53).
+var _creative_label: Label
 
 
 func _ready() -> void:
@@ -64,9 +66,14 @@ func _exit_tree() -> void:
 		SaveSystem.notification_requested.disconnect(_show_toast)
 
 
-## F5 guarda y F9 carga.
+## F5 guarda y F9 carga. K enciende y apaga el modo creativo, solo en el editor (sesión 53).
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("save_game"):
+	if event.is_action_pressed("toggle_creative") and OS.is_debug_build() and not WindowManager.is_open():
+		WorldState.creative = not WorldState.creative
+		_creative_label.visible = WorldState.creative
+		_show_toast("HUD_CREATIVE_ON" if WorldState.creative else "HUD_CREATIVE_OFF")
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("save_game"):
 		player.store_to_world()
 		SaveSystem.save_game()
 	elif event.is_action_pressed("load_game"):
@@ -107,6 +114,16 @@ func _add_crosshair_and_toast() -> void:
 	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast.modulate.a = 0.0
 	layer.add_child(_toast)
+	_creative_label = Label.new()
+	_creative_label.text = "HUD_CREATIVE"   # se traduce solo
+	_creative_label.position = Vector2(16.0, 12.0)
+	_creative_label.add_theme_font_size_override("font_size", 16)
+	_creative_label.add_theme_color_override("font_color", UiStyle.AMBER)
+	_creative_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	_creative_label.add_theme_constant_override("outline_size", 5)
+	_creative_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_creative_label.visible = WorldState.creative
+	layer.add_child(_creative_label)
 
 
 ## Aviso traducido arriba durante 1,5 s, que se desvanece en 0,5 s.

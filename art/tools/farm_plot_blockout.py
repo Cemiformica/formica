@@ -54,6 +54,13 @@ SOIL_HALF = 0.5        # la tierra, de borde a borde (bajo los troncos)
 SOIL_TOP = 0.14        # donde se apoya lo plantado (lo alto de los caballones; `plant_height` en Godot)
 FURROW_Z = 0.075       # fondo de los surcos
 FURROWS = 4
+# Reborde de tierra apoyado en cada tronco (sesión 53, César: «la tierra parece que se mete en los troncos»): perfil desde
+# dentro del tronco hasta el surco, (distancia al eje del tronco, fracción de la altura), y cuántos cortes a lo largo.
+BANK_PROFILE = [(0.03, 1.1), (0.095, 1.0), (0.13, 0.82), (0.16, 0.5), (0.185, 0.18), (0.2, 0.0)]
+BANK_STEPS = 24
+BANK_END = 0.08        # en los troncos del este y el oeste, el reborde baja al surco en sus últimos BANK_END m (esquinas
+BANK_END_LEVEL = 0.2   # interiores: la parcela de al lado puede no tener tronco ahí); alto que le queda justo en el borde
+BANK_LOW, BANK_HIGH = 0.74, 1.04  # alto del reborde entre surcos y sobre un caballón (fracción de lo que sube el caballón)
 
 
 def swatch_uv(row: int, col: int) -> Vector:
@@ -202,6 +209,43 @@ def turned(bm, turn: int):
 CCW_CORNERS = ["se", "ne", "nw", "sw"]   # las esquinas en el orden en que gira el lado sur (sur → este → norte → oeste)
 
 
+def ridge_factor(y: float) -> float:
+    # Lo alto del caballón (0 en el surco, 1 en la cresta) a esa coordenada, con la sección de `soil` (cresta a 0,3 de 1).
+    step = SOIL_HALF * 2.0 / FURROWS
+    t = ((y + SOIL_HALF) / step) % 1.0 - 0.5   # -0,5 … 0,5 dentro del caballón
+    return max(0.0, math.cos(math.pi * t)) ** 1.5
+
+
+def bank_mesh(across_ridges: bool):
+    # Reborde a lo largo de X junto al tronco del sur (se gira como los troncos). Si los caballones llegan de frente
+    # (`across_ridges`, troncos del este y el oeste), su alto sube y baja con ellos; si no, es parejo.
+    rise = SOIL_TOP - FURROW_Z
+    bm = bmesh.new()
+    rows = []
+    for k in range(BANK_STEPS + 1):
+        x = -SOIL_HALF + SOIL_HALF * 2.0 * k / BANK_STEPS
+        level = BANK_LOW + (BANK_HIGH - BANK_LOW) * ridge_factor(x) if across_ridges else 0.8
+        if across_ridges:
+            t = min(1.0, (SOIL_HALF - abs(x)) / BANK_END)
+            level *= BANK_END_LEVEL + (1.0 - BANK_END_LEVEL) * t * t * (3.0 - 2.0 * t)
+        rows.append([bm.verts.new((x, -STAKE_AT + d, FURROW_Z - 0.002 + f * level * rise)) for d, f in BANK_PROFILE])
+    for a, b in zip(rows, rows[1:]):
+        for i in range(len(BANK_PROFILE) - 1):
+            bm.faces.new((a[i], b[i], b[i + 1], a[i + 1]))
+    bm.normal_update()
+    for f in bm.faces:   # que miren hacia arriba
+        if f.normal.z < 0:
+            f.normal_flip()
+    # Tapas en los dos extremos (se ven en una esquina interior), mirando hacia fuera.
+    for ring, outward in ((rows[0], -1.0), (rows[-1], 1.0)):
+        bottom = bm.verts.new((ring[0].co.x, ring[0].co.y, FURROW_Z - 0.002))
+        cap = bm.faces.new(ring + [bottom])
+        cap.normal_update()
+        if cap.normal.x * outward < 0:
+            cap.normal_flip()
+    return bm
+
+
 def logs(root, mat):
     # El tronco de cada lado se modela en el lado sur y se gira. Sus esquinas: la del este (se) y la del oeste (sw); las
     # diagonales que las cortan pasan por el centro de la casilla y por el cruce de los ejes (±STAKE_AT, −STAKE_AT).
@@ -217,6 +261,8 @@ def logs(root, mat):
         clip(middle, (0.0, -a, LOG_Z), (0.0, 0.0, 0.0), (1.0, 1.0, 0.0))
         clip(middle, (0.0, -a, LOG_Z), (0.0, 0.0, 0.0), (1.0, -1.0, 0.0))
         finish("plot_log_" + name, turned(middle, turn), color, pivot, mat)
+        # Los caballones van a lo largo de X: llegan de frente a los troncos del este y el oeste (giro impar).
+        finish("plot_bank_" + name, turned(bank_mesh(turn % 2 == 1), turn), SOIL_RIDGE, pivot, mat, smooth=True)
         marks, rings = grain(-a + LOG_RADIUS, a - LOG_RADIUS, rng)
         finish("plot_grain_" + name, turned(marks, turn), groove, pivot, mat, smooth=False)
         if rings.faces:

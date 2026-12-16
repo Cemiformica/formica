@@ -81,9 +81,12 @@ func confirm() -> bool:
 		var view: BuildingView = _view(id)
 		if view != null:
 			positions.append(view.global_position)
-	if not _island().dismantle(ids, WorldState.player_inventory):
+	# Modo creativo (sesión 53): lo desmontado no devuelve nada (va a una mochila que se tira).
+	var into: Inventory = Inventory.new(999) if WorldState.creative else WorldState.player_inventory
+	if not _island().dismantle(ids, into):
 		return false
 	_marked.clear()
+	_refresh_marked_cells()
 	for at: Vector3 in positions:
 		DustPuff.spawn(get_parent(), at + Vector3(0.0, 0.2, 0.0))
 	if not positions.is_empty():
@@ -153,9 +156,13 @@ func _process(delta: float) -> void:
 func _process_dismantle(_delta: float) -> void:
 	# Lo que ya no existe (desmontado, o una partida cargada) deja de estar marcado.
 	var island: IslandState = _island()
+	var vanished: bool = false
 	for id: int in _marked.keys():
 		if not island.buildings.has(id):
 			_marked.erase(id)
+			vanished = true
+	if vanished:
+		_refresh_marked_cells()
 	var aim_hit: Dictionary = _aim()
 	# Rejilla alrededor de Mira (sesión 46); la cruz solo marca su casilla.
 	var camera: Camera3D = get_viewport().get_camera_3d()
@@ -190,6 +197,7 @@ func _set_mark(id: int, marked: bool) -> void:
 	var view: BuildingView = _view(id)
 	if view != null:
 		view.set_marked(marked)
+	_refresh_marked_cells()
 
 
 func _clear_marks() -> void:
@@ -198,6 +206,18 @@ func _clear_marks() -> void:
 		if view != null:
 			view.set_marked(false)
 	_marked.clear()
+	_refresh_marked_cells()
+
+
+## Pinta en rojo, en la rejilla, las casillas de todo lo marcado (sesión 53, César).
+func _refresh_marked_cells() -> void:
+	var island: IslandState = _island()
+	var cells: Array[Vector2i] = []
+	for id: int in _marked:
+		var placed: PlacedBuilding = island.buildings.get(id, null)
+		if placed != null:
+			cells.append_array(OccupancyGrid.footprint_cells(placed.origin, placed.data.size, placed.rotation))
+	_grid.set_marked_cells(island, cells)
 
 
 ## Recuadro de `_box_start` a `_box_end`, recortado a MAX_AREA_SIDE desde el inicio.

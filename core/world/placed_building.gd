@@ -99,6 +99,14 @@ var fluid_links: Array[bool] = []
 const FERTILIZER_CHARGES: int = 3
 const FERTILIZER_SPEED: float = 1.5
 var fertilizer_charges: int = 0
+## Solo parcelas (sesión 53, D-447): riego. Mientras un aspersor en marcha la cubre, `wet_time_left` se queda en WET_HOLD;
+## sin él, baja hasta 0 (lo lleva `IslandState.step_nature`). Con tiempo de humedad, lo plantado crece WATERED_SPEED veces
+## más rápido (se suma al abono: se multiplican). `wet_seen`: el chorro ya ha tocado la tierra (solo para el dibujo: la
+## parcela se oscurece al primer contacto, no al encender el aspersor). No se guarda: al cargar, el aspersor la vuelve a mojar.
+const WET_HOLD: float = 30.0
+const WATERED_SPEED: float = 1.3
+var wet_time_left: float = 0.0
+var wet_seen: bool = false
 
 
 func _init(p_id: int, p_data: BuildingData, p_origin: Vector2i, p_rotation: int = 0, p_flipped: bool = false,
