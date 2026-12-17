@@ -92,7 +92,8 @@ def get_material():
     return mat
 
 
-def finish(name, bm, color, parent, material, bevel: float = 0.0):
+def finish(name, bm, color, parent, material, bevel: float = 0.0, organic: bool = False, sharp_angle: float = 30.0):
+    # `organic` (sesión 59): sombreado suave en toda la pieza (piedras, bellota...). `sharp_angle`: aristas marcadas.
     if bevel > 0.0:
         bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=1, affect="EDGES", profile=0.5, clamp_overlap=True)
     uv = bm.loops.layers.uv.new("UVMap")
@@ -108,7 +109,8 @@ def finish(name, bm, color, parent, material, bevel: float = 0.0):
     obj.parent = parent
     for p in mesh.polygons:
         p.use_smooth = True
-    mesh.set_sharp_from_angle(angle=math.radians(30))
+    if not organic:
+        mesh.set_sharp_from_angle(angle=math.radians(sharp_angle))
     return obj
 
 
@@ -162,13 +164,22 @@ def pine_cone(root, mat, rng):
     finish("cone_stem", stem, BARK_DARK, root, mat)
 
 
-def blob(center, radius, squash, rng, jitter=0.12, subdivisions=1):
+def blob(center, radius, squash, rng, jitter=0.12, subdivisions=1, round_off=0, rough=0.0):
+    # `round_off` (sesión 59): la forma irregular se hace igual (mismos números al azar) y después se redondea partiendo
+    # cada cara en cuatro, tantas veces como diga. Superficie lisa, sin las ondas de mover cada punto de una bola fina.
     bm = bmesh.new()
     bmesh.ops.create_icosphere(bm, subdivisions=subdivisions, radius=radius)
     bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(rng.uniform(0, math.tau), 3, "Z"))
     for v in bm.verts:
         v.co *= 1.0 + rng.uniform(-jitter, jitter)
         v.co.z *= squash
+    for _level in range(round_off):
+        bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=1, use_grid_fill=True, smooth=1.0)
+        bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    if rough > 0.0:
+        # Bultos pequeños después de redondear (escoria): rugosa sin volver a las caras planas.
+        for v in bm.verts:
+            v.co *= 1.0 + rng.uniform(-rough, rough)
     bmesh.ops.translate(bm, vec=Vector(center), verts=bm.verts)
     return bm
 
@@ -197,26 +208,34 @@ def wood(root, mat, rng):
 
 
 def stone(root, mat, rng):
-    finish("stone_big", blob((0, 0, 0), 0.075, 0.75, rng), STONE, root, mat)
-    finish("stone_chip", blob((0.06, 0.03, -0.025), 0.035, 0.7, rng), STONE_LIGHT, root, mat)
+    # Sesión 59 (César: menos geométrico): canto rodado redondeado y una piedrecita al lado.
+    finish("stone_big", blob((0, 0, 0), 0.075, 0.75, rng, round_off=1), STONE, root, mat, organic=True)
+    finish("stone_chip", blob((0.06, 0.03, -0.025), 0.035, 0.7, rng, round_off=1), STONE_LIGHT, root, mat, organic=True)
 
 
 def acorn(root, mat, rng):
     # Bellota del roble (C1.9; antes «semilla») con su caperuza y un brote.
-    finish("seed_body", blob((0, 0, -0.01), 0.04, 1.25, rng, 0.04), SEED, root, mat)
-    finish("seed_cap", place(prism(6, 0.042, 0.03, 0.0, 0.025), (0, 0, 0.025)), SEED_CAP, root, mat, 0.004)
-    leaf = place(prism(4, 0.005, 0.016, 0.0, 0.04), (0.0, 0.0, 0.05), Matrix.Rotation(math.radians(25), 4, "X"))
-    finish("seed_sprout", leaf, LEAF, root, mat)
+    # Sesión 59: cuerpo de huevo liso, caperuza redonda de 12 lados (lados suaves, borde marcado) y hojita blanda.
+    finish("seed_body", blob((0, 0, -0.01), 0.04, 1.25, rng, 0.04, round_off=1), SEED, root, mat, organic=True)
+    finish("seed_cap", place(prism(12, 0.042, 0.03, 0.0, 0.025), (0, 0, 0.025)), SEED_CAP, root, mat, 0.004,
+           sharp_angle=50.0)
+    leaf = blob((0.0, 0.0, 0.0), 0.02, 1.0, rng, 0.04, round_off=1)
+    bmesh.ops.scale(leaf, vec=(0.45, 0.12, 1.0), verts=leaf.verts)
+    leaf = place(leaf, (0.0, 0.006, 0.068), Matrix.Rotation(math.radians(25), 4, "X"))
+    finish("seed_sprout", leaf, LEAF, root, mat, organic=True)
 
 
 def copper_ore(root, mat, rng):
     # Malaquita: verde con bandas de varios verdes y algún resto de roca (César), y cristales que asoman.
-    finish("ore_body", blob((0, 0, -0.005), 0.07, 0.8, rng), MALACHITE, root, mat)
+    # Sesión 59: cuerpo, bandas y restos de roca redondeados; los cristales siguen hexagonales (es su forma natural).
+    finish("ore_body", blob((0, 0, -0.005), 0.07, 0.8, rng, round_off=1), MALACHITE, root, mat, organic=True)
     for k, (c, r, color) in enumerate(((( 0.04, 0.02, 0.02), 0.035, MALACHITE_DARK), ((-0.035, -0.03, 0.01), 0.03, MALACHITE_LIGHT),
             ((0.0, 0.045, -0.02), 0.028, MALACHITE_DARK))):
-        finish("ore_band_%d" % k, blob(c, r, 0.7, rng), color, root, mat)
+        # Sesión 59: al redondear, el cuerpo las tapaba; un poco más fuera y más grandes, asoman como bultos.
+        c = Vector(c) * 1.2
+        finish("ore_band_%d" % k, blob(c, r * 1.15, 0.7, rng, round_off=1), color, root, mat, organic=True)
     for k, (c, r) in enumerate((((-0.05, 0.03, -0.025), 0.025), ((0.05, -0.035, -0.03), 0.02))):
-        finish("ore_rock_%d" % k, blob(c, r, 0.7, rng), STONE_DARK, root, mat)
+        finish("ore_rock_%d" % k, blob(c, r, 0.7, rng, round_off=1), STONE_DARK, root, mat, organic=True)
     for k, (a, tilt, length) in enumerate(((20, 30, 0.07), (140, 40, 0.06), (260, 25, 0.075))):
         r = Matrix.Rotation(math.radians(a), 4, "Z") @ Matrix.Rotation(math.radians(tilt), 4, "Y")
         crystal = place(prism(6, 0.014, 0.005, 0.0, length), (0, 0, 0.02), r)
@@ -249,7 +268,12 @@ def slag(root, mat, rng):
     pieces = (((0, 0, 0), 0.03, CLAY_DARK), ((0.045, 0.02, -0.005), 0.024, CLAY_DEEP), ((-0.04, 0.025, -0.008), 0.026, STONE_DARK),
             ((0.01, -0.045, -0.008), 0.022, CLAY_DEEP), ((-0.03, -0.03, -0.01), 0.02, IRON_DARK))
     for k, (c, r, color) in enumerate(pieces):
-        finish("slag_%d" % k, blob(c, r, 0.75, rng, 0.25), color, root, mat)
+        # Sesión 59: piedrecitas redondeadas y bultosas (el azar de siempre, después redondeado).
+        # La gris oscura (metálica en la paleta) se queda con caras: lisa parecía una bola de metal; con caras es la
+        # astilla «con brillo de vidrio».
+        glassy = color == IRON_DARK
+        finish("slag_%d" % k, blob(c, r, 0.75, rng, 0.25, round_off=0 if glassy else 1, rough=0.0 if glassy else 0.2),
+               color, root, mat, organic=not glassy)
 
 
 def wire_turn(radius, thickness, x, segments=12):

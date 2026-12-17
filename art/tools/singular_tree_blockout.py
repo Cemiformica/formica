@@ -37,6 +37,18 @@ TRUNK_LEAN = Vector((0.15, -1.1, 0.0)) # la punta se va ~1,1 m al sur (unos 10°
 ENTRANCE = math.pi                    # la boca, al oeste
 ROOTS = 6
 
+# Suavizado (sesión 59, César: formas menos geométricas, como el roble y el pino de `nature_blockout.py`):
+# tronco de 10 lados, raíces y ramas de 8, lados suaves (solo se marca lo que dobla más de SHARP_ANGLE) y bolas de la
+# copa redondeadas. Las bolas se hacen igual que antes y después se parten: misma forma, mismo sitio y mismos números
+# al azar para todo lo demás (ramas, setas, musgo), así no se mueve nada de lo ajustado a mano.
+TRUNK_SIDES = 10
+TUBE_SIDES = 8
+SHARP_ANGLE = 50.0
+# Bolas que asomaban a trozos por la cara de su vecina al redondearlas (sesión 59, César: «se atraviesan»): se encogen
+# sobre su propio centro, sin moverlas ni tocar los números al azar. (nombre sin el prefijo, factor)
+BLOB_SHRINK = {"leaves_0_5": 0.92}
+
+
 # Terrazas de la copa: (altura del centro, radio del anillo, radio de las bolas, bolas en el anillo, aplastado, desplazamiento)
 TERRACES = [
     (8.0, 5.0, 2.4, 11, 0.52, (0.3, -0.5)),    # la de abajo, ancha y plana, como un roble viejo
@@ -72,7 +84,7 @@ def get_material():
     return mat
 
 
-def finish(name, bm, color, parent, material, bevel=0.0):
+def finish(name, bm, color, parent, material, bevel=0.0, organic=False):
     if bevel > 0.0:
         bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=1, affect="EDGES", profile=0.5, clamp_overlap=True)
     uv = bm.loops.layers.uv.new("UVMap")
@@ -88,7 +100,8 @@ def finish(name, bm, color, parent, material, bevel=0.0):
     obj.parent = parent
     for p in mesh.polygons:
         p.use_smooth = True
-    mesh.set_sharp_from_angle(angle=math.radians(30))
+    if not organic:
+        mesh.set_sharp_from_angle(angle=math.radians(SHARP_ANGLE))
     return obj
 
 
@@ -127,7 +140,7 @@ def bezier(p0, p1, p2, p3, steps):
     return pts
 
 
-def tube(points, radii, sides=6):
+def tube(points, radii, sides=TUBE_SIDES):
     # Tubo continuo por una curva: anillos que siguen la dirección y comparten vértices, sin juntas a la vista.
     bm = bmesh.new()
     rings = []
@@ -155,13 +168,17 @@ def tube(points, radii, sides=6):
     return bm
 
 
-def blob(center, radius, squash, rng, jitter=0.1):
+def blob(center, radius, squash, rng, jitter=0.1, round_off=True):
     bm = bmesh.new()
     bmesh.ops.create_icosphere(bm, subdivisions=1, radius=radius)
     bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(rng.uniform(0, math.tau), 3, "Z"))
     for v in bm.verts:
         v.co *= 1.0 + rng.uniform(-jitter, jitter)
         v.co.z *= squash
+    if round_off:
+        # Sesión 59: cada cara se parte en cuatro y los puntos nuevos salen hacia fuera (de 20 a 80 triángulos).
+        bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=1, use_grid_fill=True, smooth=1.0)
+        bmesh.ops.triangulate(bm, faces=bm.faces[:])
     bmesh.ops.translate(bm, vec=Vector(center), verts=bm.verts)
     return bm
 
@@ -177,18 +194,18 @@ def trunk(root, mat):
     for k, (z, r) in enumerate(TRUNK_RINGS):
         off = lean_at(z)
         ring = []
-        for i in range(6):
-            a = ENTRANCE + math.pi / 6 + math.tau * i / 6 + TRUNK_TWIST * k
+        for i in range(TRUNK_SIDES):
+            a = ENTRANCE + math.pi / TRUNK_SIDES + math.tau * i / TRUNK_SIDES + TRUNK_TWIST * k
             ring.append(bm.verts.new((off.x + r * math.cos(a), off.y + r * math.sin(a), z)))
         rings.append(ring)
     bm.faces.new(list(reversed(rings[0])))
     bm.faces.new(rings[-1])
     for a, b in zip(rings, rings[1:]):
-        for i in range(6):
-            j = (i + 1) % 6
+        for i in range(TRUNK_SIDES):
+            j = (i + 1) % TRUNK_SIDES
             bm.faces.new((a[i], a[j], b[j], b[i]))
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    finish(ROOT + "_trunk", bm, BARK, root, mat, 0.03)
+    finish(ROOT + "_trunk", bm, BARK, root, mat)
 
 
 ROOT_STEPS = 7                        # tramos de cada raíz (más = curva más suave)
@@ -231,7 +248,7 @@ def roots(root, mat, rng):
         finish("%s_root_%d" % (ROOT, k), tube(pts, radii), BARK, root, mat)   # mismo color que el tronco: sin costura
 
 
-def kinked(name, points, r0, r1, color, root, mat, sides=6, bevel=0.0):
+def kinked(name, points, r0, r1, color, root, mat, sides=TUBE_SIDES, bevel=0.0):
     # Rama de varios tramos: cada codo cambia de dirección (ramas viejas, quebradas).
     n = len(points) - 1
     for k in range(n):
@@ -327,7 +344,7 @@ def branches(root, mat, rng, blobs):
     end = pts[-1]
     for k, (dx, dy, dz, r) in enumerate(((0.0, 0.0, 0.45, 1.55), (1.0, -0.5, -0.05, 1.15), (-0.9, 0.4, 0.15, 1.1),
                                          (0.1, 0.9, 0.3, 1.0))):
-        finish("%s_long_leaves_%d" % (ROOT, k), blob(end + Vector((dx, dy, dz)), r, 0.55, rng), LEAVES[k % 3 + 1], root, mat)
+        finish("%s_long_leaves_%d" % (ROOT, k), blob(end + Vector((dx, dy, dz)), r, 0.55, rng), LEAVES[k % 3 + 1], root, mat, organic=True)
     # Ramas secas: salen de lado entre las terrazas, gruesas y quebradas, en el lado oeste (lo que ve quien llega).
     # (ángulo, altura de salida, subida, largo). La primera sale por el hueco entre las dos terrazas de abajo y es más
     # larga, para que se vea entera (César: casi no asomaba de las hojas y parecía un fallo).
@@ -350,13 +367,13 @@ def canopy(root, mat, rng):
     outer = []
     for t, (z, ring, r, count, squash, (ox, oy)) in enumerate(TERRACES):
         center = Vector((ox, oy, z)) + lean_at(TRUNK_H)
-        finish("%s_leaves_%d_c" % (ROOT, t), blob(center + Vector((0, 0, 0.1)), r * 1.05, squash, rng), LEAVES[1], root, mat)
+        finish("%s_leaves_%d_c" % (ROOT, t), blob(center + Vector((0, 0, 0.1)), r * 1.05, squash, rng), LEAVES[1], root, mat, organic=True)
         inner = max(3, count // 2)
         start = rng.uniform(0, math.tau)
         for k in range(inner):
             a = start + math.tau * (k + 0.5) / inner
             c = center + Vector((math.cos(a) * ring * 0.5, math.sin(a) * ring * 0.5, rng.uniform(-0.1, 0.35)))
-            finish("%s_leaves_%d_in_%d" % (ROOT, t, k), blob(c, r * 0.95, squash, rng), rng.choice(LEAVES), root, mat)
+            finish("%s_leaves_%d_in_%d" % (ROOT, t, k), blob(c, r * 0.95, squash, rng), rng.choice(LEAVES), root, mat, organic=True)
         for k in range(count):
             a = start + math.tau * k / count + rng.uniform(-0.2, 0.2)
             if t == 0 and abs((a - NOTCH + math.pi) % math.tau - math.pi) < 0.4:
@@ -365,10 +382,10 @@ def canopy(root, mat, rng):
             dz = rng.uniform(-0.45, 0.25)
             c = center + Vector((math.cos(a) * ring, math.sin(a) * ring, dz))
             color = rng.choice(LEAVES_DARK) if dz < -0.15 else rng.choice(LEAVES)
-            finish("%s_leaves_%d_%d" % (ROOT, t, k), blob(c, rr, squash, rng), color, root, mat)
+            finish("%s_leaves_%d_%d" % (ROOT, t, k), blob(c, rr, squash, rng), color, root, mat, organic=True)
             outer.append((t, c, rr))
     top = Vector(TERRACES[-1][5] + (TERRACES[-1][0] + 1.0,)) + lean_at(TRUNK_H)
-    finish(ROOT + "_leaves_top", blob(top, 1.2, 0.7, rng), LEAVES[0], root, mat)
+    finish(ROOT + "_leaves_top", blob(top, 1.2, 0.7, rng), LEAVES[0], root, mat, organic=True)
     return outer
 
 
@@ -423,7 +440,7 @@ def carve(targets, cutter_bm, mat, wall_color=None):
                 if (uvl.data[p.loop_indices[0]].uv - hollow).length < 1e-4:
                     for li in p.loop_indices:
                         uvl.data[li].uv = bark
-        new.set_sharp_from_angle(angle=math.radians(30))
+        new.set_sharp_from_angle(angle=math.radians(SHARP_ANGLE))
     bpy.data.objects.remove(cutter, do_unlink=True)
     bpy.data.meshes.remove(me)
 
@@ -434,7 +451,7 @@ def mouth_cutter():
     w, h = MOUTH_W / 2, MOUTH_H
     y0 = lean_at(1.0).y
     profile = [(-w, 0.12), (w, 0.12), (w, h * 0.7), (w * 0.5, h), (-w * 0.5, h), (-w, h * 0.7)]
-    face_x = -trunk_radius(1.0) * math.cos(math.radians(30))
+    face_x = -trunk_radius(1.0) * math.cos(math.pi / TRUNK_SIDES)   # cara del tronco (sesión 59: 10 lados)
     xs = (face_x - 2.0, face_x + MOUTH_DEPTH)
     rings = [[bm.verts.new((x, y0 + y, z)) for (y, z) in profile] for x in xs]
     bm.faces.new(rings[0])
@@ -452,7 +469,7 @@ def gallery_cutters(bm):
         a = math.radians(deg)
         d = Vector((math.cos(a), math.sin(a), 0.0))
         c = lean_at(z) + Vector((0, 0, z))
-        rad = trunk_radius(z) * math.cos(math.radians(30))
+        rad = trunk_radius(z) * math.cos(math.pi / TRUNK_SIDES)
         g = bar(c + d * (rad - 0.35), c + d * (rad + 0.6), r, r, 6)
         for v in g.verts:
             bm.verts.new(v.co)
@@ -501,13 +518,13 @@ def details(root, mat, rng):
             spots = (2, 4) if north else ((3,) if i % 2 else (4,))
         for s in spots:
             c = pts[s] + Vector((0, 0, radii[s] * 0.45))
-            finish("%s_moss_%d" % (ROOT, k), blob(c, radii[s] * 1.15, 0.5, rng, 0.12), rng.choice(MOSS), root, mat)
+            finish("%s_moss_%d" % (ROOT, k), blob(c, radii[s] * 1.15, 0.5, rng, 0.12), rng.choice(MOSS), root, mat, organic=True)
             k += 1
     for deg, z in ((80, 0.6), (60, 1.1), (95, 2.0)):   # lejos de la boca (al oeste, 180°): si no, asoma dentro del hueco
         a = math.radians(deg)
         d = Vector((math.cos(a), math.sin(a), 0.0))
         c = lean_at(z) + Vector((0, 0, z)) + d * (trunk_radius(z) * 0.72)
-        finish("%s_moss_%d" % (ROOT, k), blob(c, 0.5, 0.6, rng, 0.12), rng.choice(MOSS), root, mat)
+        finish("%s_moss_%d" % (ROOT, k), blob(c, 0.5, 0.6, rng, 0.12), rng.choice(MOSS), root, mat, organic=True)
         k += 1
 
 
@@ -533,6 +550,12 @@ def build():
     blobs = canopy(root, mat, rng)
     branches(root, mat, rng, blobs)
     details(root, mat, rng)
+    for short, factor in BLOB_SHRINK.items():
+        me = bpy.data.objects["%s_%s" % (ROOT, short)].data
+        center = sum((v.co for v in me.vertices), Vector()) / len(me.vertices)
+        for v in me.vertices:
+            v.co = center + (v.co - center) * factor
+        me.update()
     tris = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in root.children if o.type == "MESH")
     z = [(o.matrix_world @ Vector(c)).z for o in root.children if o.type == "MESH" for c in o.bound_box]
     xy = [max(abs((o.matrix_world @ Vector(c)).x), abs((o.matrix_world @ Vector(c)).y)) for o in root.children if o.type == "MESH" for c in o.bound_box]

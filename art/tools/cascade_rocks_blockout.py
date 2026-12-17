@@ -131,7 +131,19 @@ def slab(box, rng, taper=0.06):
     return hull(points)
 
 
+# Cantos redondeados (sesión 59, como las rocas de los acantilados de D-510): bisel de 2 tramos en las aristas que doblan
+# más de ROUND_MIN_ANGLE: solo las esquinas de verdad (con 20° y 3 tramos salían 7.800 triángulos; así, unos 2.500).
+ROUND_RADIUS = 0.08
+ROUND_SEGMENTS = 2
+ROUND_MIN_ANGLE = math.radians(55)
+
+
 def finish(name, bm, parent, material):
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    edges = [e for e in bm.edges if e.is_manifold and e.calc_face_angle(0.0) > ROUND_MIN_ANGLE]
+    bmesh.ops.bevel(bm, geom=edges, offset=ROUND_RADIUS, segments=ROUND_SEGMENTS, affect="EDGES", profile=0.5,
+                    clamp_overlap=True)
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)

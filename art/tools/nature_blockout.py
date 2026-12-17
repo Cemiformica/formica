@@ -99,7 +99,11 @@ def get_material():
     return mat
 
 
-def finish(name: str, bm: bmesh.types.BMesh, color, parent, material, bevel: float = 0.0):
+def finish(name: str, bm: bmesh.types.BMesh, color, parent, material, bevel: float = 0.0, organic: bool = False,
+           sharp_angle: float = 30.0):
+    # `organic` (sesión 59, kit D-517): sombreado suave en toda la pieza (copas, conos, frondas, piedras, palos).
+    # No añade triángulos: solo cambia las normales, así las facetas no se marcan.
+    # `sharp_angle`: aristas que se marcan (los troncos de 8 lados usan 50°: lados suaves, corte de arriba marcado).
     if bevel > 0.0:
         bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=1, affect="EDGES", profile=0.5, clamp_overlap=True)
     uv = bm.loops.layers.uv.new("UVMap")
@@ -115,7 +119,8 @@ def finish(name: str, bm: bmesh.types.BMesh, color, parent, material, bevel: flo
     obj.parent = parent
     for p in mesh.polygons:
         p.use_smooth = True
-    mesh.set_sharp_from_angle(angle=math.radians(30))
+    if not organic:
+        mesh.set_sharp_from_angle(angle=math.radians(sharp_angle))
     return obj
 
 
@@ -137,12 +142,19 @@ def prism(sides: int, r_bottom: float, r_top: float, z0: float, z1: float, x=0.0
 
 def blob(center, radius: float, squash: float, rng: random.Random, jitter: float = 0.08, subdivisions: int = 1):
     # Bola facetada (icosaedro) con los vértices un poco movidos: orgánica, no perfecta.
+    # Sesión 59: la forma irregular se hace SIEMPRE con la bola sencilla (12 puntos) y, si se pide más detalle, después
+    # se redondea partiendo cada cara en cuatro. Mover al azar cada punto de la bola fina dejaba ondas pequeñas, y dos
+    # bolas onduladas que se cruzan se cortan a trozos: manchas de la de atrás que asoman por la de delante (César).
+    # Así la superficie queda lisa, dos bolas se cortan en una línea limpia y los números al azar son los de siempre.
     bm = bmesh.new()
-    bmesh.ops.create_icosphere(bm, subdivisions=subdivisions, radius=radius)
+    bmesh.ops.create_icosphere(bm, subdivisions=1, radius=radius)
     bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(rng.uniform(0, math.tau), 3, "Z"))
     for v in bm.verts:
         v.co *= 1.0 + rng.uniform(-jitter, jitter)
         v.co.z *= squash
+    for _level in range(subdivisions - 1):
+        bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=1, use_grid_fill=True, smooth=1.0)
+        bmesh.ops.triangulate(bm, faces=bm.faces[:])
     bmesh.ops.translate(bm, vec=Vector(center), verts=bm.verts)
     return bm
 
@@ -164,8 +176,15 @@ def roots(prefix: str, root, mat, r_trunk: float, count: int, rng: random.Random
         d = Vector((math.cos(a), math.sin(a), -0.45)).normalized()
         p0 = Vector((0.0, 0.0, 0.17 * size))
         p1 = p0 + d * (r_trunk + 0.18 * size)
-        finish("%s_root_%d" % (prefix, k), bar(p0, p1, 0.07 * size, 0.03 * size, 4), BARK_DARK, root, mat)
+        finish("%s_root_%d" % (prefix, k), bar(p0, p1, 0.07 * size, 0.03 * size, 5), BARK_DARK, root, mat, organic=True)
 
+
+# Troncos y tocones de roble y pino (sesión 59): 8 lados, con los lados suaves y el corte de arriba marcado.
+TRUNK_SIDES = 8
+TRUNK_SHARP = 50.0
+# Palos (sesión 59, César: se veían pixelados): ramas de 8 lados y ramitas de 6.
+STICK_SIDES = 8
+TWIG_SIDES = 6
 
 CANOPY_OVERLAP = 0.15  # cuánto baja la bola central por debajo de la punta del tronco (César: sin hueco)
 
@@ -178,15 +197,16 @@ def canopy_center(trunk_top: float, size: float, squash: float) -> float:
 def canopy_a(name: str, root, mat, rng: random.Random, top: float, spread: float, count: int, size: float,
              squash: float = 0.85) -> None:
     # Una bola central y `count` alrededor, a alturas y tamaños distintos. `top` es el centro de la central.
-    finish(name + "_leaves_c", blob((0, 0, top), 0.75 * size, squash, rng), rng.choice(LEAVES_A[1:3]), root, mat)
+    finish(name + "_leaves_c", blob((0, 0, top), 0.75 * size, squash, rng, subdivisions=2), rng.choice(LEAVES_A[1:3]), root, mat, organic=True)
     start = rng.uniform(0, math.tau)
     for k in range(count):
         a = start + math.tau * k / count + rng.uniform(-0.35, 0.35)
         r = rng.uniform(0.38, 0.55) * size
         c = (math.cos(a) * spread * size, math.sin(a) * spread * size, top + rng.uniform(-0.35, 0.25) * size)
-        finish("%s_leaves_%d" % (name, k), blob(c, r, squash, rng), rng.choice(LEAVES_A), root, mat)
-    finish(name + "_leaves_t", blob((rng.uniform(-0.1, 0.1), rng.uniform(-0.1, 0.1), top + 0.48 * size), 0.45 * size, squash, rng),
-           LEAVES_A[0], root, mat)
+        finish("%s_leaves_%d" % (name, k), blob(c, r, squash, rng, subdivisions=2), rng.choice(LEAVES_A), root, mat,
+               organic=True)
+    finish(name + "_leaves_t", blob((rng.uniform(-0.1, 0.1), rng.uniform(-0.1, 0.1), top + 0.48 * size), 0.45 * size, squash, rng, subdivisions=2),
+           LEAVES_A[0], root, mat, organic=True)
 
 
 # Tres siluetas de frondoso maduro (César: que se distingan): normal, ancho y bajo, y alto y estrecho.
@@ -198,15 +218,15 @@ def tree_a_mature(name: str, root, mat, rng: random.Random) -> None:
     (h_min, h_max), spread, count, size, squash = A_SHAPES[int(name[-1]) % len(A_SHAPES)]
     h = rng.uniform(h_min, h_max)
     lean = Vector((rng.uniform(-0.08, 0.08), rng.uniform(-0.08, 0.08), 0.0))
-    trunk = prism(6, 0.17, 0.11, 0.0, h)
+    trunk = prism(TRUNK_SIDES, 0.17, 0.11, 0.0, h)
     for v in trunk.verts:
         v.co += lean * (v.co.z / h)
-    finish(name + "_trunk", trunk, BARK, root, mat, 0.01)
+    finish(name + "_trunk", trunk, BARK, root, mat, sharp_angle=TRUNK_SHARP)
     roots(name, root, mat, 0.17, rng.choice((3, 4)), rng)
     a = rng.uniform(0, math.tau)
     branch_from = Vector((0, 0, h * 0.72)) + lean * 0.72
-    finish(name + "_branch", bar(branch_from, branch_from + Vector((math.cos(a) * 0.4, math.sin(a) * 0.4, 0.4)), 0.06, 0.035),
-           BARK, root, mat)
+    finish(name + "_branch", bar(branch_from, branch_from + Vector((math.cos(a) * 0.4, math.sin(a) * 0.4, 0.4)), 0.06, 0.035, 6),
+           BARK, root, mat, organic=True)
     canopy_a(name, root, mat, rng, canopy_center(h, size, squash), spread, count, size, squash)
     for obj in root.children:
         if "_leaves" in obj.name:
@@ -216,7 +236,7 @@ def tree_a_mature(name: str, root, mat, rng: random.Random) -> None:
 def tree_a_young(name: str, root, mat, rng: random.Random) -> None:
     # Más bajo y con la copa más llena (César: parecía una piruleta).
     h = rng.uniform(0.5, 0.6)
-    finish(name + "_trunk", prism(6, 0.11, 0.08, 0.0, h), BARK, root, mat, 0.006)
+    finish(name + "_trunk", prism(TRUNK_SIDES, 0.11, 0.08, 0.0, h), BARK, root, mat, sharp_angle=TRUNK_SHARP)
     roots(name, root, mat, 0.11, 3, rng, 0.65)
     canopy_a(name, root, mat, rng, canopy_center(h, 0.66, 0.85), 0.3, 4, 0.66)
 
@@ -226,22 +246,67 @@ def tree_a_sprout(name: str, root, mat, rng: random.Random) -> None:
     for k in range(3):
         a = math.tau * k / 3 + rng.uniform(-0.3, 0.3)
         c = (math.cos(a) * 0.09, math.sin(a) * 0.09, 0.26 + 0.06 * k)
-        finish("%s_leaf_%d" % (name, k), blob(c, 0.09, 0.45, rng, 0.05), LEAVES_A[k % 2], root, mat)
+        finish("%s_leaf_%d" % (name, k), blob(c, 0.09, 0.45, rng, 0.05), LEAVES_A[k % 2], root, mat, organic=True)
+
+
+def pine_tier(sides: int, r: float, z0: float, z1: float, angle: float, rng: random.Random):
+    # Capa de pino (sesión 59, segunda versión; César: la primera parecía una campana de tela). Como un abeto de
+    # juguete: el perfil se abre hacia abajo (cóncavo: estrecho arriba y con la falda que se ensancha de golpe), el borde
+    # hace puntas de rama (una larga y caída, otra corta y metida) y la parte de abajo, hundida hacia el tronco, lleva sus
+    # propios vértices para que su sombra no se mezcle con la de arriba (el borde se ve nítido).
+    bm = bmesh.new()
+    hem, mid, high = [], [], []
+    height = z1 - z0
+    for i in range(sides):
+        a = angle + math.tau * i / sides
+        tip = i % 2 == 0
+        rr = r * (1.0 if tip else 0.74) * rng.uniform(0.95, 1.05)
+        drop = r * (0.18 if tip else 0.03)
+        hem.append(bm.verts.new((rr * math.cos(a), rr * math.sin(a), z0 - drop)))
+        rm = r * (0.6 if tip else 0.54)
+        mid.append(bm.verts.new((rm * math.cos(a), rm * math.sin(a), z0 + 0.3 * height)))
+        rh = r * 0.22
+        high.append(bm.verts.new((rh * math.cos(a), rh * math.sin(a), z0 + 0.66 * height)))
+    apex = bm.verts.new((0.0, 0.0, z1))
+    under_hem = [bm.verts.new(v.co) for v in hem]
+    under = bm.verts.new((0.0, 0.0, z0 + 0.02 * height))   # plato casi plano: la capa tiene grosor
+    for i in range(sides):
+        j = (i + 1) % sides
+        bm.faces.new((hem[i], hem[j], mid[j], mid[i]))
+        bm.faces.new((mid[i], mid[j], high[j], high[i]))
+        bm.faces.new((high[i], high[j], apex))
+        bm.faces.new((under_hem[j], under_hem[i], under))
+    # Orientación a mano (sesión 59): la capa es una superficie abierta y recalc_face_normals dejaba la cara de abajo
+    # mirando hacia arriba; Godot no dibuja las caras por detrás y desde abajo la capa parecía una hoja de papel.
+    # Arriba, hacia fuera y arriba; abajo, hacia abajo.
+    bm.normal_update()
+    under_set = set(under_hem) | {under}
+    flip = []
+    for f in bm.faces:
+        c = f.calc_center_median()
+        if all(v in under_set for v in f.verts):
+            wanted = Vector((0.0, 0.0, -1.0))
+        else:
+            wanted = Vector((c.x, c.y, 0.0)).normalized() + Vector((0.0, 0.0, 0.6))
+        if f.normal.dot(wanted) < 0.0:
+            flip.append(f)
+    bmesh.ops.reverse_faces(bm, faces=flip)
+    bm.normal_update()
+    return bm
+
+
+PINE_SIDES = 10
 
 
 def cones_b(name: str, root, mat, rng: random.Random, tiers: list, z_base: float) -> None:
     turn = rng.uniform(0, 60)
     for k, (r, z0, z1) in enumerate(tiers):
-        cone = prism(6, r, 0.05, z_base + z0, z_base + z1, angle=math.radians(turn + rng.uniform(10, 20) * k))
-        # Falda del cono un poco caída por fuera, como ramas que cuelgan.
-        for v in cone.verts:
-            if abs(v.co.z - (z_base + z0)) < 1e-6:
-                v.co.z -= 0.08 * r
-        finish("%s_tier_%d" % (name, k), cone, LEAVES_B[(k + rng.randint(0, 1)) % 2 + 1], root, mat, 0.012)
+        cone = pine_tier(PINE_SIDES, r, z_base + z0, z_base + z1, math.radians(turn + rng.uniform(10, 20) * k), rng)
+        finish("%s_tier_%d" % (name, k), cone, LEAVES_B[(k + rng.randint(0, 1)) % 2 + 1], root, mat, organic=True)
 
 
 def tree_b_mature(name: str, root, mat, rng: random.Random) -> None:
-    finish(name + "_trunk", prism(6, 0.15, 0.1, 0.0, 0.9), BARK, root, mat, 0.01)
+    finish(name + "_trunk", prism(TRUNK_SIDES, 0.15, 0.1, 0.0, 0.9), BARK, root, mat, sharp_angle=TRUNK_SHARP)
     roots(name, root, mat, 0.15, 3, rng)
     n = rng.choice((4, 5))
     top = rng.uniform(2.9, 3.25)
@@ -255,7 +320,7 @@ def tree_b_mature(name: str, root, mat, rng: random.Random) -> None:
 
 
 def tree_b_young(name: str, root, mat, rng: random.Random) -> None:
-    finish(name + "_trunk", prism(6, 0.08, 0.06, 0.0, 0.45), BARK, root, mat, 0.006)
+    finish(name + "_trunk", prism(TRUNK_SIDES, 0.08, 0.06, 0.0, 0.45), BARK, root, mat, sharp_angle=TRUNK_SHARP)
     cones_b(name, root, mat, rng, [(0.45, 0.25, 0.85), (0.33, 0.6, 1.15), (0.2, 0.92, 1.4)], 0.0)
 
 
@@ -265,9 +330,11 @@ def tree_b_sprout(name: str, root, mat, rng: random.Random) -> None:
 
 
 def stump(name: str, root, mat, rng: random.Random, r: float, h: float) -> None:
-    finish(name + "_bark", prism(6, r, r * 0.85, 0.0, h), BARK, root, mat, 0.01)
-    finish(name + "_cut", prism(6, r * 0.78, r * 0.78, h - 0.005, h + 0.012), WOOD_END, root, mat)
-    finish(name + "_ring", prism(6, r * 0.4, r * 0.4, h + 0.01, h + 0.017), WOOD_RING, root, mat)
+    finish(name + "_bark", prism(TRUNK_SIDES, r, r * 0.85, 0.0, h), BARK, root, mat, sharp_angle=TRUNK_SHARP)
+    finish(name + "_cut", prism(TRUNK_SIDES, r * 0.78, r * 0.78, h - 0.005, h + 0.012), WOOD_END, root, mat,
+           sharp_angle=TRUNK_SHARP)
+    finish(name + "_ring", prism(TRUNK_SIDES, r * 0.4, r * 0.4, h + 0.01, h + 0.017), WOOD_RING, root, mat,
+           sharp_angle=TRUNK_SHARP)
     roots(name, root, mat, r, rng.choice((3, 4)), rng)
 
 
@@ -282,16 +349,16 @@ def stump_b(name: str, root, mat, rng: random.Random) -> None:
 def rock(name: str, root, mat, rng: random.Random) -> None:
     # Más pequeña que la primera prueba (César): visible, sin cargar el terreno. Unos 0,4–0,55 m.
     w = rng.uniform(0.2, 0.27)
-    big = blob((0.0, 0.0, w * 0.4), w, rng.uniform(0.55, 0.75), rng, 0.15)
+    big = blob((0.0, 0.0, w * 0.4), w, rng.uniform(0.55, 0.75), rng, 0.15, subdivisions=2)
     bmesh.ops.scale(big, vec=(rng.uniform(1.0, 1.2), rng.uniform(0.8, 0.95), 1.0), verts=big.verts)
-    finish(name + "_big", big, rng.choice((STONE, STONE_LIGHT)), root, mat)
+    finish(name + "_big", big, rng.choice((STONE, STONE_LIGHT)), root, mat, organic=True)
     if rng.random() < 0.7:
         a = rng.uniform(0, math.tau)
         c = (math.cos(a) * w * 0.95, math.sin(a) * w * 0.95, 0.04)
-        finish(name + "_small", blob(c, w * 0.42, 0.65, rng, 0.15), STONE_DARK, root, mat)
+        finish(name + "_small", blob(c, w * 0.42, 0.65, rng, 0.15), STONE_DARK, root, mat, organic=True)
     if rng.random() < 0.6:
         finish(name + "_moss", blob((rng.uniform(-0.05, 0.05), rng.uniform(-0.05, 0.05), w * 0.85), w * 0.55, 0.25, rng, 0.1),
-               MOSS, root, mat)
+               MOSS, root, mat, organic=True)
 
 
 def _branch(name: str, root, mat, points, r0: float, r1: float, color) -> None:
@@ -300,9 +367,9 @@ def _branch(name: str, root, mat, points, r0: float, r1: float, color) -> None:
     for k in range(n):
         ra = r0 + (r1 - r0) * k / n
         rb = r0 + (r1 - r0) * (k + 1) / n
-        finish("%s_seg_%d" % (name, k), bar(points[k], points[k + 1], ra, rb, 5), color, root, mat)
+        finish("%s_seg_%d" % (name, k), bar(points[k], points[k + 1], ra, rb, STICK_SIDES), color, root, mat, organic=True)
         if 0 < k:
-            finish("%s_knot_%d" % (name, k), blob(points[k], ra * 1.15, 1.0, random.Random(k), 0.05), color, root, mat)
+            finish("%s_knot_%d" % (name, k), blob(points[k], ra * 1.15, 1.0, random.Random(k), 0.05), color, root, mat, organic=True)
 
 
 def sticks_fork(name: str, root, mat, rng: random.Random) -> None:
@@ -316,8 +383,8 @@ def sticks_fork(name: str, root, mat, rng: random.Random) -> None:
     _branch(name + "_main", root, mat, [start, start.lerp(fork, 0.5) + side * 0.03, fork], r, r * 0.8, BARK)
     for s, k in ((1.0, "l"), (-1.0, "r")):
         tip = fork + (d + side * 0.65 * s).normalized() * rng.uniform(0.26, 0.34) + Vector((0, 0, 0.02))
-        finish("%s_%s" % (name, k), bar(fork, tip, r * 0.75, r * 0.4, 5), BARK, root, mat)
-        finish("%s_leaf_%s" % (name, k), blob(tip, 0.05, 0.35, rng, 0.1), rng.choice(LEAVES_A), root, mat)
+        finish("%s_%s" % (name, k), bar(fork, tip, r * 0.75, r * 0.4, STICK_SIDES), BARK, root, mat, organic=True)
+        finish("%s_leaf_%s" % (name, k), blob(tip, 0.05, 0.35, rng, 0.1), rng.choice(LEAVES_A), root, mat, organic=True)
 
 
 def sticks_bundle(name: str, root, mat, rng: random.Random) -> None:
@@ -330,7 +397,7 @@ def sticks_bundle(name: str, root, mat, rng: random.Random) -> None:
         r = rng.uniform(0.014, 0.02)
         z = Vector((0, 0, r + 0.014 * k))
         color = (BARK, BARK_DARK, WOOD_END)[k % 3]
-        finish("%s_twig_%d" % (name, k), bar(shift - d + z, shift + d + z, r, r * 0.8, 4), color, root, mat)
+        finish("%s_twig_%d" % (name, k), bar(shift - d + z, shift + d + z, r, r * 0.8, TWIG_SIDES), color, root, mat, organic=True)
 
 
 def sticks_crooked(name: str, root, mat, rng: random.Random) -> None:
@@ -344,9 +411,9 @@ def sticks_crooked(name: str, root, mat, rng: random.Random) -> None:
            d * 0.12 - side * 0.06 + Vector((0, 0, r * 0.95)), d * 0.37 + side * 0.04 + Vector((0, 0, r * 0.85))]
     _branch(name + "_main", root, mat, pts, r, r * 0.65, BARK_DARK)
     stub = pts[1] + (side + d * 0.3).normalized() * 0.11 + Vector((0, 0, 0.05))
-    finish(name + "_stub", bar(pts[1], stub, r * 0.5, r * 0.4, 4), BARK, root, mat)
-    finish(name + "_stub_cut", blob(stub, r * 0.42, 0.6, rng, 0.05), WOOD_END, root, mat)
-    finish(name + "_moss", blob(pts[2] + Vector((0, 0, r * 0.7)), 0.055, 0.35, rng, 0.12), MOSS, root, mat)
+    finish(name + "_stub", bar(pts[1], stub, r * 0.5, r * 0.4, TWIG_SIDES), BARK, root, mat, organic=True)
+    finish(name + "_stub_cut", blob(stub, r * 0.42, 0.6, rng, 0.05), WOOD_END, root, mat, organic=True)
+    finish(name + "_moss", blob(pts[2] + Vector((0, 0, r * 0.7)), 0.055, 0.35, rng, 0.12), MOSS, root, mat, organic=True)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -382,9 +449,29 @@ def add_prism(bm, sides: int, r0: float, r1: float, z0: float, z1: float, c0=(0.
         bm.faces.new((bottom[i], bottom[j], top[j], top[i]))
 
 
+PALM_SIDES = 8
+
+
+def add_barrel(bm, sides: int, r0: float, r_mid: float, r1: float, z0: float, z1: float, c0, c1, angle: float) -> None:
+    # Barril redondo (sesión 59, César: los hexágonos se veían demasiado geométricos): ancho abajo, abombado en el medio
+    # y estrecho arriba, con tapa solo abajo (la de arriba queda dentro del barril siguiente o de la copa).
+    zm = (z0 + z1) * 0.5
+    cm = ((c0[0] + c1[0]) * 0.5, (c0[1] + c1[1]) * 0.5)
+    rings = []
+    for (r, z, c) in ((r0, z0, c0), (r_mid, zm, cm), (r1, z1, c1)):
+        rings.append([bm.verts.new((c[0] + r * math.cos(angle + math.tau * i / sides),
+                                    c[1] + r * math.sin(angle + math.tau * i / sides), z)) for i in range(sides)])
+    bm.faces.new(list(reversed(rings[0])))
+    for k in range(2):
+        lo, hi = rings[k], rings[k + 1]
+        for i in range(sides):
+            j = (i + 1) % sides
+            bm.faces.new((lo[i], lo[j], hi[j], hi[i]))
+
+
 def palm_trunk(name: str, root, mat, h: float, lean: Vector, r_base: float, r_top: float, segments: int) -> None:
-    # Barriles hexagonales apilados, cada uno girado 30° respecto al de abajo y algo más ancho por el medio:
-    # la silueta rugosa de las marcas de las hojas viejas (hexágonos, eco de la colonia). Dos colores alternos.
+    # Barriles redondos apilados, cada uno más ancho abajo que el final del anterior: las marcas de las hojas viejas.
+    # Dos colores alternos. Lados suaves; el escalón entre barriles se marca solo (es un ángulo de casi 90°).
     even, odd = bmesh.new(), bmesh.new()
     for i in range(segments):
         z0, z1 = h * i / segments, h * (i + 1) / segments
@@ -393,16 +480,17 @@ def palm_trunk(name: str, root, mat, h: float, lean: Vector, r_base: float, r_to
         ra = r_base + (r_top - r_base) * (z0 / h)
         rb = r_base + (r_top - r_base) * (z1 / h)
         target = even if i % 2 == 0 else odd
-        add_prism(target, 6, ra * 1.12, rb * 0.92, z0, z1, off(z0), off(z1), math.radians(30 * (i % 2)))
+        add_barrel(target, PALM_SIDES, ra * 1.1, (ra + rb) * 0.5 * 1.04, rb * 0.9, z0, z1, off(z0), off(z1),
+                   math.radians(22.5 * (i % 2)))
     for bm in (even, odd):
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    finish(name + "_trunk_a", even, PALM_TRUNK[0], root, mat)
-    finish(name + "_trunk_b", odd, PALM_TRUNK[1], root, mat)
+    finish(name + "_trunk_a", even, PALM_TRUNK[0], root, mat, sharp_angle=TRUNK_SHARP)
+    finish(name + "_trunk_b", odd, PALM_TRUNK[1], root, mat, sharp_angle=TRUNK_SHARP)
     # Pie un poco ensanchado, más oscuro.
     foot = bmesh.new()
-    add_prism(foot, 6, r_base * 1.55, r_base * 1.15, -0.05, 0.16, angle=math.radians(15))
+    add_barrel(foot, PALM_SIDES, r_base * 1.5, r_base * 1.32, r_base * 1.12, -0.05, 0.16, (0.0, 0.0), (0.0, 0.0), 0.0)
     bmesh.ops.recalc_face_normals(foot, faces=foot.faces)
-    finish(name + "_foot", foot, PALM_BASE, root, mat)
+    finish(name + "_foot", foot, PALM_BASE, root, mat, sharp_angle=TRUNK_SHARP)
 
 
 def frond(base: Vector, yaw: float, pitch: float, length: float, droop: float, width: float, teeth: int = 3,
@@ -464,9 +552,10 @@ def palm_crown(name: str, root, mat, rng: random.Random, center: Vector, count: 
                width: float, teeth: int = 3, upright: float = 1.0) -> None:
     # Cuello de hojas viejas (paja): un anillo hexagonal bajo las frondas.
     collar = bmesh.new()
-    add_prism(collar, 6, 0.17 * length, 0.11 * length, center.z - 0.12, center.z + 0.02, (center.x, center.y), (center.x, center.y), math.radians(15))
+    add_prism(collar, PALM_SIDES, 0.17 * length, 0.11 * length, center.z - 0.12, center.z + 0.02, (center.x, center.y),
+              (center.x, center.y))
     bmesh.ops.recalc_face_normals(collar, faces=collar.faces)
-    finish(name + "_collar", collar, PALM_STRAW, root, mat)
+    finish(name + "_collar", collar, PALM_STRAW, root, mat, sharp_angle=TRUNK_SHARP)
     droop_scale = droop / 0.6
     k = 0
     for ring, (share, pitch, len_factor, ring_droop, width_factor) in enumerate(CROWN_RINGS):
@@ -477,7 +566,7 @@ def palm_crown(name: str, root, mat, rng: random.Random, center: Vector, count: 
             bm = frond(center, yaw, math.radians(pitch * (upright if ring == 0 else 1.0)) + rng.uniform(-0.08, 0.08),
                        length * len_factor * rng.uniform(0.9, 1.08), ring_droop * droop_scale * rng.uniform(0.85, 1.15),
                        width * width_factor, teeth)
-            finish("%s_frond_%d" % (name, k), bm, PALM_FROND[k % len(PALM_FROND)], root, mat)
+            finish("%s_frond_%d" % (name, k), bm, PALM_FROND[k % len(PALM_FROND)], root, mat, organic=True)
             k += 1
 
 
@@ -500,15 +589,17 @@ def tree_c_sprout(name: str, root, mat, rng: random.Random) -> None:
     for k in range(5):
         a = math.tau * k / 5 + rng.uniform(-0.2, 0.2)
         bm = frond(Vector((0.0, 0.0, 0.06)), a, math.radians(rng.uniform(48, 66)), rng.uniform(0.25, 0.33), 0.25, 0.04, 2, 0.012)
-        finish("%s_leaf_%d" % (name, k), bm, PALM_FROND[k % 2], root, mat)
+        finish("%s_leaf_%d" % (name, k), bm, PALM_FROND[k % 2], root, mat, organic=True)
 
 
 def stump_c(name: str, root, mat, rng: random.Random) -> None:
     # Tocón: tres barriles del tronco (como el de la palmera madura), el corte arriba y unos restos de hojas.
     h = 0.34
     palm_trunk(name, root, mat, h, Vector((0.0, 0.0, 0.0)), 0.14, 0.125, 2)
-    finish(name + "_cut", prism(6, 0.115, 0.115, h - 0.005, h + 0.012, angle=math.radians(30)), WOOD_END, root, mat)
-    finish(name + "_ring", prism(6, 0.05, 0.05, h + 0.01, h + 0.017, angle=math.radians(30)), WOOD_RING, root, mat)
+    finish(name + "_cut", prism(PALM_SIDES, 0.115, 0.115, h - 0.005, h + 0.012), WOOD_END, root, mat,
+           sharp_angle=TRUNK_SHARP)
+    finish(name + "_ring", prism(PALM_SIDES, 0.05, 0.05, h + 0.01, h + 0.017), WOOD_RING, root, mat,
+           sharp_angle=TRUNK_SHARP)
     for k in range(3):
         a = rng.uniform(0, math.tau)
         d = Vector((math.cos(a), math.sin(a), 0.25)).normalized()
@@ -535,6 +626,103 @@ def tree_c_dates(name: str, root, mat, rng: random.Random) -> None:
             dh = rng.uniform(0.08, 0.1)
             finish("%s_date_%d_%d" % (name, b, k), prism(4, 0.034, 0.026, c.z - dh, c.z, c.x, c.y, rng.uniform(0, 1)),
                    PALM_DATE[(b + k) % 2], root, mat)
+
+
+# Bolas que asoman a trozos (sesión 59, César: manchas de una bola de atrás en la cara de la de delante). Pasa cuando las
+# superficies de dos bolas quedan casi pegadas en una zona y se cruzan varias veces. Se busca como lo ve la pantalla: desde
+# 26 direcciones alrededor del árbol se lanzan rayos en rejilla y se mira qué bola se ve en cada punto; una mancha pequeña
+# de una bola rodeada del todo por OTRA sola es una isla: la bola de la mancha asoma. Se encoge sobre su centro un poco
+# (ISLAND_STEP) y se repite hasta que no quede ninguna. No se mueve nada ni se tocan los números al azar.
+# Solo para las copas de bolas (robles): las palmeras y los pinos no tienen bolas.
+ISLAND_GRID = 64             # rayos por lado en cada dirección
+ISLAND_MAX_CELLS = 40        # una mancha es «isla» si ocupa como mucho estas celdas
+ISLAND_STEP = 0.97           # cuánto se encoge cada vez la bola que asoma
+ISLAND_MIN_SCALE = 0.5       # una bola casi entera dentro de otra puede encogerse mucho: apenas se ve
+ISLAND_PASSES = 40
+
+
+def _island_offenders(root, blobs) -> set:
+    from mathutils.bvhtree import BVHTree
+    meshes = [o for o in root.children if o.type == "MESH"]
+    verts, polys, owner = [], [], []
+    for o in meshes:
+        mw = o.matrix_world
+        base = len(verts)
+        verts.extend(mw @ v.co for v in o.data.vertices)
+        for p in o.data.polygons:
+            polys.append([base + k for k in p.vertices])
+            owner.append(o.name)
+    bvh = BVHTree.FromPolygons(verts, polys)
+    lo = Vector((min(v.x for v in verts), min(v.y for v in verts), min(v.z for v in verts)))
+    hi = Vector((max(v.x for v in verts), max(v.y for v in verts), max(v.z for v in verts)))
+    center, size = (lo + hi) * 0.5, (hi - lo).length
+    blob_names = {o.name for o in blobs}
+    offenders = set()
+    dirs = [Vector((x, y, z)).normalized() for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) if (x, y, z) != (0, 0, 0)]
+    n = ISLAND_GRID
+    for d in dirs:
+        fwd = -d
+        side = fwd.cross(Vector((0.0, 0.0, 1.0)))
+        if side.length < 1e-4:
+            side = Vector((1.0, 0.0, 0.0))
+        side.normalize()
+        up = side.cross(fwd)
+        grid = []
+        for j in range(n):
+            row = []
+            for i in range(n):
+                start = center + d * size + side * ((i / (n - 1) - 0.5) * size) + up * ((0.5 - j / (n - 1)) * size)
+                hit = bvh.ray_cast(start, fwd, size * 3.0)
+                row.append(owner[hit[2]] if hit[0] is not None else None)
+            grid.append(row)
+        seen = [[False] * n for _ in range(n)]
+        for j in range(n):
+            for i in range(n):
+                label = grid[j][i]
+                if seen[j][i] or label not in blob_names:
+                    continue
+                stack, cells, border = [(j, i)], 0, set()
+                seen[j][i] = True
+                while stack:
+                    cj, ci = stack.pop()
+                    cells += 1
+                    for nj, ni in ((cj + 1, ci), (cj - 1, ci), (cj, ci + 1), (cj, ci - 1)):
+                        if not (0 <= nj < n and 0 <= ni < n):
+                            border.add(None)
+                            continue
+                        other = grid[nj][ni]
+                        if other == label:
+                            if not seen[nj][ni]:
+                                seen[nj][ni] = True
+                                stack.append((nj, ni))
+                        else:
+                            border.add(other)
+                if cells <= ISLAND_MAX_CELLS and len(border) == 1 and None not in border:
+                    offenders.add(label)
+    return offenders
+
+
+def separate_blobs(root) -> int:
+    if not root.name.startswith("tree_a"):
+        return 0
+    blobs = [o for o in root.children if o.type == "MESH" and ("_leaves" in o.name or "_leaf_" in o.name)]
+    if len(blobs) < 2:
+        return 0
+    scale = {o.name: 1.0 for o in blobs}
+    by_name = {o.name: o for o in blobs}
+    for _pass in range(ISLAND_PASSES):
+        bpy.context.view_layer.update()
+        offenders = [name for name in _island_offenders(root, blobs) if scale[name] * ISLAND_STEP >= ISLAND_MIN_SCALE]
+        if not offenders:
+            break
+        for name in offenders:
+            me = by_name[name].data
+            center = sum((v.co for v in me.vertices), Vector()) / len(me.vertices)
+            for v in me.vertices:
+                v.co = center + (v.co - center) * ISLAND_STEP
+            me.update()
+            scale[name] *= ISLAND_STEP
+    return sum(1 for k in scale.values() if k < 1.0)
 
 
 def clear_previous() -> None:
@@ -578,6 +766,9 @@ def build() -> None:
         bpy.context.collection.objects.link(root)
         bpy.context.view_layer.update()
         funcs[func](name, root, mat, random.Random(seed))
+        shrunk = separate_blobs(root)
+        if shrunk:
+            print(name, "bolas encogidas para que no asomen:", shrunk)
         tris = sum(sum(len(p.vertices) - 2 for p in c.data.polygons) for c in root.children_recursive if c.type == "MESH")
         print(name, "triángulos:", tris)
 

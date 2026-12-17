@@ -45,4 +45,6 @@ static func _make_material() -> ShaderMaterial:
 	material.shader = NATURE_SHADER
 	material.set_shader_parameter(&"palette_texture", PALETTE_TEXTURE)
 	material.set_shader_parameter(&"surface_texture", SURFACE_TEXTURE)
+	# Sesión 59: se mece con el árbol entero, pero sin el aleteo de las frondas (su musgo usa la fila de las frondas).
+	material.set_shader_parameter(&"frond_flap", false)
 	return material

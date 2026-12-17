@@ -564,6 +564,8 @@ static func _nature_material() -> ShaderMaterial:
 		_material.shader = NATURE_SHADER
 		_material.set_shader_parameter(&"palette_texture", PALETTE_TEXTURE)
 		_material.set_shader_parameter(&"surface_texture", SURFACE_TEXTURE)
+		# Viento de los árboles (sesión 59): la misma textura de ráfagas que el césped y las plantas.
+		_material.set_shader_parameter(&"wind_noise", PLANTS_MATERIAL.get_shader_parameter(&"wind_noise"))
 	return _material
 
 

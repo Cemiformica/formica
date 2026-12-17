@@ -58,13 +58,76 @@ const float LEAF_SHADE_HIGH = 1.08;
 // Piedra: motas.
 const float STONE_SPECKS = 0.16;
 
+// Viento (sesión 59, César: que las hojas se mezan con el aire). El mismo viento que el césped y las plantas
+// (`grass.gdshader`, `plants.gdshader`: misma textura de ráfagas, dirección y ritmo), así una ráfaga mueve césped,
+// matas y árboles a la vez.
+// Regla (César: la primera versión parecía gelatina, como el aire caliente del desierto): nada se mueve punto a punto.
+//  - Roble y pino: el árbol ENTERO se dobla (más cuanto más arriba; la raíz quieta), con la ráfaga lenta y un
+//    balanceo algo más rápido, igual en todo el árbol. La copa se mueve como un bloque y no se separa del tronco.
+//  - Palmera: además, cada fronda (fila 15 de la paleta) sube y baja entera, más en la punta que junto al tronco,
+//    con su propio ritmo según hacia dónde apunta. Las frondas no se deforman: se doblan como una vara.
+// `wind_noise` lo pone `TreeView` con la misma textura que `plants.tres`. Sin ella, solo queda el vaivén suave.
+// Lo bajo (tocones, rocas, palos) apenas se mueve: todo va con la altura en el modelo.
+uniform sampler2D wind_noise : hint_default_black, filter_linear, repeat_enable;
+const vec2 WIND_DIRECTION = vec2(1.0, 0.35);   // los de `plants.gdshader` (si se cambian allí, cambiarlos aquí)
+const float WIND_SCALE = 0.025;
+const float WIND_SPEED = 0.05;
+const float GUST_THRESHOLD = 0.4;
+const float SWAY_SPEED = 1.3;
+const float SWAY_FREQUENCY = 0.35;
+const float TREE_GUST = 0.12;          // m que se inclina la copa a TREE_BEND_HEIGHT con la ráfaga a tope
+const float TREE_SWAY = 0.03;          // m del vaivén lento de siempre
+const float TREE_ROCK = 0.025;         // m del balanceo rápido (todo el árbol a la vez), más fuerte con la ráfaga
+const float TREE_ROCK_SPEED = 2.1;
+const float TREE_BEND_HEIGHT = 3.0;    // altura (m del modelo) a la que se dobla «del todo»
+const float FROND_FLAP = 0.06;         // m que sube y baja la punta de una fronda (a 1 m del tronco)
+const float FROND_FLAP_SPEED = 2.4;
+// Interruptor para medir (sesión 59: los fps bajaron a 115-120 en pantalla completa): false = árboles quietos.
+const bool TREE_WIND = true;
+// Aleteo de las frondas (fila 15). El árbol singular lo apaga (`SingularTreeView`): su musgo seco usa la misma fila
+// y aleteaba como si estuviera vivo (sesión 59, César).
+uniform bool frond_flap = true;
+
 varying vec3 local_pos;
 varying vec3 local_normal;
 
 void vertex() {
+	// El dibujo (nudos, manchas) se calcula con la posición quieta: no «nada» sobre el árbol al moverse.
 	local_pos = VERTEX;
 	local_normal = NORMAL;
+
+	// Godot no deja usar «return» en vertex(): todo el viento va dentro de este bloque.
+	if (TREE_WIND) {
+		vec3 root = NODE_POSITION_WORLD;
+		float h = max(VERTEX.y, 0.0);
+		vec2 dir = normalize(WIND_DIRECTION);
+		vec2 side2 = vec2(-dir.y, dir.x);
+		float gust = smoothstep(GUST_THRESHOLD, 1.0,
+				textureLod(wind_noise, root.xz * WIND_SCALE - dir * (TIME * WIND_SPEED), 0.0).r);
+		float sway = sin(dot(root.xz, dir) * SWAY_FREQUENCY - TIME * SWAY_SPEED);
+		float phase = dot(root.xz, vec2(1.7, 2.3));
+		float rock_a = sin(TIME * TREE_ROCK_SPEED + phase);
+		float rock_b = sin(TIME * TREE_ROCK_SPEED * 0.77 + phase * 1.9);
+
+		// 1) Todo el árbol se dobla a la vez (en metros del mundo, pasado al modelo, que va girado y escalado). El desfase
+		// va por árbol, nunca por punto: así no hay ondas dentro de la copa.
+		float bend = pow(clamp(h / TREE_BEND_HEIGHT, 0.0, 1.5), 2.0);
+		float rock = TREE_ROCK * (0.5 + gust);
+		vec2 push = dir * (gust * TREE_GUST + sway * TREE_SWAY + rock_a * rock) + side2 * (rock_b * rock * 0.6);
+		VERTEX += inverse(mat3(MODEL_MATRIX)) * vec3(push.x, 0.0, push.y) * bend;
+
+		// 2) Frondas de la palmera: cada una sube y baja entera. Su ritmo sale de hacia dónde apunta (igual en toda la
+		// fronda) y lo que se mueve crece con la distancia al eje del tronco (al cuadrado: se dobla como una vara).
+		float row = floor(UV.y * 16.0);
+		if (frond_flap && row > 14.5) {
+			float reach = length(local_pos.xz);
+			float frond_phase = atan(local_pos.z, local_pos.x) * 2.0 + phase;
+			float flap = sin(TIME * FROND_FLAP_SPEED + frond_phase) * (0.6 + gust);
+			VERTEX.y += flap * FROND_FLAP * min(reach * reach, 1.5);
+		}
+	}
 }
+
 
 void fragment() {
 	vec3 color = texture(palette_texture, UV).rgb;
