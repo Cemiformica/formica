@@ -3,7 +3,7 @@
 # Forma: un panel de 7 celdas hexagonales en panal (tecnología de hormiga), inclinado 30° hacia el SUR,
 # sobre un mástil con rótula. Instalación FIJA (D-089: Mira la monta en la isla con células y hierro del
 # Nexo): placa base de hierro atornillada al suelo con 4 pernos y cartelas, mástil, caja de conexiones a
-# media altura (toma del cable y luces) y dos tirantes al norte con sus estacas.
+# media altura (toma del cable y luces). Sin tirantes (sesión 58).
 # Convenciones: norte = +Y, este = +X, origen en el centro de la huella (2×2) a ras de suelo, todo dentro
 # de x, y ∈ [−1, 1]. Sin puertos.
 #
@@ -36,7 +36,8 @@ TEXTURE = "//../../assets/textures/palette.png"
 # Colores (fila, columna) de palette.png
 METAL_LIGHT, METAL, METAL_DARK, METAL_DEEP = (5, 2), (5, 3), (5, 4), (5, 5)
 PANEL_BLACK = (5, 7)                 # placa bajo las celdas: negra, la que mejor absorbe el calor (César)
-CELL, CELL_EDGE = (7, 4), (7, 7)     # cristal azul oscuro de las celdas; gris azulado del marco de cada celda
+CELL, CELL_EDGE = (7, 4), (7, 7)
+CELL_GLINT = (7, 1)                  # brillos pintados sobre el cristal (sesión 58)     # cristal azul oscuro de las celdas; gris azulado del marco de cada celda
 AMBER = (6, 2)                       # la luz de estado (único acento)
 INSULATOR = (7, 6)                   # aislante del borne, como el del horno
 
@@ -50,21 +51,28 @@ def swatch_uv(row: int, col: int) -> Vector:
 
 
 def get_materials():
-    base = bpy.data.materials.get("palette")
-    if base is None:
-        img = bpy.data.images.load(TEXTURE, check_existing=True)
-        base = bpy.data.materials.new("palette")
-        base.use_nodes = True
-        nt = base.node_tree
-        nt.nodes.clear()
-        out = nt.nodes.new("ShaderNodeOutputMaterial"); out.location = (300, 0)
-        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled"); bsdf.location = (0, 0)
-        tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-350, 0)
-        tex.image = img
-        tex.interpolation = "Closest"
-        bsdf.inputs["Roughness"].default_value = 0.8
-        nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
-        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    # Paleta con su mapa de superficie (D-105), como en Godot (sesión 58): así se ve el reflejo de las células.
+    base = bpy.data.materials.get("palette") or bpy.data.materials.new("palette")
+    img = bpy.data.images.load(TEXTURE, check_existing=True)
+    surface = bpy.data.images.load("//../../assets/textures/palette_surface.png", check_existing=True)
+    surface.colorspace_settings.name = "Non-Color"
+    base.use_nodes = True
+    nt = base.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial"); out.location = (300, 0)
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled"); bsdf.location = (0, 0)
+    tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-450, 150)
+    tex.image = img
+    tex.interpolation = "Closest"
+    stex = nt.nodes.new("ShaderNodeTexImage"); stex.location = (-450, -150)
+    stex.image = surface
+    stex.interpolation = "Closest"
+    sep = nt.nodes.new("ShaderNodeSeparateColor"); sep.location = (-200, -150)
+    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(stex.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Red"], bsdf.inputs["Metallic"])
+    nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     glow = bpy.data.materials.get("palette_emissive")
     if glow is None:
         glow = base.copy()
@@ -79,11 +87,13 @@ def get_materials():
 
 def finish(name: str, bm: bmesh.types.BMesh, color: tuple, parent, material, bevel: float = 0.02,
            segments: int = 2, transform: Matrix = None):
-    # Bisel primero, color después (guía). Biseles de hasta 1,2 cm: un solo segmento.
-    if bevel <= 0.012:
+    # Bisel primero, color después (guía). Sesión 58 (D-443): 2 segmentos; los de menos de 9 mm, 1. Solo las aristas
+    # que doblan (las diagonales de caras planas no se tocan).
+    if bevel < 0.009:
         segments = 1
     if bevel > 0.0:
-        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=segments, affect="EDGES",
+        edges = [e for e in bm.edges if not e.is_manifold or e.calc_face_angle(0.0) > 0.05]
+        bmesh.ops.bevel(bm, geom=edges, offset=bevel, segments=segments, affect="EDGES",
                         profile=0.5, clamp_overlap=True)
     if transform is not None:
         bmesh.ops.transform(bm, matrix=transform, verts=bm.verts)
@@ -148,10 +158,10 @@ def ring(sides: int, r_in: float, r_out: float, z0: float, z1: float, angle: flo
 
 
 def strut(p0, p1, thick: float) -> bmesh.types.BMesh:
-    # Barra de sección cuadrada de p0 a p1 (patas, asa).
+    # Barra redonda (8 lados, sesión 58: antes cuadrada) de p0 a p1.
     p0, p1 = Vector(p0), Vector(p1)
     d = p1 - p0
-    bm = box((thick, thick, d.length), (0.0, 0.0, d.length / 2))
+    bm = prism(8, thick / 2, thick / 2, 0.0, d.length, angle=math.pi / 8)
     rot = Vector((0.0, 0.0, 1.0)).rotation_difference(d.normalized()).to_matrix().to_4x4()
     bmesh.ops.transform(bm, matrix=Matrix.Translation(p0) @ rot, verts=bm.verts)
     return bm
@@ -202,26 +212,23 @@ def build() -> None:
             b = (a + 1) % 3
             bm.faces.new((verts[a], verts[b], verts[b + 3], verts[a + 3]))
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-        finish("gusset_%d" % i, bm, METAL, root, mat, 0.0)
+        finish("gusset_%d" % i, bm, METAL, root, mat, 0.006)
 
     # Mástil de hierro desde la placa base hasta la caja de conexiones.
-    finish("post", prism(6, 0.065, 0.06, 0.04, 0.34), METAL, root, mat, 0.01)
+    finish("post", prism(12, 0.065, 0.06, 0.04, 0.335), METAL, root, mat, 0.006)   # 5 mm dentro de la caja (sesión 58)
 
     # Caja de conexiones (con el borne y las luces) a media altura, atornillada al mástil.
     finish("base_module", prism(6, 0.24, 0.22, 0.34, 0.6), METAL, root, mat, 0.02)
     finish("base_bottom", prism(6, 0.2, 0.24, 0.3, 0.34), METAL_DARK, root, mat, 0.01)
     finish("base_cap", prism(6, 0.18, 0.16, 0.6, 0.66), METAL_DARK, root, mat, 0.01)
-    finish("base_band", ring(6, 0.228, 0.25, 0.46, 0.49), METAL_DEEP, root, mat, 0.0)
+    finish("base_band", ring(6, 0.228, 0.25, 0.46, 0.49), METAL_DEEP, root, mat, 0.005)
 
-    # Tirantes: dos barras del mástil a dos estacas en el suelo, por el lado norte (contra el viento).
-    for i, sx in enumerate((-1, 1)):
-        stake = (sx * 0.55, 0.62, 0.0)
-        finish("brace_%d" % i, strut((sx * 0.03, 0.05, 0.85), (stake[0], stake[1], 0.06), 0.035), METAL_DARK, root, mat, 0.006)
-        finish("brace_stake_%d" % i, prism(6, 0.045, 0.04, 0.0, 0.08, x=stake[0], y=stake[1]), METAL_DEEP, root, mat, 0.0)
+    # Sin tirantes (sesión 58, César: las barras en diagonal con sus estacas verticales no encajaban con la placa y se
+    # veían torcidas). La placa base atornillada y las cartelas ya la sujetan.
 
     # Mástil y rótula hasta la parte de atrás del panel.
-    finish("mast", prism(6, 0.06, 0.05, 0.66, 0.98), METAL_LIGHT, root, mat, 0.01)
-    knuckle = prism(8, 0.07, 0.07, -0.09, 0.09)
+    finish("mast", prism(12, 0.06, 0.05, 0.66, 0.98), METAL_LIGHT, root, mat, 0.006)
+    knuckle = prism(16, 0.07, 0.07, -0.09, 0.09)
     bmesh.ops.rotate(knuckle, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "Y"), verts=knuckle.verts)
     bmesh.ops.translate(knuckle, vec=(0.0, 0.0, 0.99), verts=knuckle.verts)
     finish("knuckle", knuckle, METAL_DEEP, root, mat, 0.01)
@@ -237,14 +244,49 @@ def build() -> None:
     finish("panel_back", prism(6, frame_r, frame_r, -0.05, 0.0), METAL, root, mat, 0.015, transform=to_panel)
     finish("panel_black", prism(6, frame_r - 0.04, frame_r - 0.04, 0.0, 0.006), PANEL_BLACK, root, mat, 0.0,
            transform=to_panel)
-    finish("panel_rim", ring(6, frame_r - 0.05, frame_r, 0.0, 0.035), METAL_DARK, root, mat, 0.0, transform=to_panel)
+    finish("panel_rim", ring(6, frame_r - 0.05, frame_r, 0.0, 0.035), METAL_DARK, root, mat, 0.008, transform=to_panel)
     # Celdas: marco gris azulado y cristal azul oscuro un poco hundido dentro. Los aros finos van sin
     # bisel: con él, cada uno pasaba de 48 a 192 triángulos y no se nota a la distancia de juego.
     for i, (cx, cy) in enumerate(centers):
         finish("cell_frame_%d" % i, ring(6, CELL_R * 0.80, CELL_R * 0.94, 0.0, 0.03), CELL_EDGE, root, mat, 0.0,
                transform=to_panel @ Matrix.Translation((cx, cy, 0.0)))
-        finish("cell_glass_%d" % i, prism(6, CELL_R * 0.80, CELL_R * 0.80, 0.0, 0.02), CELL, root, mat, 0.0,
+        # Cristal pulido con algo de metal (palette_surface, fila 7 col. 4: sesión 58, César: «que parezca de cristal, con
+        # bastante reflejo»), con un canto de 4 mm que coge brillos. Su radio, 1 mm menos que el hueco del marco.
+        finish("cell_glass_%d" % i, prism(6, CELL_R * 0.80 - 0.001, CELL_R * 0.80 - 0.001, 0.001, 0.02), CELL, root, mat, 0.004,
                transform=to_panel @ Matrix.Translation((cx, cy, 0.0)))
+    # Brillos pintados (sesión 58, César: que se lea como cristal desde cualquier luz): dos franjas finas en diagonal de azul
+    # claro sobre cada celda, como el reflejo de una ventana; medio milímetro sobre el cristal y dentro de su hueco.
+    glint_dir = Vector((1.0, 1.0, 0.0)).normalized()
+    glint_off = Vector((-1.0, 1.0, 0.0)).normalized()
+    for i, (cx, cy) in enumerate(centers):
+        for k, (d, half, w) in enumerate(((0.05, 0.12, 0.024), (0.1, 0.085, 0.011))):
+            mid = Vector((cx, cy, 0.0206)) + glint_off * d
+            bm = box((half * 2, w, 0.001), (0.0, 0.0, 0.0))
+            rot = Matrix.Rotation(math.atan2(glint_dir.y, glint_dir.x), 4, "Z")
+            bmesh.ops.transform(bm, matrix=Matrix.Translation(mid) @ rot, verts=bm.verts)
+            finish("cell_glint_%d_%d" % (i, k), bm, CELL_GLINT, root, mat, 0.0, transform=to_panel)
+    # Trasera del panel (sesión 58, César): costillas de refuerzo en panal. Seis radios de la rótula a las esquinas, un aro
+    # hexagonal a media distancia y una placa de registro remachada entre dos radios (arriba, la que se ve desde el norte).
+    # Todo hundido 1 mm en la chapa de atrás (z = −0,05) para que no queden caras a ras.
+    rib_z0, rib_z1 = -0.074, -0.049
+    for k in range(6):
+        ang = math.radians(60 * k)
+        r0, r1 = 0.09, frame_r - 0.07
+        mid = ((r0 + r1) / 2 * math.cos(ang), (r0 + r1) / 2 * math.sin(ang), (rib_z0 + rib_z1) / 2)
+        bm = box((r1 - r0, 0.03, rib_z1 - rib_z0), (0.0, 0.0, 0.0))
+        bmesh.ops.transform(bm, matrix=Matrix.Translation(mid) @ Matrix.Rotation(ang, 4, "Z"), verts=bm.verts)
+        finish("back_rib_%d" % k, bm, METAL_DARK, root, mat, 0.006, transform=to_panel)
+    finish("back_ring", ring(6, 0.355, 0.385, rib_z0 + 0.002, rib_z1), METAL_DARK, root, mat, 0.005, transform=to_panel)
+    plate_c = (0.5 * math.cos(math.radians(90)), 0.5 * math.sin(math.radians(90)))
+    finish("back_plate", prism(6, 0.1, 0.1, -0.058, -0.049, x=plate_c[0], y=plate_c[1], angle=math.radians(30)), METAL_DEEP, root,
+           mat, 0.004, transform=to_panel)
+    for k in range(6):
+        a2 = math.radians(30 + 60 * k)
+        finish("back_plate_rivet_%d" % k, prism(6, 0.011, 0.011, -0.066, -0.056, x=plate_c[0] + 0.075 * math.cos(a2),
+                                                  y=plate_c[1] + 0.075 * math.sin(a2)), METAL_LIGHT, root, mat, 0.0, transform=to_panel)
+    # Hexágono ámbar pintado en el centro de la placa: la marca del Nexo (único acento de color, guía de arte §2).
+    finish("back_mark", prism(6, 0.035, 0.035, -0.0595, -0.057, x=plate_c[0], y=plate_c[1], angle=math.radians(30)), AMBER, root, mat,
+           0.0, transform=to_panel)
     # Soporte del panel: une la rótula con la placa de fondo.
     finish("panel_mount", box((0.16, 0.12, 0.07), (0.0, 0.0, -0.085)), METAL_DEEP, root, mat, 0.01, transform=to_panel)
 

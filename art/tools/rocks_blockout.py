@@ -33,6 +33,7 @@ CARVE = (1, 6)
 
 ROOT = "rocks"
 SINK = 0.12          # lo que se hunden las losas de abajo
+STACK_SINK = 0.03    # lo que se mete cada losa en la de debajo (sesión 58)
 SPACING = 5.0        # separación entre piezas en el .blend (solo para verlas)
 
 # (nombre, familia, semilla, medida): la medida es el alto aproximado (m) en medianas y peñascos, y el número de
@@ -165,23 +166,35 @@ def hull(points):
     return bm
 
 
-def slab(center, rx, ry, z0, z1, rng, sides=None, taper=0.9, lean=(0.0, 0.0)):
+def slab(center, rx, ry, z0, z1, rng, sides=None, taper=0.9, lean=(0.0, 0.0), flat=False, bevel=0.0):
     # Losa de roca: un polígono irregular abajo y otro más pequeño arriba, unidos por su casco. Cara de arriba casi plana
     # (un pelo inclinada), como las repisas de los acantilados.
+    # `flat` (sesión 58, César: las losas de encima parecían volar o se atravesaban): cara de arriba plana a z1 y del
+    # tamaño justo de `taper` (sin azar), y contorno de abajo dentro de rx, ry; así la losa siguiente, más pequeña que
+    # esa cara, se apoya entera en ella.
     sides = sides or rng.randint(7, 9)
     cx, cy = center
     start = rng.uniform(0, math.tau)
     points = []
-    tilt = (rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06))
+    tilt = (0.0, 0.0) if flat else (rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06))
     for i in range(sides):
         a = start + math.tau * i / sides + rng.uniform(-0.25, 0.25)
-        k = rng.uniform(0.78, 1.08)
+        k = rng.uniform(0.86, 1.0) if flat else rng.uniform(0.78, 1.08)
         x, y = math.cos(a) * rx * k, math.sin(a) * ry * k
         points.append((cx + x, cy + y, z0))
-        kt = taper * rng.uniform(0.85, 1.05)
-        top_z = z1 + x * tilt[0] + y * tilt[1] + rng.uniform(-0.03, 0.03) * (z1 - z0)
+        kt = taper if flat else taper * rng.uniform(0.85, 1.05)
+        top_z = z1 if flat else z1 + x * tilt[0] + y * tilt[1] + rng.uniform(-0.03, 0.03) * (z1 - z0)
         points.append((cx + x * kt + lean[0], cy + y * kt + lean[1], top_z))
-    return hull(points)
+    bm = hull(points)
+    if bevel > 0.0:
+        # Cantos redondeados (sesión 58, César: las esquinas se veían demasiado rectas; regla D-443).
+        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=2, affect="EDGES", profile=0.5, clamp_overlap=True)
+    return bm
+
+
+def slab_bevel(rx, ry, h):
+    # Bisel de una losa según su tamaño: un 15 % de su medida más pequeña, entre 3 y 12 cm.
+    return min(max(min(rx, ry, h) * 0.15, 0.03), 0.12)
 
 
 def pebble(center, radius, rng):
@@ -222,9 +235,12 @@ def north_point(bm, z_min):
 # --- Familias ---
 
 def stack(name, root, rock, palette, rng, height, half):
-    # Losas apiladas de abajo arriba, cada una más pequeña y un poco desplazada. Devuelve las losas (bmesh) para el musgo.
+    # Losas apiladas de abajo arriba, cada una más pequeña. Devuelve las losas (bmesh) para el musgo.
     # Pocas losas y anchas (la primera prueba salían torres, César aún no las había visto): 2 en las medianas, 2–3 en los
-    # peñascos; cada una apenas más pequeña que la de abajo.
+    # peñascos.
+    # Sesión 58 (César: muchas losas de arriba parecían volar o se metían en la de abajo, como en la veta de piedra): cada
+    # losa tiene la cara de arriba plana y la siguiente es más pequeña que esa cara (entra entera en ella), se apoya
+    # metida STACK_SINK y se corre como mucho la mitad de lo que le sobra hasta el borde.
     layers = 2 if height < 1.6 else 3
     z = -SINK
     rx, ry = half * rng.uniform(0.85, 1.0), half * rng.uniform(0.7, 0.9)
@@ -234,13 +250,17 @@ def stack(name, root, rock, palette, rng, height, half):
         h = (height + SINK) / layers * rng.uniform(0.85, 1.15)
         if i == layers - 1:
             h = height - z
-        bm = slab((off.x, off.y), rx, ry, z, z + h, rng, lean=(rng.uniform(-0.05, 0.05) * h, rng.uniform(-0.05, 0.05) * h))
+        taper = rng.uniform(0.86, 0.94)
+        bevel = slab_bevel(rx, ry, h)
+        bm = slab((off.x, off.y), rx, ry, z, z + h, rng, taper=taper, flat=True, bevel=bevel)
         made.append(bm.copy())
         finish("%s_layer_%d" % (name, i), bm, root, rock)
-        z += h * rng.uniform(0.92, 0.98)   # un poco solapadas: sin rendijas
-        rx *= rng.uniform(0.8, 0.92)
-        ry *= rng.uniform(0.8, 0.92)
-        off += Vector((rng.uniform(-0.1, 0.1), rng.uniform(-0.1, 0.1))) * half
+        top_rx, top_ry = rx * taper - bevel, ry * taper - bevel   # la parte plana de arriba (sin el bisel)
+        nrx, nry = top_rx * rng.uniform(0.9, 0.97), top_ry * rng.uniform(0.9, 0.97)
+        slack = min(top_rx - nrx, top_ry - nry) * 0.5
+        off += Vector((rng.uniform(-slack, slack), rng.uniform(-slack, slack)))
+        z += h - STACK_SINK
+        rx, ry = nrx, nry
     return made
 
 
@@ -297,7 +317,8 @@ def split(name, root, palette, rock, rng, height):
         made = []
         for i in range(2):
             h = (height + SINK) / 2 if i == 0 else height - z
-            bm = slab((0.0, 0.0), rx, ry, z, z + h, layer_rng)
+            bevel = slab_bevel(rx, ry, h)
+            bm = slab((0.0, 0.0), rx, ry, z, z + h, layer_rng, flat=True, bevel=bevel)   # sesión 58: apoyadas y redondeadas
             for v in bm.verts:
                 if v.co.x * sx < gap:
                     v.co.x = gap * sx
@@ -306,9 +327,9 @@ def split(name, root, palette, rock, rng, height):
                 bmesh.ops.rotate(bm, verts=bm.verts, cent=pivot, matrix=Matrix.Rotation(-lean, 3, "Y"))
             made.append(bm.copy())
             finish("%s_%s_layer_%d" % (name, side, i), bm, root, rock)
-            z += h * 0.95
-            rx *= 0.88
-            ry *= 0.88
+            z += h - STACK_SINK
+            rx = (rx * 0.9 - bevel) * 0.95   # más pequeña que la parte plana de arriba de la de debajo (taper 0,9)
+            ry = (ry * 0.9 - bevel) * 0.95
         free_layers(made)
     add_skirt(name, root, palette, rng, half, 7)
     # Guijarros caídos dentro de la grieta.

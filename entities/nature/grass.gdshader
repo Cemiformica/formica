@@ -83,6 +83,7 @@ varying float v_gust;
 varying float v_glow; // se escribe en fragment() para leerla en light()
 
 #include "res://entities/nature/toy_noise.gdshaderinc"
+#include "res://entities/nature/blower_air.gdshaderinc"
 
 // Mismas coordenadas giradas 30° que `terrain.gdshader`.
 vec2 ground_p(vec3 pos) {
@@ -171,6 +172,9 @@ void vertex() {
 			* (1.0 - smoothstep(1.0, 2.0, height_gap));
 	vec3 away_dir = dist > 0.001 ? away / dist : wind_dir;
 	offset += away_dir * push * push_strength;
+
+	// 3) El chorro de la sopladora la aparta y la hace temblar (sesión 58, `blower_air.gdshaderinc`).
+	offset += blower_push(root, INSTANCE_CUSTOM.r * TAU);
 
 	// Aplicar: la punta se aparta y baja un poco para que la brizna no se estire.
 	offset *= bend * blade_scale * shrink;

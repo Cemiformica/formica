@@ -194,6 +194,12 @@ func set_working(working: bool) -> void:
 	_working = working
 
 
+## Fuerza del chorro de la sopladora (0 apagado, 1 a tope), la del cono de aire. La lee el jugador para que el chorro
+## mueva el césped y las plantas (sesión 58, D-507).
+func air_amount() -> float:
+	return _air if _air_cone != null and _air_cone.visible else 0.0
+
+
 ## Golpecito del plano al colocar o desmontar algo (lo llama el jugador).
 func plan_tap() -> void:
 	if plan_mode != PlanMode.NONE:

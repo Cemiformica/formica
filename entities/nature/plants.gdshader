@@ -86,6 +86,7 @@ varying float v_height;
 varying float v_glow;
 
 #include "res://entities/nature/toy_noise.gdshaderinc"
+#include "res://entities/nature/blower_air.gdshaderinc"
 
 // Copias de `grass.gdshader` (que las copia de `terrain.gdshader`): mismas coordenadas y mismos ruidos.
 vec2 ground_p(vec3 pos) {
@@ -160,6 +161,9 @@ void vertex() {
 	vec3 away_dir = dist > 0.001 ? away / dist : wind_dir;
 	float push_bend = clamp(height / max(push_height, 0.01), 0.0, 1.0);
 	offset += away_dir * push * push_strength * push_bend * mix(1.0, 0.45, stiffness);
+
+	// 3) El chorro de la sopladora (sesión 58, `blower_air.gdshaderinc`): igual que el empuje, menos en lo rígido.
+	offset += blower_push(root, phase) * push_bend * mix(1.0, 0.45, stiffness);
 
 	// Aplicar: lo de arriba se aparta y baja un poco para que la planta no se estire.
 	VERTEX.xz += offset.xz;

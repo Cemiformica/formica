@@ -84,21 +84,28 @@ def swatch_uv(row: int, col: int) -> Vector:
 
 
 def get_material():
-    mat = bpy.data.materials.get("palette")
-    if mat is not None:
-        return mat
+    # Paleta con su mapa de superficie (brillo por familia de color, D-105): así en Blender los metales se ven como en
+    # Godot (sesión 58). Se rehacen siempre los nodos.
+    mat = bpy.data.materials.get("palette") or bpy.data.materials.new("palette")
     img = bpy.data.images.load(TEXTURE, check_existing=True)
-    mat = bpy.data.materials.new("palette")
+    surface = bpy.data.images.load("//../../assets/textures/palette_surface.png", check_existing=True)
+    surface.colorspace_settings.name = "Non-Color"
     mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial"); out.location = (300, 0)
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled"); bsdf.location = (0, 0)
-    tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-350, 0)
+    tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-450, 150)
     tex.image = img
     tex.interpolation = "Closest"
-    bsdf.inputs["Roughness"].default_value = 0.5
+    stex = nt.nodes.new("ShaderNodeTexImage"); stex.location = (-450, -150)
+    stex.image = surface
+    stex.interpolation = "Closest"
+    sep = nt.nodes.new("ShaderNodeSeparateColor"); sep.location = (-200, -150)
     nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(stex.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Red"], bsdf.inputs["Metallic"])
+    nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     return mat
 
@@ -107,8 +114,12 @@ def finish(name: str, bm: bmesh.types.BMesh, color, parent, material, bevel: flo
            color3=None):
     # `color2`: color de las caras con material_index 1 (el interior de las piezas huecas); `color3`, de las de índice 2
     # (el tejado de fuera).
+    # Sesión 58 (regla D-443, César: muy geométrico): bisel redondeado de 2 segmentos (los < 9 mm, de 1), y solo en las
+    # aristas que doblan: las diagonales de las caras trianguladas (planas) no se tocan.
     if bevel > 0.0:
-        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=segments, affect="EDGES",
+        segments = 1 if bevel < 0.009 else max(segments, 2)
+        edges = [e for e in bm.edges if not e.is_manifold or e.calc_face_angle(0.0) > 0.05]
+        bmesh.ops.bevel(bm, geom=edges, offset=bevel, segments=segments, affect="EDGES",
                         profile=0.5, clamp_overlap=True)
     uv = bm.loops.layers.uv.new("UVMap")
     for f in bm.faces:
@@ -417,6 +428,13 @@ def inner_of(shape):
     return profile((w - WALL, hw - WALL * 0.5, wr - WALL * 0.6, ht - WALL), z0=WALL)
 
 
+def inner_shrunk(shape, d: float = 0.003):
+    # Como inner_of, unos milímetros más adentro: para que una pieza que abraza la cabeza no comparta con ella sus caras
+    # de dentro (sesión 58, parpadeos).
+    w, hw, wr, ht = shape
+    return profile((w - WALL - d, hw - WALL * 0.5 - d, wr - WALL * 0.6 - d, ht - WALL - d), z0=WALL + d)
+
+
 
 
 def trough_profile(shape, t: float, grow: float = 0.0, z0: float = 0.0):
@@ -471,47 +489,53 @@ def build() -> None:
     bx0, bx1 = hx1, PORT_FACE - 0.07
 
     # --- Zócalo: franja gris oscura al pie, de punta a punta ---
-    finish("plinth", solid_x(-PORT_FACE, PORT_FACE, profile((w + 0.015, 0.06, w + 0.015, 0.07))), METAL_DEEP, root, mat, 0.008)
+    # 3 mm dentro de cada punta: su cara no coincide con el frente de la cabeza (sesión 58).
+    finish("plinth", solid_x(-PORT_FACE + 0.003, PORT_FACE - 0.003, profile((w + 0.015, 0.066, w + 0.015, 0.076))), METAL_DEEP,
+           root, mat, 0.006)   # 6 mm más alto y bisel pequeño: su canto queda tras las bandas (sesión 58, César)
 
     # --- Artesa abierta: paredes rectas grises, por dentro oscura, con el borde grueso arriba ---
-    finish("trough", trough_x(bx0, bx1, trough_profile(TROUGH, WALL)), WALL_COLOR, root, mat, color2=METAL_BLACK,
+    # Fondos escalonados unos milímetros sobre el del zócalo (sesión 58: desde abajo parpadeaban todos a z = 0).
+    finish("trough", trough_x(bx0, bx1, trough_profile(TROUGH, WALL, z0=0.002)), WALL_COLOR, root, mat, 0.012, color2=METAL_BLACK,
            color3=ROOF_COLOR)
     for side, sy in (("north", 1.0), ("south", -1.0)):
         # Franja naranja apoyada sobre el zócalo, cerrando abajo las bandas (v11, César).
         finish("side_stripe_" + side, box((bx1 - bx0, 0.014, 0.05), ((bx0 + bx1) / 2, sy * (w + 0.007), PLINTH_TOP + 0.025)),
-               ACCENT, root, mat)
+               ACCENT, root, mat, 0.006)
     # Bandas naranjas en «U» que abrazan la artesa, con tornillos.
     for k, (x0, x1) in enumerate(BANDS):
-        finish("band_%d" % k, trough_x(x0, x1, trough_profile(TROUGH, WALL + 0.015, 0.015, PLINTH_TOP)), ACCENT,
-               root, mat, color2=METAL_BLACK)
+        # Grosor 0,013 por dentro (no 0,015): su cara de dentro queda 2 mm por detrás de la de la artesa (sesión 58).
+        finish("band_%d" % k, trough_x(x0, x1, trough_profile(TROUGH, WALL + 0.013, 0.015, PLINTH_TOP)), ACCENT,
+               root, mat, 0.01, color2=METAL_BLACK)
         for sy in (1.0, -1.0):
             for z in (0.22, 0.52):
                 finish("band_rivet_%d_%d_%d" % (k, sy > 0, z > 0.3), hex_rivet(((x0 + x1) / 2, sy * (w + 0.015), z), (0, sy, 0)),
                        METAL_DEEP, root, mat)
 
     # --- Cabeza (entrada): cerrada, con tejado de tres caras, más alta que la artesa; frente con la boca ---
-    finish("head", shell_x(hx0 + 0.04, hx1, profile(HEAD), inner_of(HEAD)), HEAD_WALL, root, mat, color2=METAL_BLACK,
+    finish("head", shell_x(hx0 + 0.04, hx1, profile(HEAD, z0=0.002), inner_of(HEAD)), HEAD_WALL, root, mat, 0.02, color2=METAL_BLACK,
            color3=ROOF_COLOR)
-    front = finish("head_front", solid_x(hx0, hx0 + 0.04, profile(HEAD)), HEAD_WALL, root, mat, color3=ROOF_COLOR)
+    front = finish("head_front", solid_x(hx0, hx0 + 0.04, profile(HEAD, z0=0.002)), HEAD_WALL, root, mat, 0.015, color3=ROOF_COLOR)
     cut_mesh(front, tube_x(hx0 - 0.05, hx0 + 0.1, MOUTH_R, MOUTH_R, z=MOUTH_Z), METAL_BLACK)
     # Tapa trasera de la cabeza (por la artesa abierta se veía su hueco) y banda del cuello solo alrededor de la cabeza.
-    finish("head_back", solid_x(hx1 - 0.04, hx1, profile(HEAD, -0.005)), HEAD_WALL, root, mat, color3=ROOF_COLOR)
+    finish("head_back", solid_x(hx1 - 0.04, hx1 - 0.003, profile(HEAD, -0.005, 0.004)), HEAD_WALL, root, mat, color3=ROOF_COLOR)
     # La banda sobresale 1 cm por detrás de la cabeza para que su cara no coincida con la de la cabeza (solape, César).
-    finish("neck_band", shell_x(hx1 - 0.05, hx1 + 0.01, profile(HEAD, 0.012), inner_of(HEAD)), ACCENT, root, mat, color2=METAL_BLACK)
+    finish("neck_band", shell_x(hx1 - 0.05, hx1 + 0.01, profile(HEAD, 0.012, 0.006), inner_shrunk(HEAD)), ACCENT, root, mat, 0.01,
+           color2=METAL_BLACK)
 
     # Antenas acodadas (escapo, codo y artejos) con la maza de la punta como luz de estado, en lo alto de la cabeza.
     for side, sy in (("north", 1.0), ("south", -1.0)):
         base = Vector((HEAD_MID, sy * 0.17, HEAD[3] - 0.01))
         elbow = Vector((HEAD_MID - 0.07, sy * 0.22, HEAD[3] + 0.22))
         pivot = empty("antenna_pivot_" + side, base, root, "ARROWS", 0.05)
-        finish("antenna_socket_" + side, prism(6, 0.035, 0.03, base.z - 0.03, base.z + 0.02, x=base.x, y=base.y), METAL_DEEP, root, mat)
-        parts = [finish("antenna_scape_" + side, strut(base, elbow, 0.026), METAL_DARK, root, mat),
-                 finish("antenna_elbow_" + side, bead(elbow, 0.024, 0), ACCENT, root, mat)]
+        finish("antenna_socket_" + side, prism(12, 0.035, 0.03, base.z - 0.025, base.z + 0.02, x=base.x, y=base.y), METAL_DEEP,
+               root, mat, 0.006)
+        parts = [finish("antenna_scape_" + side, strut(base, elbow, 0.026, 8), METAL_DARK, root, mat),
+                 finish("antenna_elbow_" + side, bead(elbow, 0.024, 1), ACCENT, root, mat)]
         prev = elbow
         for k in range(3):
             nxt = elbow + Vector((-0.04 * (k + 1), sy * 0.06 * (k + 1), 0.035 * (k + 1)))
-            parts.append(finish("antenna_seg_%s_%d" % (side, k), strut(prev, nxt, 0.02), METAL_DARK, root, mat))
-            parts.append(finish("antenna_bead_%s_%d" % (side, k), bead(nxt, 0.016, 0), METAL_DEEP, root, mat))
+            parts.append(finish("antenna_seg_%s_%d" % (side, k), strut(prev, nxt, 0.02, 8), METAL_DARK, root, mat))
+            parts.append(finish("antenna_bead_%s_%d" % (side, k), bead(nxt, 0.016, 1), METAL_DEEP, root, mat))
             prev = nxt
         tip = prev + Vector((-0.015, sy * 0.03, 0.02))
         parts.append(finish("status_light_" + side, bead(tip, 0.034, 1, (1.0, 1.0, 1.3)), GLASS, root, mat))
@@ -525,29 +549,29 @@ def build() -> None:
     for side, sy in (("north", 1.0), ("south", -1.0)):
         pos = Vector(((rx0 + rx1) / 2, sy * ROLLER_Y, ROLLER_Z))
         pivot = empty("roller_pivot_" + side, pos, root, "ARROWS", 0.1)
-        parts = [finish("roller_shaft_" + side, tube_x(rx0, rx1, 0.05, 0.05, sides=6, z=ROLLER_Z), METAL_LIGHT, root, mat)]
+        parts = [finish("roller_shaft_" + side, tube_x(rx0, rx1, 0.05, 0.05, sides=12, z=ROLLER_Z), METAL_LIGHT, root, mat)]
         parts[0].location.y = sy * ROLLER_Y
         # Los discos de un rodillo quedan entre los del otro (se entrelazan).
         for k, x in enumerate(disc_x):
             dx = (rx1 - rx0) / 20 * (1 if sy > 0 else -1)
             parts.append(finish("roller_disc_%s_%d" % (side, k), cutter_disc(x + dx, sy * ROLLER_Y, ROLLER_R, 6, 0.05, k * 0.6),
-                                IRON, root, mat))
+                                IRON, root, mat, 0.006))
         hang(parts, pivot)
         for k, x in enumerate((rx0 - 0.01, rx1 + 0.01)):
             finish("roller_bearing_%s_%d" % (side, k), box((0.05, 0.1, ROLLER_Z - WALL), (x, sy * ROLLER_Y, WALL + (ROLLER_Z - WALL) / 2)),
-                   METAL_DARK, root, mat, 0.006)
+                   METAL_DARK, root, mat, 0.01)
 
     # Donde muerden los rodillos: de aquí saltan los trocitos de lo que entra (Godot).
     empty("crush_origin", ((rx0 + rx1) / 2, 0.0, ROLLER_Z + ROLLER_R), root, "CUBE", 0.05)
 
     # --- Salida: marco naranja y tapa gris pegada al puerto, con la boca y el peine de dientes finos ---
     finish("exit_frame", trough_x(PORT_FACE - 0.07, PORT_FACE, trough_profile(TROUGH, WALL + 0.015, 0.015, PLINTH_TOP)),
-           ACCENT, root, mat, color2=METAL_BLACK)
+           ACCENT, root, mat, 0.01, color2=METAL_BLACK)
     tw = TROUGH
     plate = finish("exit_plate", solid_x(PORT_FACE - 0.05, PORT_FACE - 0.01,
                                          [(-tw[0] + WALL, WALL), (tw[0] - WALL, WALL), (tw[0] - WALL, tw[1]), (tw[2] - WALL, tw[3] - 0.01),
                                           (-tw[2] + WALL, tw[3] - 0.01), (-tw[0] + WALL, tw[1])]),
-                   METAL_DARK, root, mat)
+                   METAL_DARK, root, mat, 0.006)
     cut_mesh(plate, tube_x(PORT_FACE - 0.1, PORT_FACE + 0.05, MOUTH_R, MOUTH_R, z=MOUTH_Z), METAL_BLACK)
     for k in range(7):
         y = -0.12 + 0.04 * k
@@ -559,12 +583,14 @@ def build() -> None:
     gx, gz = 0.12, 0.38
     for side, sy in (("north", 1.0), ("south", -1.0)):
         gy = sy * (w + 0.02)
-        finish("motor_box_" + side, box((0.2, 0.04, 0.2), (gx + 0.03, gy - sy * 0.01, gz)), METAL_DARK, root, mat, 0.01)
+        finish("motor_box_" + side, box((0.2, 0.04, 0.2), (gx + 0.03, gy - sy * 0.01, gz)), METAL_DARK, root, mat, 0.012)
         gp = empty("gear_pivot_" + side, (gx, gy + sy * 0.02, gz), root, "ARROWS", 0.08)
         g = finish("gear_" + side, along(gear(0.085, 10, 0.025), "y", (gx, gy + sy * 0.02, gz)), COPPER, root, mat)
-        hub = finish("gear_hub_" + side, along(prism(6, 0.025, 0.025, -0.02, 0.02), "y", (gx, gy + sy * 0.04, gz)), METAL_DEEP, root, mat)
+        hub = finish("gear_hub_" + side, along(prism(12, 0.025, 0.025, -0.02, 0.02), "y", (gx, gy + sy * 0.04, gz)), METAL_DEEP,
+                     root, mat, 0.006)
         hang([g, hub], gp)
-        finish("pinion_" + side, along(gear(0.035, 6, 0.022, 0.018), "y", (gx + 0.11, gy + sy * 0.02, gz + 0.06)), COPPER_DARK, root, mat)
+        finish("pinion_" + side, along(gear(0.035, 6, 0.022, 0.018), "y", (gx + 0.11, gy + sy * 0.02, gz + 0.06)), COPPER_DARK, root,
+               mat)
 
     tris = 0
     for child in root.children_recursive:

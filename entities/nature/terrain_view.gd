@@ -99,9 +99,9 @@ const GRASS_PATH_REMOVE_TO: float = 0.42
 const GRASS_ROCK_FADE: float = 0.04
 const GRASS_WALL_FROM: float = 0.15
 ## Objetos del plano bajo los que no crece: todos menos las arboledas y los árboles sueltos.
-## La veta de piedra («S») aún no tiene modelo (C5.7): mientras, ahí crece césped (sesión 37, César: una cuesta verde
-## sin matas junto al sendero). Al hacer la veta, quitar la «S» de aquí.
-const GRASS_FREE_FEATURES: String = "TtS"
+## La veta de piedra («S») estuvo aquí mientras no tenía modelo (sesión 37); desde la sesión 58 (C5.7) tiene modelo
+## y su sitio en la explanada alta, así que bajo ella ya no crece.
+const GRASS_FREE_FEATURES: String = "Tt"
 var _grass: GrassField = null
 var _grid_count: Vector2i = Vector2i.ZERO
 var _grid_step: float = 0.5

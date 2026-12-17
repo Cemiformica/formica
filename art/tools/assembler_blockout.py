@@ -88,21 +88,28 @@ def swatch_uv(row: int, col: int) -> Vector:
 
 
 def get_material():
-    mat = bpy.data.materials.get("palette")
-    if mat is not None:
-        return mat
+    # Paleta con su mapa de superficie (brillo por familia de color, D-105): así en Blender los metales se ven como en
+    # Godot (sesión 58). Se rehacen siempre los nodos.
+    mat = bpy.data.materials.get("palette") or bpy.data.materials.new("palette")
     img = bpy.data.images.load(TEXTURE, check_existing=True)
-    mat = bpy.data.materials.new("palette")
+    surface = bpy.data.images.load("//../../assets/textures/palette_surface.png", check_existing=True)
+    surface.colorspace_settings.name = "Non-Color"
     mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial"); out.location = (300, 0)
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled"); bsdf.location = (0, 0)
-    tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-350, 0)
+    tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-450, 150)
     tex.image = img
     tex.interpolation = "Closest"
-    bsdf.inputs["Roughness"].default_value = 0.5
+    stex = nt.nodes.new("ShaderNodeTexImage"); stex.location = (-450, -150)
+    stex.image = surface
+    stex.interpolation = "Closest"
+    sep = nt.nodes.new("ShaderNodeSeparateColor"); sep.location = (-200, -150)
     nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(stex.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Red"], bsdf.inputs["Metallic"])
+    nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     return mat
 
@@ -110,8 +117,12 @@ def get_material():
 def finish(name: str, bm: bmesh.types.BMesh, color, parent, material, bevel: float = 0.0, segments: int = 1, color2=None,
            color3=None):
     # `color2`: caras con material_index 1; `color3`: con índice 2 (la cubierta y lo alto).
+    # Sesión 58 (regla D-443, César: muy geométrico): bisel redondeado de 2 segmentos (los < 9 mm, de 1), y solo en las
+    # aristas que doblan: las diagonales de las caras trianguladas (planas) no se tocan.
     if bevel > 0.0:
-        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=segments, affect="EDGES",
+        segments = 1 if bevel < 0.009 else max(segments, 2)
+        edges = [e for e in bm.edges if not e.is_manifold or e.calc_face_angle(0.0) > 0.05]
+        bmesh.ops.bevel(bm, geom=edges, offset=bevel, segments=segments, affect="EDGES",
                         profile=0.5, clamp_overlap=True)
     uv = bm.loops.layers.uv.new("UVMap")
     for f in bm.faces:
@@ -324,11 +335,13 @@ def solid_y(y0: float, y1: float, prof, roof=()) -> bmesh.types.BMesh:
     return bm
 
 
-def body_profile(grow: float = 0.0, z0: float = 0.0):
+def body_profile(grow: float = 0.0, z0: float = 0.0, east_in: float = 0.0):
     # Corte del cuerpo en (x, z): pared este con la cubierta biselada y, al oeste, el reborde alto de las entradas.
     # Lados: 0 suelo, 1 pared este, 2 bisel, 3 cubierta, 4 subida del reborde, 5 lo alto, 6 bisel, 7 pared oeste.
+    # `east_in`: mete la pared este unos milímetros para que no coincida con la cara este de la cabeza (sesión 58).
     g = grow
-    return [(-W - g, z0), (W + g, z0), (W + g, DECK - BEVEL), (W - BEVEL, DECK + g), (RIM_IN, DECK + g),
+    e = W + g - east_in
+    return [(-W - g, z0), (e, z0), (e, DECK - BEVEL), (W - BEVEL, DECK + g), (RIM_IN, DECK + g),
             (RIM_TOP_IN, RIM_TOP + g), (-W + 0.06, RIM_TOP + g), (-W - g, RIM_WALL + g)]
 
 
@@ -409,9 +422,10 @@ def place_reference_ports() -> None:
 def tray(prefix: str, x: float, y: float, root, mat) -> None:
     # Bandeja hexagonal sobre la cubierta: pie gris, fondo oscuro y borde de cobre.
     r = TRAY_R
-    finish(prefix + "_foot", prism(6, r + 0.015, r, DECK - 0.01, DECK + 0.04, x, y), METAL_DARK, root, mat)
-    finish(prefix + "_floor", prism(6, r - 0.03, r - 0.03, DECK + 0.04, DECK + 0.05, x, y), METAL, root, mat)
-    finish(prefix + "_rim", ring(6, r - 0.03, r, DECK + 0.04, DECK + 0.085, x, y), COPPER, root, mat)
+    finish(prefix + "_foot", prism(6, r + 0.015, r, DECK - 0.01, DECK + 0.04, x, y), METAL_DARK, root, mat, 0.008)
+    # Fondo 2 mm más estrecho y más alto que el borde de cobre: no comparten caras (sesión 58).
+    finish(prefix + "_floor", prism(6, r - 0.032, r - 0.032, DECK + 0.042, DECK + 0.05, x, y), METAL, root, mat)
+    finish(prefix + "_rim", ring(6, r - 0.03, r, DECK + 0.04, DECK + 0.085, x, y), COPPER, root, mat, 0.006)
 
 
 def slope_plate(size, x_low: float, x_high: float, y: float, sign: float, offset: float, up: float = 0.0) -> bmesh.types.BMesh:
@@ -462,7 +476,7 @@ def head_socket(root, mat, hatch_y: float) -> None:
     # (`hatch_y`), con visera arriba.
     zc = (DECK + RIM_TOP - HEAD_CHAMFER) / 2 + 0.01
     finish("hatch_output_frame", box((0.012, 0.28, 0.18), (HEAD_IN - 0.006, hatch_y, zc)), COPPER, root, mat)
-    finish("hatch_output_hole", box((0.012, 0.2, 0.11), (HEAD_IN - 0.009, hatch_y, zc)), METAL_BLACK, root, mat)
+    finish("hatch_output_hole", box((0.01, 0.2, 0.11), (HEAD_IN - 0.009, hatch_y, zc)), METAL_BLACK, root, mat)
     finish("hatch_output_visor", box((0.045, 0.3, 0.022), (HEAD_IN - 0.022, hatch_y, zc + 0.1)), METAL_DARK, root, mat)
     c = head_center()
     cable_socket.add_socket(finish, root, mat, (c.x, 0.0, RIM_TOP), (0.0, 0.0, 1.0))
@@ -474,33 +488,39 @@ def build() -> None:
     root = empty(ROOT, (0, 0, 0), None, "PLAIN_AXES", 0.3)
 
     # --- Zócalo y cuerpo: paredes grises, cubierta oscura y reborde alto al oeste que encaja los puertos ---
-    finish("plinth", box((2 * W + 0.02, 2 * L + 0.03, PLINTH_TOP), (0, 0, PLINTH_TOP / 2)), METAL_DEEP, root, mat, 0.008)
-    body = finish("body", solid_y(-L, L, body_profile(), BODY_ROOF), METAL, root, mat, color3=METAL_DEEP)
+    # Sesión 58: zócalo 6 mm más alto que el pie de las bandas, con bisel pequeño (su canto queda tras ellas); el fondo del
+    # cuerpo 2 mm sobre el del zócalo y su pared este 3 mm dentro de la cara este de la cabeza (parpadeos).
+    finish("plinth", box((2 * W + 0.02, 2 * L + 0.03, PLINTH_TOP + 0.006), (0, 0, (PLINTH_TOP + 0.006) / 2)), METAL_DEEP, root, mat,
+           0.006)
+    body = finish("body", solid_y(-L, L, body_profile(z0=0.002, east_in=0.003), BODY_ROOF), METAL, root, mat, 0.015,
+                  color3=METAL_DEEP)
     for y in (IN_Y["north"], IN_Y["south"]):
         cut_mesh(body, mouth(-W - 0.05, -W + 0.16, y), METAL_BLACK)
     # Boca de la entrada central (E3): tapa oscura a ras de la pared; con E2 no se ve y la pared queda lisa.
-    finish("input_mid_mouth", mouth(-W, -W + 0.006, IN_Y["mid"]), METAL_BLACK, root, mat)
+    finish("input_mid_mouth", mouth(-W - 0.002, -W + 0.006, IN_Y["mid"]), METAL_BLACK, root, mat)   # 2 mm fuera: no coincide con la pared
 
     # --- Cabeza al este: encaja el puerto de salida; en lo alto, la toma de cable entre las dos antenas ---
-    head = finish("head", solid_y(-HEAD_HALF, HEAD_HALF, head_profile(), (2, 3, 4)), METAL_DARK, root, mat, color3=METAL_DEEP)
+    head = finish("head", solid_y(-HEAD_HALF, HEAD_HALF, head_profile(), (2, 3, 4)), METAL_DARK, root, mat, 0.015, color3=METAL_DEEP)
     cut_mesh(head, mouth(W - 0.16, W + 0.05, 0.0), METAL_BLACK)
-    cut_mesh(body, mouth(W - 0.16, W + 0.05, 0.0), METAL_BLACK)
+    # En el cuerpo, la boca 3 mm más ancha y honda que la de la cabeza: sus paredes no coinciden (sesión 58).
+    cut_mesh(body, mouth(W - 0.163, W + 0.05, 0.0, -0.003), METAL_BLACK)
     for sy in (1.0, -1.0):
         finish("head_band_%d" % (sy > 0), solid_y(sy * HEAD_HALF - BAND_HALF, sy * HEAD_HALF + BAND_HALF, head_profile(0.012)),
-               ACCENT, root, mat)
+               ACCENT, root, mat, 0.012)
     head_socket(root, mat, 0.0)
     head_mid = head_center()
     for side, sy in (("north", 1.0), ("south", -1.0)):
         base = Vector((head_mid.x, sy * 0.27, RIM_TOP - 0.005))
         elbow_a = base + Vector((-0.05, sy * 0.06, 0.2))
         pivot = empty("antenna_pivot_" + side, base, root, "ARROWS", 0.05)
-        finish("antenna_socket_" + side, prism(6, 0.03, 0.026, base.z - 0.02, base.z + 0.02, base.x, base.y), METAL_DEEP, root, mat)
-        parts = [finish("antenna_scape_" + side, strut(base, elbow_a, 0.022), METAL_DARK, root, mat),
-                 finish("antenna_elbow_" + side, bead(elbow_a, 0.02, 0), ACCENT, root, mat)]
+        finish("antenna_socket_" + side, prism(12, 0.03, 0.026, base.z - 0.02, base.z + 0.02, base.x, base.y), METAL_DEEP, root, mat,
+               0.006)
+        parts = [finish("antenna_scape_" + side, strut(base, elbow_a, 0.022, 8), METAL_DARK, root, mat),
+                 finish("antenna_elbow_" + side, bead(elbow_a, 0.02, 1), ACCENT, root, mat)]
         prev = elbow_a
         for k in range(2):
             nxt = elbow_a + Vector((-0.035 * (k + 1), sy * 0.05 * (k + 1), 0.03 * (k + 1)))
-            parts.append(finish("antenna_seg_%s_%d" % (side, k), strut(prev, nxt, 0.017), METAL_DARK, root, mat))
+            parts.append(finish("antenna_seg_%s_%d" % (side, k), strut(prev, nxt, 0.017, 8), METAL_DARK, root, mat))
             prev = nxt
         parts.append(finish("status_light_" + side, bead(prev + Vector((-0.01, sy * 0.025, 0.015)), 0.03, 1, (1.0, 1.0, 1.3)),
                             GLASS, root, mat))
@@ -508,11 +528,12 @@ def build() -> None:
 
     # Franja naranja abajo en las caras norte y sur, y dos bandas naranjas que abrazan el cuerpo entre las entradas.
     for sy in (1.0, -1.0):
-        finish("end_stripe_%d" % (sy > 0), box((2 * W, 0.014, 0.05), (0, sy * (L + 0.007), PLINTH_TOP + 0.025)), ACCENT, root, mat)
+        finish("end_stripe_%d" % (sy > 0), box((2 * W, 0.014, 0.05), (0, sy * (L + 0.007), PLINTH_TOP + 0.025)), ACCENT, root, mat,
+               0.006)
     # Centradas donde acaba la cabeza (±HEAD_HALF) y con su mismo ancho: la banda del cuerpo y la de la cabeza se leen
     # como una sola pieza que sube (César).
     for k, by in enumerate((HEAD_HALF, -HEAD_HALF)):
-        finish("band_%d" % k, solid_y(by - BAND_HALF, by + BAND_HALF, body_profile(0.012, PLINTH_TOP)), ACCENT, root, mat)
+        finish("band_%d" % k, solid_y(by - BAND_HALF, by + BAND_HALF, body_profile(0.012, PLINTH_TOP)), ACCENT, root, mat, 0.012)
         finish("band_rivet_%d" % k, hex_rivet((W + 0.012, by, 0.25), (1, 0, 0)), METAL_DEEP, root, mat)
 
     # --- Bandejas: tres de entrada (la central solo en E3) y una de salida, cada una con su trampilla ---
@@ -530,21 +551,22 @@ def build() -> None:
     for sy in (1.0, -1.0):
         finish("vise_jaw_%d" % (sy > 0), box((0.16, 0.035, 0.09), (VISE.x, sy * 0.08, DECK + 0.095)), IRON, root, mat, 0.006)
         finish("vise_jaw_edge_%d" % (sy > 0), box((0.16, 0.01, 0.012), (VISE.x, sy * 0.06, DECK + 0.136)), IRON_EDGE, root, mat)
-    finish("vise_screw", strut((VISE.x, -0.1, DECK + 0.08), (VISE.x, -0.2, DECK + 0.08), 0.022), METAL_LIGHT, root, mat)
-    finish("vise_handle", strut((VISE.x - 0.07, -0.2, DECK + 0.08), (VISE.x + 0.07, -0.2, DECK + 0.08), 0.016), IRON, root, mat)
+    finish("vise_screw", strut((VISE.x, -0.1, DECK + 0.08), (VISE.x, -0.2, DECK + 0.08), 0.022, 10), METAL_LIGHT, root, mat)
+    finish("vise_handle", strut((VISE.x - 0.07, -0.2, DECK + 0.08), (VISE.x + 0.07, -0.2, DECK + 0.08), 0.016, 8), IRON, root, mat)
     empty("vise_origin", (VISE.x, VISE.y, DECK + 0.13), root, "CUBE", 0.04)
 
     # --- Dos brazos de hormiga: base que gira, hombro, codo y muñeca con portaherramientas y mandíbulas ---
     for side, sy in (("north", 1.0), ("south", -1.0)):
         base = Vector((0.04, sy * ARM_Y, DECK))
-        finish("arm_ring_" + side, ring(6, 0.1, 0.15, DECK - 0.005, DECK + 0.035, base.x, base.y), ACCENT, root, mat)
+        finish("arm_ring_" + side, ring(6, 0.1, 0.15, DECK - 0.005, DECK + 0.035, base.x, base.y), ACCENT, root, mat, 0.008)
         yaw = empty("arm_pivot_" + side, base, root, "ARROWS", 0.12)
         shoulder_pos = base + Vector((0.0, 0.0, 0.24))
-        turret = [finish("arm_turret_" + side, prism(6, 0.12, 0.1, DECK + 0.03, DECK + 0.11, base.x, base.y), METAL_DARK, root, mat),
-                  finish("arm_column_" + side, prism(6, 0.07, 0.06, DECK + 0.11, shoulder_pos.z, base.x, base.y), METAL_DEEP, root, mat)]
+        turret = [finish("arm_turret_" + side, prism(6, 0.12, 0.1, DECK + 0.03, DECK + 0.11, base.x, base.y), METAL_DARK, root, mat,
+                         0.012),
+                  finish("arm_column_" + side, prism(12, 0.07, 0.06, DECK + 0.11, shoulder_pos.z, base.x, base.y), METAL_DEEP, root, mat)]
         for sx in (1.0, -1.0):
             turret.append(finish("arm_cheek_%s_%d" % (side, sx > 0),
-                                 box((0.025, 0.11, 0.13), (base.x + sx * 0.085, base.y, shoulder_pos.z)), METAL_DARK, root, mat))
+                                 box((0.025, 0.11, 0.13), (base.x + sx * 0.085, base.y, shoulder_pos.z)), METAL_DARK, root, mat, 0.008))
         hang(turret, yaw)
 
         # Pose de reposo: el brazo mira al tornillo y la muñeca queda encima de él.
@@ -552,28 +574,29 @@ def build() -> None:
         wrist_pos = Vector((VISE.x + 0.02, sy * 0.16, DECK + 0.36))
         femur_mid = shoulder_pos.lerp(elbow_pos, 0.45)
         shoulder = empty("arm_shoulder_" + side, shoulder_pos, yaw, "ARROWS", 0.08)
-        hang([finish("arm_shoulder_joint_" + side, along(prism(6, 0.055, 0.055, -0.075, 0.075), "x", shoulder_pos), COPPER, root, mat),
+        hang([finish("arm_shoulder_joint_" + side, along(prism(12, 0.055, 0.055, -0.075, 0.075), "x", shoulder_pos), COPPER, root, mat,
+                     0.008),
               # Fémur grueso de hormiga: se ensancha hacia el medio y se estrecha hacia el codo.
-              finish("arm_upper_a_" + side, strut(shoulder_pos, femur_mid, 0.08, thick_end=0.115), METAL_DARK, root, mat),
-              finish("arm_upper_b_" + side, strut(femur_mid, elbow_pos, 0.115, thick_end=0.065), METAL_DARK, root, mat),
-              finish("arm_upper_band_" + side, strut(shoulder_pos.lerp(elbow_pos, 0.4), shoulder_pos.lerp(elbow_pos, 0.5), 0.122),
+              finish("arm_upper_a_" + side, strut(shoulder_pos, femur_mid, 0.08, 10, thick_end=0.115), METAL_DARK, root, mat),
+              finish("arm_upper_b_" + side, strut(femur_mid, elbow_pos, 0.115, 10, thick_end=0.065), METAL_DARK, root, mat),
+              finish("arm_upper_band_" + side, strut(shoulder_pos.lerp(elbow_pos, 0.4), shoulder_pos.lerp(elbow_pos, 0.5), 0.122, 10),
                      ACCENT, root, mat)],
              shoulder)
         elbow = empty("arm_elbow_" + side, elbow_pos, shoulder, "ARROWS", 0.06)
-        hang([finish("arm_elbow_joint_" + side, bead(elbow_pos, 0.05, 0), COPPER, root, mat),
-              finish("arm_fore_" + side, strut(elbow_pos, wrist_pos, 0.07, thick_end=0.048), METAL_DARK, root, mat)],
+        hang([finish("arm_elbow_joint_" + side, bead(elbow_pos, 0.05, 1), COPPER, root, mat),
+              finish("arm_fore_" + side, strut(elbow_pos, wrist_pos, 0.07, 10, thick_end=0.048), METAL_DARK, root, mat)],
              elbow)
         wrist = empty("arm_wrist_" + side, wrist_pos, elbow, "ARROWS", 0.05)
         tool = wrist_pos + Vector((0.0, 0.0, -0.07))
-        parts = [finish("arm_wrist_joint_" + side, bead(wrist_pos, 0.034, 0), METAL_DEEP, root, mat),
-                 finish("arm_tool_" + side, prism(6, 0.042, 0.034, tool.z, wrist_pos.z - 0.015, tool.x, tool.y), COPPER, root, mat)]
+        parts = [finish("arm_wrist_joint_" + side, bead(wrist_pos, 0.034, 1), METAL_DEEP, root, mat),
+                 finish("arm_tool_" + side, prism(12, 0.042, 0.034, tool.z, wrist_pos.z - 0.015, tool.x, tool.y), COPPER, root, mat)]
         # Dos mandíbulas finas en gancho (hierro, la punta más clara), abiertas a lo largo de X.
         for sx in (1.0, -1.0):
             a = tool + Vector((sx * 0.028, 0.0, 0.0))
             b = tool + Vector((sx * 0.052, 0.0, -0.05))
             c = tool + Vector((sx * 0.014, 0.0, -0.1))
-            parts.append(finish("arm_mandible_a_%s_%d" % (side, sx > 0), strut(a, b, 0.024, thick_end=0.019), IRON, root, mat))
-            parts.append(finish("arm_mandible_b_%s_%d" % (side, sx > 0), strut(b, c, 0.019, thick_end=0.008), IRON_EDGE, root, mat))
+            parts.append(finish("arm_mandible_a_%s_%d" % (side, sx > 0), strut(a, b, 0.024, 8, thick_end=0.019), IRON, root, mat))
+            parts.append(finish("arm_mandible_b_%s_%d" % (side, sx > 0), strut(b, c, 0.019, 8, thick_end=0.008), IRON_EDGE, root, mat))
         hang(parts, wrist)
 
     # --- Caja del motor en la esquina sureste, con aletas, y engranaje de cobre en la cara sur ---
@@ -584,7 +607,7 @@ def build() -> None:
     gx, gz = 0.42, 0.28
     gp = empty("gear_pivot_south", (gx, -L - 0.025, gz), root, "ARROWS", 0.08)
     g = finish("gear_south", along(gear(0.1, 12, 0.025), "y", (gx, -L - 0.025, gz)), COPPER, root, mat)
-    hub = finish("gear_hub_south", along(prism(6, 0.03, 0.03, -0.022, 0.022), "y", (gx, -L - 0.045, gz)), METAL_DEEP, root, mat)
+    hub = finish("gear_hub_south", along(prism(12, 0.03, 0.03, -0.022, 0.022), "y", (gx, -L - 0.045, gz)), METAL_DEEP, root, mat, 0.006)
     hang([g, hub], gp)
     finish("pinion_south", along(gear(0.04, 7, 0.022, 0.018), "y", (gx + 0.16, -L - 0.022, gz + 0.06)), COPPER_DARK, root, mat)
 
@@ -597,12 +620,12 @@ def build() -> None:
     for sy in (1.0, -1.0):
         wall_panel("east_panel_%d" % (sy > 0), (W, sy * 0.95, 0.22), (1, 0, 0), 0.5, 0.2, root, mat, 0 if sy > 0 else 4)
         y0, y1 = sy * (HEAD_HALF + 0.03), sy * 1.38
-        finish("conduit_%d" % (sy > 0), along(prism(6, 0.022, 0.022, 0.0, abs(y1 - y0), angle=math.radians(30)), "y",
+        finish("conduit_%d" % (sy > 0), along(prism(12, 0.022, 0.022, 0.0, abs(y1 - y0), angle=math.radians(15)), "y",
                                               (W + 0.026, min(y0, y1) if sy < 0 else y0, 0.36)), COPPER_DARK, root, mat)
         for k in range(3):
             yk = y0 + (y1 - y0) * (0.15 + 0.35 * k)
             finish("conduit_clamp_%d_%d" % (sy > 0, k), box((0.03, 0.03, 0.06), (W + 0.02, yk, 0.36)), METAL_DEEP, root, mat)
-        finish("junction_%d" % (sy > 0), box((0.04, 0.1, 0.1), (W + 0.02, y1, 0.34)), METAL_DARK, root, mat)
+        finish("junction_%d" % (sy > 0), box((0.04, 0.1, 0.1), (W + 0.02, y1, 0.34)), METAL_DARK, root, mat, 0.008)
     # Cara norte: rejilla de ventilación.
     wall_panel("north_vent", (0.35, L, 0.3), (0, 1, 0), 0.42, 0.24, root, mat, 4)
     # Remaches a lo largo de lo alto del reborde, fuera de las bandas.
@@ -617,13 +640,14 @@ def build() -> None:
     # Portaherramientas en la esquina noreste: tres cabezales de recambio en sus encajes, por si los brazos cambian de útil.
     rx, ry = 0.38, 1.12
     finish("tool_rack_base", box((0.18, 0.44, 0.04), (rx, ry, DECK + 0.02)), METAL_DEEP, root, mat, 0.008)
-    finish("tool_rack_back", box((0.03, 0.44, 0.16), (rx + 0.075, ry, DECK + 0.1)), METAL_DARK, root, mat, 0.006)
+    # 3 mm dentro de los bordes de la base por detrás y a los lados (sesión 58, parpadeos).
+    finish("tool_rack_back", box((0.03, 0.434, 0.16), (rx + 0.072, ry, DECK + 0.1)), METAL_DARK, root, mat, 0.006)
     for k in range(3):
         ty = ry - 0.14 + k * 0.14
-        finish("tool_rack_cup_%d" % k, prism(6, 0.05, 0.045, DECK + 0.04, DECK + 0.07, rx - 0.01, ty), ACCENT, root, mat)
-        finish("tool_spare_%d" % k, prism(6, 0.038, 0.032, DECK + 0.06, DECK + 0.13, rx - 0.01, ty), COPPER, root, mat)
+        finish("tool_rack_cup_%d" % k, prism(6, 0.05, 0.045, DECK + 0.04, DECK + 0.07, rx - 0.01, ty), ACCENT, root, mat, 0.006)
+        finish("tool_spare_%d" % k, prism(10, 0.038, 0.032, DECK + 0.06, DECK + 0.13, rx - 0.01, ty), COPPER, root, mat)
         tip = (IRON, IRON_EDGE, COPPER_DARK)[k]
-        finish("tool_spare_tip_%d" % k, prism(6, 0.016, 0.004, DECK + 0.13, DECK + 0.2, rx - 0.01, ty), tip, root, mat)
+        finish("tool_spare_tip_%d" % k, prism(10, 0.016, 0.004, DECK + 0.13, DECK + 0.2, rx - 0.01, ty), tip, root, mat)
 
     tris = 0
     for child in root.children_recursive:

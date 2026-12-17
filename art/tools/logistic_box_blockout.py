@@ -49,11 +49,13 @@ GLASS = (7, 6)
 ACCENT = (4, 2)
 ORE = (3, 5)
 
-HALF_X = 0.4                 # semiancho de la caja (el marco del puerto mide 0,8)
+HALF_X = 0.44                # semiancho de la caja = el del marco del puerto (0,88 desde la sesión 51; sesión 58,
+                             # César: con 0,4 los puertos asomaban por los lados)
 BODY_Z0, BODY_Z1 = 0.07, 0.62  # la caja, sobre su base; arriba, a la altura del marco del puerto
 END_Y = 0.735                # cara trasera de los puertos norte y sur (1 − 0,265)
 SIDE_X = 0.235               # cara trasera de un puerto lateral (0,5 − 0,265)
-SIDE_Y0, SIDE_Y1 = 0.1, 0.9  # lo que ocupa a lo largo un puerto lateral (centro 0,5 ± 0,4)
+SIDE_Y0, SIDE_Y1 = 0.06, 0.94  # lo que ocupa a lo largo un puerto lateral (centro 0,5 ± 0,44; sesión 58, César: con
+                               # 0,1 y 0,9, del puerto de 0,88 asomaba la parte de atrás)
 BEND_Y = 0.5                 # centro de la casilla de delante (pivote de las versiones)
 WIN_Y, WIN_Z, WIN_W, WIN_H = -0.38, 0.3, 0.34, 0.14   # mirillas en los costados de la casilla de atrás
 FRONT_WIN_Y = 0.38           # y las de la casilla de delante (en cada versión, los costados sin puerto)
@@ -64,27 +66,35 @@ def swatch_uv(row: int, col: int) -> Vector:
 
 
 def get_material():
-    mat = bpy.data.materials.get("palette")
-    if mat is not None:
-        return mat
+    # Paleta con su mapa de superficie (brillo por familia de color, D-105): así en Blender los metales se ven como en
+    # Godot (sesión 58). Se rehacen siempre los nodos.
+    mat = bpy.data.materials.get("palette") or bpy.data.materials.new("palette")
     img = bpy.data.images.load(TEXTURE, check_existing=True)
-    mat = bpy.data.materials.new("palette")
+    surface = bpy.data.images.load("//../../assets/textures/palette_surface.png", check_existing=True)
+    surface.colorspace_settings.name = "Non-Color"
     mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial"); out.location = (300, 0)
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled"); bsdf.location = (0, 0)
-    tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-350, 0)
+    tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-450, 150)
     tex.image = img
     tex.interpolation = "Closest"
-    bsdf.inputs["Roughness"].default_value = 0.8
+    stex = nt.nodes.new("ShaderNodeTexImage"); stex.location = (-450, -150)
+    stex.image = surface
+    stex.interpolation = "Closest"
+    sep = nt.nodes.new("ShaderNodeSeparateColor"); sep.location = (-200, -150)
     nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(stex.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Red"], bsdf.inputs["Metallic"])
+    nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     return mat
 
 
 def finish(name: str, bm: bmesh.types.BMesh, color, parent, material, bevel: float = 0.012, segments: int = 2):
-    if bevel <= 0.012:
+    # Sesión 58 (César: muy geométrico; regla D-443): bisel redondeado de 2 segmentos; los muy pequeños (< 9 mm), de 1.
+    if bevel < 0.009:
         segments = 1
     if bevel > 0.0:
         bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=segments, affect="EDGES",
@@ -207,7 +217,8 @@ def clear_previous() -> None:
 
 
 
-def arch_segment(x0: float, x1: float, half_y: float, z0: float, rise: float, sides: int = 6) -> bmesh.types.BMesh:
+def arch_segment(x0: float, x1: float, half_y: float, z0: float, rise: float, sides: int = 14) -> bmesh.types.BMesh:
+    # Sesión 58: 14 tramos (antes 6) para que el caparazón se vea redondo y no a facetas.
     # Segmento de tapa abombada: medio polígono (arco) en el plano YZ, extruido de x0 a x1.
     bm = bmesh.new()
     rings = []
@@ -255,7 +266,7 @@ def cut_recess(obj, size, center, color) -> None:
 
 
 
-def arch_segment_y(y0: float, y1: float, half_x: float, z0: float, rise: float, sides: int = 6) -> bmesh.types.BMesh:
+def arch_segment_y(y0: float, y1: float, half_x: float, z0: float, rise: float, sides: int = 14) -> bmesh.types.BMesh:
     # Como arch_segment, pero el arco va en el plano XZ y se extruye a lo largo de Y.
     bm = arch_segment(y0, y1, half_x, z0, rise, sides)
     swap = Matrix(((0, 1, 0, 0), (1, 0, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)))
@@ -290,6 +301,28 @@ def grow(points, d: float):
     return out
 
 
+def grow_off_ports(points, d: float, port_d: float = -0.004):
+    # Como `grow`, pero las paredes que tocan la cara trasera de un puerto (los extremos en ±END_Y y los mordiscos en
+    # ±SIDE_X) se mueven `port_d` (un pelo hacia dentro) en vez de `d` (sesión 58, César: el zócalo asomaba por la esquina
+    # redondeada de abajo del marco del puerto). La planta tiene esquinas en ángulo recto.
+    n = len(points)
+
+    def edge_d(a, b) -> float:
+        if abs(a.y - b.y) < 1e-6 and abs(abs(a.y) - END_Y) < 1e-6:
+            return port_d
+        if abs(a.x - b.x) < 1e-6 and abs(abs(a.x) - SIDE_X) < 1e-6:
+            return port_d
+        return d
+
+    out = []
+    for i in range(n):
+        a, b, c = Vector(points[i - 1]), Vector(points[i]), Vector(points[(i + 1) % n])
+        e0, e1 = (b - a).normalized(), (c - b).normalized()
+        n0, n1 = Vector((e0.y, -e0.x)), Vector((e1.y, -e1.x))
+        out.append(tuple(b + n0 * edge_d(a, b) + n1 * edge_d(b, c)))
+    return out
+
+
 def shell(name: str, y0: float, y1: float, x0: float, x1: float, scale: float, root, mat, ring: bool = False):
     # Segmento de caparazón (o anillo naranja) sobre la caja entre x0 y x1.
     cx, half = (x0 + x1) / 2, (x1 - x0) / 2
@@ -299,7 +332,7 @@ def shell(name: str, y0: float, y1: float, x0: float, x1: float, scale: float, r
     else:
         bm = arch_segment_y(y0, y1, (half + 0.02) * (0.9 + 0.1 * scale), z, 0.3 * scale)
     bmesh.ops.translate(bm, vec=(cx, 0.0, 0.0), verts=bm.verts)
-    return finish(name, bm, ACCENT if ring else METAL_DEEP, root, mat, 0.006 if ring else 0.012)
+    return finish(name, bm, ACCENT if ring else METAL_DEEP, root, mat, 0.008 if ring else 0.015)
 
 
 def window_parts(tag: str, sx: float, y: float, root, mat) -> list:
@@ -308,7 +341,14 @@ def window_parts(tag: str, sx: float, y: float, root, mat) -> list:
     for k, dz in enumerate((WIN_H / 2 + 0.015, -WIN_H / 2 - 0.015)):
         parts.append(finish("window_frame_%s_%d" % (tag, k), box((0.02, WIN_W + 0.08, 0.03), (sx * (HALF_X + 0.005), y, WIN_Z + dz)),
                             METAL_DARK, root, mat, 0.004))
-    parts.append(finish("store_window_" + tag, box((0.01, WIN_W, WIN_H), (sx * (HALF_X - 0.045), y, WIN_Z)), GLASS, root, mat, 0.0))
+    # Lados del marco (sesión 58, César: que rodee toda la ventana). Algo más finos y bajos que los de arriba y abajo
+    # para que ninguna cara coincida con ellos (parpadeos).
+    for k, dy in enumerate((WIN_W / 2 + 0.03, -WIN_W / 2 - 0.03)):
+        parts.append(finish("window_frame_%s_%d" % (tag, k + 2), box((0.018, 0.026, WIN_H + 0.05), (sx * (HALF_X + 0.005), y + dy, WIN_Z)),
+                            METAL_DARK, root, mat, 0.004))
+    # Sesión 58 (parpadeo): el cristal (opaco en Godot: es el fondo de la mirilla), delgado y al fondo; el relleno de
+    # color que sube, 6 mm por delante y algo más pequeño, sin caras en común.
+    parts.append(finish("store_window_" + tag, box((0.006, WIN_W, WIN_H), (sx * (HALF_X - 0.046), y, WIN_Z)), GLASS, root, mat, 0.0))
     for dy in (-0.25, 0.25):
         parts.append(finish("rivet_%s_%d" % (tag, dy > 0), hex_rivet((sx * (HALF_X + 0.004), y + dy, WIN_Z), (sx, 0, 0), r=0.016),
                             METAL_DEEP, root, mat, 0.0))
@@ -323,9 +363,9 @@ def build_chamber(name: str, out: int, inn: int, root, mat):
     body = finish(name + "_body", slab(pts, BODY_Z0, BODY_Z1), METAL, root, mat, 0.02)
     objs.append(body)
     # Base, franja y reborde: sobresalen por los lados y se meten un poco en los marcos de los puertos.
-    objs.append(finish(name + "_base", slab(grow(pts, 0.02), 0.0, BODY_Z0 + 0.02), METAL_DEEP, root, mat, 0.01))
-    objs.append(finish(name + "_band", slab(grow(pts, 0.01), BODY_Z0 + 0.075, BODY_Z0 + 0.125), ACCENT, root, mat, 0.006))
-    objs.append(finish(name + "_rim", slab(grow(pts, 0.02), BODY_Z1 - 0.005, BODY_Z1 + 0.045), METAL_DARK, root, mat, 0.01))
+    objs.append(finish(name + "_base", slab(grow_off_ports(pts, 0.02), 0.0, BODY_Z0 + 0.02), METAL_DEEP, root, mat, 0.012))
+    objs.append(finish(name + "_band", slab(grow_off_ports(pts, 0.01), BODY_Z0 + 0.075, BODY_Z0 + 0.125), ACCENT, root, mat, 0.006))
+    objs.append(finish(name + "_rim", slab(grow(pts, 0.02), BODY_Z1 - 0.005, BODY_Z1 + 0.045), METAL_DARK, root, mat, 0.014))
     # Mirillas en los costados SIN puerto: delante (César: en las dos en la recta) y detrás.
     front_sides = [sx for sx in (1.0, -1.0) if sx != out]
     back_sides = [sx for sx in (1.0, -1.0) if sx != inn]
@@ -341,7 +381,7 @@ def build_chamber(name: str, out: int, inn: int, root, mat):
         for sx in sides:
             tag = "%s%s_%s" % (tag_row, suffix, "e" if sx > 0 else "w")
             objs.extend(window_parts(tag, sx, row_y, root, mat))
-            ore = finish("store_ore_" + tag, box((0.012, WIN_W, WIN_H), (sx * (HALF_X - 0.044), row_y, WIN_Z)), ORE, root, mat, 0.0)
+            ore = finish("store_ore_" + tag, box((0.006, WIN_W - 0.01, WIN_H - 0.01), (sx * (HALF_X - 0.038), row_y, WIN_Z)), ORE, root, mat, 0.0)
             hang(ore, fill, fill_pos)
     # (Sin emblema en los costados: César, sesión 47.)
     # Caparazón: dos segmentos detrás y, delante, dos a todo lo ancho (salida recta) o uno; los que quedan
@@ -394,10 +434,14 @@ def build() -> None:
         p0 = Vector((sx * 0.12, -0.15, 0.98))
         p1 = Vector((sx * 0.2, -0.05, 1.12))
         p2 = Vector((sx * 0.3, 0.07, 1.18))
-        finish("antenna_%s_socket" % side, prism(6, 0.04, 0.032, p0.z - 0.05, p0.z + 0.01, x=p0.x, y=p0.y), METAL_DEEP, root, mat, 0.0)
-        finish("antenna_%s_0" % side, strut(p0, p1, 0.03, 6), METAL_DARK, root, mat, 0.0)
-        finish("antenna_%s_1" % side, strut(p1, p2, 0.026, 6), METAL_DARK, root, mat, 0.0)
-        finish("antenna_%s_joint" % side, prism(6, 0.026, 0.026, p1.z - 0.02, p1.z + 0.02, x=p1.x, y=p1.y), ACCENT, root, mat, 0.0)
+        # Sesión 58: redondas (tubos de 10 lados, codo en bola, base de 12 lados).
+        finish("antenna_%s_socket" % side, prism(12, 0.04, 0.03, p0.z - 0.05, p0.z + 0.01, x=p0.x, y=p0.y), METAL_DEEP, root, mat, 0.008)
+        finish("antenna_%s_0" % side, strut(p0, p1, 0.03, 10), METAL_DARK, root, mat, 0.0)
+        finish("antenna_%s_1" % side, strut(p1, p2, 0.026, 10), METAL_DARK, root, mat, 0.0)
+        joint = bmesh.new()
+        bmesh.ops.create_uvsphere(joint, u_segments=10, v_segments=6, radius=0.027)
+        bmesh.ops.translate(joint, vec=p1, verts=joint.verts)
+        finish("antenna_%s_joint" % side, joint, ACCENT, root, mat, 0.0)
         finish("status_light_" + side, prism(6, 0.04, 0.028, p2.z - 0.015, p2.z + 0.05, x=p2.x, y=p2.y), GLASS, root, mat, 0.006)
 
     tris = 0

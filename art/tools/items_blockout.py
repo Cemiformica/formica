@@ -59,7 +59,7 @@ SLAG_BROWN = (11, 13)                                    # pardo muy oscuro (mad
 
 ITEMS = ["wood", "stone", "acorn", "copper_ore", "charcoal", "copper_ingot", "slag", "copper_coil",
         "iron_ingot", "solar_cell", "gravel", "pine_cone", "timber", "stone_tile", "fiber", "rope", "esparto_seed", "plank", "rush", "rush_cutting", "fabric",
-        "resin", "date", "date_seed", "tar", "crushed_slag", "crushed_charcoal", "fertilizer"]   # al final: los de antes conservan su semilla (17 + posición)
+        "resin", "date", "date_seed", "tar", "crushed_slag", "crushed_charcoal", "fertilizer", "nexus_cell"]   # al final: los de antes conservan su semilla (17 + posición)
 
 
 def swatch_uv(row: int, col: int) -> Vector:
@@ -874,6 +874,32 @@ def fertilizer(root, mat, rng):
         turn = Matrix.Rotation(a, 4, "Z") @ Matrix.Rotation(math.radians(rng.uniform(40.0, 65.0)), 4, "Y")
         straw = place(prism(4, 0.0016, 0.0011, 0.0, length), (0.012 * math.cos(a), 0.012 * math.sin(a), top + 0.006), turn)
         finish("fertilizer_straw_%d" % k, straw, (ESPARTO_GREEN, STRAW_LIGHT)[k % 2], root, mat)
+
+
+def _soft(bm, offset, segments=3):
+    # Cantos redondeados (D-443): bisel de varios segmentos en todas las aristas.
+    bmesh.ops.bevel(bm, geom=list(bm.edges), offset=offset, segments=segments, affect="EDGES", profile=0.5, clamp_overlap=True)
+    return bm
+
+
+def nexus_cell(root, mat, rng):
+    # Célula del Nexo (sesión 58, D-502): la pila azul de las herramientas, de pie. Cuerpo hexagonal (a propósito,
+    # D-505) con los cantos suavizados, franja clara que brilla, tapas de metal oscuro redondeadas y borne de cobre.
+    a = math.radians(30)
+    finish("ncell_body", _soft(prism(6, 0.045, 0.045, -0.058, 0.058, a), 0.009, 2), CELL, root, mat)
+    finish("ncell_band", _soft(prism(6, 0.0475, 0.0475, -0.014, 0.014, a), 0.004, 1), CELL_LIGHT, root, mat)
+    for s in (-1, 1):
+        z0, z1 = s * 0.056, s * 0.076
+        cap = prism(10, 0.040, 0.033, min(z0, z1), max(z0, z1)) if s > 0 else prism(10, 0.033, 0.040, min(z0, z1), max(z0, z1))
+        finish("ncell_cap_%d" % (s + 1), _soft(cap, 0.005, 1), IRON_DARK, root, mat)
+    finish("ncell_pole", _soft(prism(8, 0.013, 0.011, 0.074, 0.09), 0.003, 1), COPPER, root, mat)
+    # Hexágono de la colonia estampado en la franja (cara que mira a la cámara del icono)
+    mark = prism(6, 0.009, 0.009, 0.0, 0.003, a)
+    fa = math.radians(-60)  # cara plana del hexágono hacia -Y girada 60°: la que ve el icono (vista 0,55, -1)
+    n = Vector((math.cos(fa), math.sin(fa), 0.0))
+    q = n.to_track_quat("Z", "Y").to_matrix().to_4x4()
+    r_face = 0.0475 * math.cos(math.radians(30))
+    finish("ncell_mark", place(mark, n * r_face, q), CELL_DEEP, root, mat)
 
 
 def clear_previous(ids=None):

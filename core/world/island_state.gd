@@ -1798,8 +1798,8 @@ func ground_height(cell: Vector2i) -> float:
 
 ## Pone en la isla lo que dice su plano (C5.3c), para una PARTIDA NUEVA (al cargar, todo viene del guardado):
 ## árboles maduros en las arboledas (`T`) y los salvajes (`t`) (no en casillas demasiado empinadas), la veta de malaquita (`M`, su esquina es la
-## casilla `M` de arriba a la izquierda) y el refugio (`R`, por reparar, C5.5). La veta de piedra y el portal
-## llegan después (C5.7 y C6). Devuelve cuántos árboles ha puesto.
+## casilla `M` de arriba a la izquierda), la veta de piedra (`S`, igual; C5.7, sesión 58) y el refugio (`R`, por
+## reparar, C5.5). El portal llega después (C6). Devuelve cuántos árboles ha puesto.
 func populate_from_layout() -> int:
 	if layout == null:
 		return 0
@@ -1807,6 +1807,10 @@ func populate_from_layout() -> int:
 	for vein_origin: Vector2i in _block_origins(layout.cells_of("M")):
 		if not add_vein(malachite, vein_origin):
 			push_warning("IslandState: la veta del plano en %s no cabe" % vein_origin)
+	var stone_vein: VeinData = Content.find_vein(&"stone_vein")
+	for vein_origin: Vector2i in _block_origins(layout.cells_of("S")):
+		if not add_vein(stone_vein, vein_origin):
+			push_warning("IslandState: la veta de piedra del plano en %s no cabe" % vein_origin)
 	var shelter: RepairSiteData = Content.find_repair_site(&"shelter")
 	for shelter_origin: Vector2i in _block_origins(layout.cells_of("R")):
 		if add_repair_site(shelter, shelter_origin) == null:

@@ -1039,6 +1039,15 @@ const DEBRIS_RAMP_CLEAR: int = 2
 const DEBRIS_PAIR_CHANCE: float = 0.45
 const DEBRIS_SCALE_MIN: float = 1.4
 const DEBRIS_SCALE_MAX: float = 2.8
+## Sesión 58 (César: las rocas caídas se atravesaban mucho y algunas parecían volar). Radio de la huella de las rocas de
+## `nature.glb` a tamaño 1 (medidas: 0,28 a 0,32 m), lo que una puede meterse en la vecina (parte del radio de la vecina),
+## el tamaño mínimo al que se encoge una que no cabe (si no cabe ni así, no se pone), la inclinación máxima (rad, a cada
+## lado) y lo que se hunde por cada unidad de tamaño. Al inclinarla se hunde además lo que sube su borde.
+const DEBRIS_FOOT: float = 0.3
+const DEBRIS_OVERLAP: float = 0.15
+const DEBRIS_SCALE_FIT_MIN: float = 1.0
+const DEBRIS_TILT: float = 0.15
+const DEBRIS_SINK: float = 0.12
 ## Tierra al pie de las paredes (lo que se desprende): cuánta, de 0 a 1.
 const WALL_FOOT_WEAR: float = 0.5
 ## Sin esa tierra a menos de estas casillas del agua de la isla (sesión 28, César: junto al lago de arriba salía una
@@ -1075,6 +1084,7 @@ func _compute_wall_feet(drops: PackedFloat32Array) -> void:
 	debris.clear()
 	_debris_cells.clear()
 	_wall_foot.clear()
+	var placed: Array[Vector3] = []   # (x, z, radio de la huella) de las rocas caídas ya puestas (sesión 58)
 	for y: int in range(1, size.y - 1):
 		for x: int in range(1, size.x - 1):
 			var cell := Vector2i(x, y)
@@ -1111,26 +1121,68 @@ func _compute_wall_feet(drops: PackedFloat32Array) -> void:
 			# Un poco hacia la pared y algo al azar, sin salir de su casilla.
 			var pos := Vector2(x + 0.5, y + 0.5) + wall_dir.normalized() * 0.25 \
 					+ Vector2(_cell_random(cell, 3) - 0.5, _cell_random(cell, 4) - 0.5) * 0.3
-			var ground_y: float = lowest_around(pos.x, pos.y, 0.2 * scale)
-			debris.append({
-				"position": Vector3(pos.x, ground_y - 0.12 * scale, pos.y),
-				"scale": scale,
-				"yaw": _cell_random(cell, 5) * TAU,
-				"tilt": (_cell_random(cell, 6) - 0.5) * 0.5,
-				"variant": int(_cell_random(cell, 7) * 3.0) % 3,
-			})
-			if _cell_random(cell, 8) < DEBRIS_PAIR_CHANCE:   # una pequeña al lado: se ven en grupos
-				var side := Vector2(_cell_random(cell, 9) - 0.5, _cell_random(cell, 10) - 0.5).normalized() * 0.3
-				var small: float = scale * 0.5
-				var spot: Vector2 = (pos + side).clamp(Vector2(x + 0.1, y + 0.1), Vector2(x + 0.9, y + 0.9))
-				debris.append({
-					"position": Vector3(spot.x, lowest_around(spot.x, spot.y, 0.2 * small) - 0.1 * small, spot.y),
-					"scale": small,
-					"yaw": _cell_random(cell, 11) * TAU,
-					"tilt": (_cell_random(cell, 12) - 0.5) * 0.6,
-					"variant": (int(_cell_random(cell, 7) * 3.0) + 1) % 3,
-				})
+			# Sesión 58: si no cabe entre las ya puestas, se encoge; si ni así, no se pone.
+			scale = minf(scale, _debris_fit(placed, pos))
+			if scale < DEBRIS_SCALE_FIT_MIN:
+				continue
+			var tilt: float = (_cell_random(cell, 6) - 0.5) * 2.0 * DEBRIS_TILT
+			debris.append(_debris_item(pos, scale, _cell_random(cell, 5) * TAU, tilt, int(_cell_random(cell, 7) * 3.0) % 3))
+			placed.append(Vector3(pos.x, pos.y, DEBRIS_FOOT * scale))
 			_debris_cells[cell] = true
+			if _cell_random(cell, 8) < DEBRIS_PAIR_CHANCE:   # una pequeña al lado: se ven en grupos
+				# Sesión 58: arrimada a la grande (tocándola, algo metida), no dentro; puede caer en la casilla de al lado si
+				# ahí también se pueden poner rocas caídas, y no se mete en ninguna otra.
+				var small: float = scale * 0.5
+				var side := Vector2(_cell_random(cell, 9) - 0.5, _cell_random(cell, 10) - 0.5).normalized()
+				var spot: Vector2 = pos + side * (DEBRIS_FOOT * scale * 0.85 + DEBRIS_FOOT * small * 0.5)
+				var spot_cell := Vector2i(floori(spot.x), floori(spot.y))
+				if _debris_cell_ok(spot_cell) and _debris_fit(placed, spot, placed.size() - 1) >= small:
+					var small_tilt: float = (_cell_random(cell, 12) - 0.5) * 2.0 * DEBRIS_TILT
+					debris.append(_debris_item(spot, small, _cell_random(cell, 11) * TAU, small_tilt,
+							(int(_cell_random(cell, 7) * 3.0) + 1) % 3))
+					placed.append(Vector3(spot.x, spot.y, DEBRIS_FOOT * small))
+					_debris_cells[spot_cell] = true
+
+
+## Roca caída apoyada (sesión 58): en lo más bajo bajo su huella y hundida lo justo para que, inclinada, no se le levante
+## un borde.
+func _debris_item(pos: Vector2, scale: float, yaw: float, tilt: float, variant: int) -> Dictionary:
+	var radius: float = DEBRIS_FOOT * scale
+	var ground_y: float = lowest_around(pos.x, pos.y, radius * 0.8)
+	var sink: float = DEBRIS_SINK * scale + radius * sin(absf(tilt))
+	return {
+		"position": Vector3(pos.x, ground_y - sink, pos.y),
+		"scale": scale,
+		"yaw": yaw,
+		"tilt": tilt,
+		"variant": variant,
+	}
+
+
+## Tamaño más grande que puede tener una roca caída en `pos` sin meterse en las ya puestas más de DEBRIS_OVERLAP de su
+## radio (sesión 58). INF si no hay ninguna cerca. `skip`: índice de una que no cuenta (la grande de un par).
+func _debris_fit(placed: Array[Vector3], pos: Vector2, skip: int = -1) -> float:
+	var best: float = INF
+	for i: int in placed.size():
+		if i == skip:
+			continue
+		var other: Vector3 = placed[i]
+		var free: float = pos.distance_to(Vector2(other.x, other.y)) - other.z * (1.0 - DEBRIS_OVERLAP)
+		best = minf(best, free / DEBRIS_FOOT)
+	return best
+
+
+## ¿Puede caer en esta casilla la pequeña de un par? (las mismas reglas que una roca caída, salvo ser pie de pared).
+func _debris_cell_ok(cell: Vector2i) -> bool:
+	if not has_cell(cell) or not is_land(cell) or is_steep(cell) or FEATURE_CHARS.contains(char_at(cell)):
+		return false
+	var g: Ground = ground(cell)
+	if g == Ground.RAMP or g == Ground.LANDING or is_path(cell) or _worn[cell.y * size.x + cell.x] == 1:
+		return false
+	if _near_ladder(cell) or is_buildable(cell):
+		return false
+	return not (_distance_to(cell, "r", DEBRIS_RAMP_CLEAR) <= DEBRIS_RAMP_CLEAR
+			or _distance_to(cell, "X", 1) <= 1 or _distance_to(cell, "K", 1) <= 1)
 
 
 # --- Rocas modeladas (C5.6, sesión 30) ---

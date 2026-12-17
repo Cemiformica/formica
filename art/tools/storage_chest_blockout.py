@@ -31,6 +31,7 @@ ROOT = "storage_chest"
 TEXTURE = "//../../assets/textures/palette.png"
 
 WOOD, WOOD_DARK, WOOD_END = (0, 3), (0, 4), (0, 2)
+WOOD_LIGHT, WOOD_DEEP = (0, 2), (0, 5)
 METAL_LIGHT, METAL, METAL_DARK, METAL_DEEP = (5, 2), (5, 3), (5, 4), (5, 5)
 ACCENT = (4, 2)           # naranja oscuro de las máquinas: aquí, las franjas del abdomen
 
@@ -44,27 +45,35 @@ def swatch_uv(row: int, col: int) -> Vector:
 
 
 def get_material():
-    mat = bpy.data.materials.get("palette")
-    if mat is not None:
-        return mat
+    # Paleta con su mapa de superficie (brillo por familia de color, D-105): así en Blender los metales se ven como en
+    # Godot (sesión 58). Se rehacen siempre los nodos.
+    mat = bpy.data.materials.get("palette") or bpy.data.materials.new("palette")
     img = bpy.data.images.load(TEXTURE, check_existing=True)
-    mat = bpy.data.materials.new("palette")
+    surface = bpy.data.images.load("//../../assets/textures/palette_surface.png", check_existing=True)
+    surface.colorspace_settings.name = "Non-Color"
     mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial"); out.location = (300, 0)
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled"); bsdf.location = (0, 0)
-    tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-350, 0)
+    tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-450, 150)
     tex.image = img
     tex.interpolation = "Closest"
-    bsdf.inputs["Roughness"].default_value = 0.8
+    stex = nt.nodes.new("ShaderNodeTexImage"); stex.location = (-450, -150)
+    stex.image = surface
+    stex.interpolation = "Closest"
+    sep = nt.nodes.new("ShaderNodeSeparateColor"); sep.location = (-200, -150)
     nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(stex.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Red"], bsdf.inputs["Metallic"])
+    nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     return mat
 
 
 def finish(name: str, bm: bmesh.types.BMesh, color, parent, material, bevel: float = 0.012, segments: int = 2):
-    if bevel <= 0.012:
+    # Sesión 58 (César: muy geométrico; regla D-443): bisel redondeado de 2 segmentos; los muy pequeños (< 9 mm), de 1.
+    if bevel < 0.009:
         segments = 1
     if bevel > 0.0:
         bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=segments, affect="EDGES",
@@ -187,7 +196,8 @@ def clear_previous() -> None:
 
 
 
-def arch_segment(x0: float, x1: float, half_y: float, z0: float, rise: float, sides: int = 6) -> bmesh.types.BMesh:
+def arch_segment(x0: float, x1: float, half_y: float, z0: float, rise: float, sides: int = 14) -> bmesh.types.BMesh:
+    # Sesión 58: 14 tramos (antes 6) para que la tapa se vea redonda y no a facetas.
     # Segmento de tapa abombada: medio polígono (arco) en el plano YZ, extruido de x0 a x1.
     bm = bmesh.new()
     rings = []
@@ -205,48 +215,70 @@ def arch_segment(x0: float, x1: float, half_y: float, z0: float, rise: float, si
     return bm
 
 
+def ball(center, r: float) -> bmesh.types.BMesh:
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=10, v_segments=6, radius=r)
+    bmesh.ops.translate(bm, vec=Vector(center), verts=bm.verts)
+    return bm
+
+
 def build() -> None:
     clear_previous()
     mat = get_material()
     root = empty(ROOT, (0, 0, 0), None, "PLAIN_AXES", 0.3)
 
-    # --- Seis patitas de hormiga: un muslo que sale de la caja y una pata que baja, con pie hexagonal ---
+    # --- Seis patitas de hormiga: un muslo que sale de la caja y una pata que baja ---
+    # Sesión 58 (César: las del centro iban torcidas; muy geométricas): las del centro, rectas en x = 0; las de los
+    # extremos se abren hacia su lado. Tubos de 10 lados, rodilla en bola y pie redondeado.
     for i, x in enumerate((-0.62, 0.0, 0.62)):
         for side, sy in (("s", -1.0), ("n", 1.0)):
+            out = 0.0 if abs(x) < 1e-6 else (1.0 if x > 0 else -1.0)
             hip = Vector((x, sy * (HALF_Y - 0.06), BODY_Z0 + 0.04))
             # El muslo sube hacia fuera hasta la rodilla y la pata baja al suelo, como en una hormiga.
-            knee = Vector((x + 0.05 * (1 if x >= 0 else -1), sy * 0.465, BODY_Z0 + 0.13))
-            foot = Vector((knee.x + 0.04 * (1 if x >= 0 else -1), sy * 0.465, 0.03))
-            finish("leg_thigh_%d_%s" % (i, side), strut(hip, knee, 0.055, 6), METAL_DARK, root, mat, 0.0)
-            finish("leg_shin_%d_%s" % (i, side), strut(knee, foot, 0.05, 6), METAL_DARK, root, mat, 0.0)
-            finish("leg_knee_%d_%s" % (i, side), prism(6, 0.04, 0.04, knee.z - 0.03, knee.z + 0.03, x=knee.x, y=knee.y), ACCENT, root, mat, 0.0)
-            finish("leg_foot_%d_%s" % (i, side), prism(6, 0.04, 0.035, 0.0, 0.035, x=foot.x, y=foot.y), METAL_DEEP, root, mat, 0.0)
+            knee = Vector((x + 0.05 * out, sy * 0.465, BODY_Z0 + 0.13))
+            foot = Vector((knee.x + 0.04 * out, sy * 0.465, 0.03))
+            finish("leg_thigh_%d_%s" % (i, side), strut(hip, knee, 0.052, 10), METAL_DARK, root, mat, 0.0)
+            finish("leg_shin_%d_%s" % (i, side), strut(knee, foot, 0.048, 10), METAL_DARK, root, mat, 0.0)
+            finish("leg_knee_%d_%s" % (i, side), ball(knee, 0.038), ACCENT, root, mat, 0.0)
+            finish("leg_foot_%d_%s" % (i, side), prism(10, 0.04, 0.032, 0.0, 0.04, x=foot.x, y=foot.y), METAL_DEEP, root, mat, 0.0)
 
     # --- Caja de madera: tablas, marco de abajo, cantoneras y flejes de hierro con remaches ---
     body_h = BODY_Z1 - BODY_Z0
-    finish("body", box((2 * HALF_X, 2 * HALF_Y, body_h), (0.0, 0.0, (BODY_Z0 + BODY_Z1) / 2)), WOOD, root, mat, 0.015)
-    finish("bottom_frame", box((2 * HALF_X + 0.04, 2 * HALF_Y + 0.04, 0.05), (0.0, 0.0, BODY_Z0 + 0.025)), WOOD_DARK, root, mat, 0.01)
-    # Juntas entre tablas (largas, delante y detrás).
-    for k, z in enumerate((BODY_Z0 + 0.15, BODY_Z0 + 0.27)):
+    # Sesión 58 (César: la madera con más vida): un cuerpo oscuro y, por los cuatro lados, tablas de verdad de tonos
+    # alternos que dejan ver juntas oscuras entre ellas.
+    # Sin caras a la misma altura que el marco de abajo ni que el borde de la tapa (sesión 58, César: desde abajo la madera
+    # parpadeaba): el cuerpo empieza 1 cm por encima del fondo del marco y acaba medio centímetro por debajo de la tapa.
+    body_z0, body_z1 = BODY_Z0 + 0.01, BODY_Z1 - 0.005
+    finish("body", box((2 * HALF_X - 0.02, 2 * HALF_Y - 0.02, body_z1 - body_z0), (0.0, 0.0, (body_z0 + body_z1) / 2)), WOOD_DEEP, root, mat, 0.015)
+    finish("bottom_frame", box((2 * HALF_X + 0.04, 2 * HALF_Y + 0.04, 0.05), (0.0, 0.0, BODY_Z0 + 0.025)), WOOD_DARK, root, mat, 0.015)
+    plank_h = (body_h - 0.05) / 3
+    tones = (WOOD, WOOD_LIGHT, WOOD)
+    for k in range(3):
+        z = BODY_Z0 + 0.05 + plank_h * (k + 0.5)
         for side, sy in (("s", -1.0), ("n", 1.0)):
-            finish("plank_line_%s_%d" % (side, k), box((2 * HALF_X - 0.04, 0.012, 0.018), (0.0, sy * (HALF_Y + 0.002), z)),
-                   WOOD_DARK, root, mat, 0.0)
+            finish("plank_%s_%d" % (side, k), box((2 * HALF_X - 0.04, 0.02, plank_h - 0.012), (0.0, sy * (HALF_Y - 0.006), z)),
+                   tones[(k + (side == "n")) % 3], root, mat, 0.007)
+        for side, sx in (("e", 1.0), ("w", -1.0)):
+            finish("plank_%s_%d" % (side, k), box((0.02, 2 * HALF_Y - 0.04, plank_h - 0.012), (sx * (HALF_X - 0.006), 0.0, z)),
+                   tones[(k + 1) % 3], root, mat, 0.007)
     # Cantoneras metálicas en las cuatro esquinas.
     for i, (sx, sy) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1))):
         finish("corner_%d" % i, box((0.08, 0.08, body_h + 0.02), (sx * (HALF_X - 0.025), sy * (HALF_Y - 0.025), (BODY_Z0 + BODY_Z1) / 2)),
-               METAL_DARK, root, mat, 0.01)
+               METAL_DARK, root, mat, 0.02)
     # Dos flejes verticales que abrazan la caja, con remaches hexagonales.
     for k, x in enumerate((-0.42, 0.42)):
-        finish("strap_%d" % k, box((0.07, 2 * HALF_Y + 0.025, body_h + 0.01), (x, 0.0, (BODY_Z0 + BODY_Z1) / 2)), METAL_DARK, root, mat, 0.006)
+        finish("strap_%d" % k, box((0.07, 2 * HALF_Y + 0.025, body_h + 0.01), (x, 0.0, (BODY_Z0 + BODY_Z1) / 2)), METAL_DARK, root, mat, 0.012)
         for side, sy in (("s", -1.0), ("n", 1.0)):
             for z in (BODY_Z0 + 0.08, BODY_Z1 - 0.08):
                 finish("strap_rivet_%d_%s_%d" % (k, side, int(z * 100)), hex_rivet((x, sy * (HALF_Y + 0.013), z), (0, sy, 0), r=0.016),
                        METAL_DEEP, root, mat, 0.0)
     # Asas en los dos extremos.
     for side, sx in (("e", 1.0), ("w", -1.0)):
-        finish("handle_%s" % side, box((0.03, 0.26, 0.035), (sx * (HALF_X + 0.06), 0.0, BODY_Z1 - 0.14)), METAL, root, mat, 0.008)
+        hx = sx * (HALF_X + 0.06)
+        finish("handle_%s" % side, strut((hx, -0.13, BODY_Z1 - 0.14), (hx, 0.13, BODY_Z1 - 0.14), 0.032, 10), METAL, root, mat, 0.0)
         for dy in (-0.12, 0.12):
-            finish("handle_post_%s_%d" % (side, dy > 0), box((0.06, 0.03, 0.03), (sx * (HALF_X + 0.03), dy, BODY_Z1 - 0.14)), METAL_DARK, root, mat, 0.0)
+            finish("handle_post_%s_%d" % (side, dy > 0), strut((sx * HALF_X, dy, BODY_Z1 - 0.14), (hx, dy, BODY_Z1 - 0.14), 0.03, 10),
+                   METAL_DARK, root, mat, 0.0)
 
     # --- Tapa: abdomen de hormiga en 4 segmentos con franjas naranjas; cuelga de la bisagra de atrás ---
     hinge = Vector((0.0, HALF_Y + 0.01, BODY_Z1 + 0.01))
@@ -254,7 +286,7 @@ def build() -> None:
     parts = []
     lid_half_y = HALF_Y + 0.025
     finish_rim = box((2 * HALF_X + 0.05, 2 * lid_half_y, 0.05), (0.0, 0.0, BODY_Z1 + 0.025))
-    parts.append(finish("lid_rim", finish_rim, WOOD_DARK, root, mat, 0.01))
+    parts.append(finish("lid_rim", finish_rim, WOOD_DARK, root, mat, 0.015))
     # Segmentos: más altos en el centro y más bajos hacia los extremos, como un abdomen.
     edges = [-HALF_X - 0.02, -0.5, -0.02, 0.02, 0.5, HALF_X + 0.02]
     # Más bajos hacia los extremos y de metal oscuro, como el caparazón del abdomen; cada anillo naranja
@@ -262,18 +294,18 @@ def build() -> None:
     segments = [(-HALF_X - 0.02, -0.46, 0.6), (-0.44, -0.03, 1.0), (0.03, 0.44, 1.0), (0.46, HALF_X + 0.02, 0.6)]
     for k, (x0, x1, scale) in enumerate(segments):
         seg = arch_segment(x0, x1, lid_half_y * (0.9 + 0.1 * scale), BODY_Z1 + 0.05, LID_RISE * scale)
-        parts.append(finish("lid_segment_%d" % k, seg, METAL_DEEP, root, mat, 0.012))
+        parts.append(finish("lid_segment_%d" % k, seg, METAL_DEEP, root, mat, 0.015))
     # Anillos naranjas entre segmentos, más anchos y por encima de los dos vecinos.
     for k, (x0, x1, scale) in enumerate(((-0.48, -0.42, 1.0), (-0.035, 0.035, 1.0), (0.42, 0.48, 1.0))):
         band = arch_segment(x0, x1, lid_half_y + 0.018, BODY_Z1 + 0.05, LID_RISE * scale + 0.025)
-        parts.append(finish("lid_band_%d" % k, band, ACCENT, root, mat, 0.006))
+        parts.append(finish("lid_band_%d" % k, band, ACCENT, root, mat, 0.008))
     # Cierre delantero de la tapa (el pestillo baja hasta la cerradura).
-    parts.append(finish("lid_hasp", box((0.1, 0.03, 0.14), (0.0, -lid_half_y - 0.005, BODY_Z1 + 0.02)), METAL_DARK, root, mat, 0.006))
+    parts.append(finish("lid_hasp", box((0.1, 0.03, 0.14), (0.0, -lid_half_y - 0.005, BODY_Z1 + 0.02)), METAL_DARK, root, mat, 0.012))
     for obj in parts:
         hang(obj, lid, hinge)
     # Bisagras detrás (fijas).
     for k, x in enumerate((-0.5, 0.5)):
-        hb = prism(6, 0.03, 0.03, -0.08, 0.08)
+        hb = prism(12, 0.03, 0.03, -0.08, 0.08)
         bmesh.ops.transform(hb, matrix=Matrix.Translation((x, hinge.y + 0.01, hinge.z)) @ Matrix.Rotation(math.radians(90), 4, "Y"), verts=hb.verts)
         finish("hinge_%d" % k, hb, METAL, root, mat, 0.0)
 
@@ -298,7 +330,7 @@ def build() -> None:
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         return bm
 
-    finish("lock_plate", front_hex(0.115, -HALF_Y + 0.004, -HALF_Y - 0.022), METAL, root, mat, 0.006)
+    finish("lock_plate", front_hex(0.115, -HALF_Y + 0.004, -HALF_Y - 0.022), METAL, root, mat, 0.01)
     crest.add_crest(finish, root, mat, (0.0, -HALF_Y - 0.022, lock_z), (0.0, -1.0, 0.0), scale=0.7, style="painted")
 
     tris = 0

@@ -315,6 +315,20 @@ func _ready() -> void:
 				shelter_flat = false
 		_check("Isla Alba: la zona del refugio es llana y está abajo (el hormiguero va encima)", shelter_flat)
 		_check("Isla Alba: la veta de malaquita está en la explanada baja", alba.ground(alba.cells_of("M")[4]) == IslandLayout.Ground.LOW_FLAT)
+		# Veta de piedra (C5.7, sesión 58): 3 × 3 en la explanada alta, cerca de donde llega el sendero, rodeada de césped
+		# (su borde es verde: nada de tierra pisada ni sendero alrededor, César) y con explanada al este para el extractor.
+		var stone_cells: Array[Vector2i] = alba.cells_of("S")
+		var stone_ok: bool = stone_cells.size() == 9 and alba.ground(stone_cells[4]) == IslandLayout.Ground.HIGH_FLAT
+		if stone_ok:
+			for dy: int in range(-1, 4):
+				for dx: int in range(-1, 4):
+					var around: Vector2i = stone_cells[0] + Vector2i(dx, dy)
+					if alba.is_path(around) or alba.wear(around) > 0.25:
+						stone_ok = false
+			for dy: int in range(3):
+				if not alba.can_build(stone_cells[0] + Vector2i(3, dy)) or not alba.can_build(stone_cells[0] + Vector2i(4, dy)):
+					stone_ok = false
+		_check("Isla Alba: la veta de piedra está en la explanada alta, rodeada de césped y con sitio al este", stone_ok)
 		# Poblar desde el plano (C5.3c): árboles y la veta, solo en una partida nueva.
 		var isle: IslandState = WorldState.get_island(&"test_alba")
 		isle.apply_layout(alba)
@@ -353,8 +367,10 @@ func _ready() -> void:
 		_check("Isla Alba: ningún pino salvaje en lo bajo (solo en la ladera y arriba)", wild_pines_low == 0)
 		_check("Isla Alba: las arboledas, enteras (están en llano)", alba.cells_of("T").all(func(c: Vector2i) -> bool: return not alba.is_steep(c)))
 		var m_corner: Vector2i = alba.cells_of("M")[0]
-		_check("Isla Alba: una sola veta de malaquita, en su sitio", isle.veins.size() == 1 and isle.veins.has(m_corner)
-				and isle.vein_at(m_corner + Vector2i(2, 2)) != null)
+		var s_corner: Vector2i = alba.cells_of("S")[0]
+		_check("Isla Alba: la veta de malaquita y la de piedra, cada una en su sitio", isle.veins.size() == 2
+				and isle.veins.has(m_corner) and isle.vein_at(m_corner + Vector2i(2, 2)) == Content.find_vein(&"malachite_vein")
+				and isle.veins.has(s_corner) and isle.vein_at(s_corner + Vector2i(2, 2)) == Content.find_vein(&"stone_vein"))
 		var high_tree: Vector2i = Vector2i(-1, -1)
 		# Un árbol de lo alto rodeado de montaña por todos lados (en el borde, el suelo dibujado ya baja un poco).
 		for cell: Vector2i in alba.cells_of("t"):

@@ -16,7 +16,7 @@ GLOSSY_ITEMS = {"resin": 0.25, "date": 0.35, "tar": 0.25,   # sesión 46: la bre
                 "crushed_slag": 0.4}                          # sesión 48: sus esquirlas de vidrio pulido
 ITEMS = ["wood", "stone", "acorn", "copper_ore", "charcoal", "copper_ingot", "slag", "copper_coil",
         "iron_ingot", "solar_cell", "gravel", "pine_cone", "timber", "stone_tile", "plank", "resin", "date", "date_seed", "tar",
-        "crushed_slag", "crushed_charcoal", "fertilizer"]
+        "crushed_slag", "crushed_charcoal", "fertilizer", "nexus_cell"]
 
 
 def _mesh_points(root: bpy.types.Object) -> list:
@@ -88,6 +88,8 @@ def render_all(only: list = []) -> None:
     saved = (scene.camera, scene.render.resolution_x, scene.render.resolution_y,
             scene.render.resolution_percentage, scene.render.film_transparent, scene.render.filepath)
     ids = only if only else ITEMS
+    # Sesión 58: con ítems recién creados, sus posiciones no están al día hasta actualizar la escena (salía en blanco)
+    bpy.context.view_layer.update()
     roots = [bpy.data.objects["item_" + i] for i in ids]
     hidden = {o.name: o.hide_render for o in bpy.data.objects}
     background = _world_background()

@@ -353,14 +353,22 @@ def build() -> None:
     HEX = math.radians(30)  # vértices al norte y al sur; caras planas al este y al oeste
 
     # Zócalo: llega con paredes planas a x = ±0,75, donde se apoyan los cuatro puertos (0,6 m de alto).
-    finish("plinth", box((1.5, 1.84, 0.8), (0, 0, 0.4)), STONE_DARK, root, mat, 0.03)
-    finish("plinth_cap", box((1.56, 1.9, 0.08), (0, 0, 0.84)), STONE_DEEP, root, mat, 0.02)
+    # Sesión 58 (César: muy geométrico): cantos más redondeados en todo el horno (D-443).
+    finish("plinth", box((1.5, 1.84, 0.8), (0, 0, 0.4)), STONE_DARK, root, mat, 0.045)
+    finish("plinth_cap", box((1.56, 1.9, 0.08), (0, 0, 0.84)), STONE_DEEP, root, mat, 0.03)
 
     # Cuba más baja y ancha: piedra abajo, arcilla arriba, aro y chimenea (2,8 m en total).
-    body_stone = finish("body_stone", prism(6, 0.75, 0.71, 0.88, 1.4, angle=HEX), STONE, root, mat, 0.03)
-    finish("body_clay", prism(6, 0.71, 0.58, 1.4, 1.95, angle=HEX), CLAY, root, mat, 0.03)
-    finish("rim", prism(6, 0.64, 0.64, 1.95, 2.06, angle=HEX), STONE_DEEP, root, mat)
-    finish("chimney", prism(6, 0.25, 0.2, 2.06, 2.8, angle=HEX), CLAY_DARK, root, mat)
+    body_stone = finish("body_stone", prism(6, 0.75, 0.71, 0.88, 1.4, angle=HEX), STONE, root, mat, 0.045)
+    finish("body_clay", prism(6, 0.71, 0.58, 1.4, 1.95, angle=HEX), CLAY, root, mat, 0.045)
+    # Sesión 58 (César: la visera de cemento de arriba no encajaba): en lugar de una losa plana más ancha que la cuba,
+    # un HOMBRO de arcilla más oscura que sigue la cuba y se cierra hacia la chimenea, con un fleje donde empieza y un
+    # collar de piedra al pie de la chimenea.
+    finish("rim", prism(6, 0.585, 0.33, 1.94, 2.14, angle=HEX), CLAY_DARK, root, mat, 0.04)
+    finish("rim_hoop", hoop_ring(0.575, 0.61, 1.925, 1.975, HEX), (5, 4), root, mat, 0.0)
+    finish("chimney_collar", prism(6, 0.31, 0.28, 2.1, 2.19, angle=HEX), STONE_DEEP, root, mat, 0.025)
+    # Sesión 58 (regla de César: nada por encima de 2,80 m, para caber bajo un piso de 3 m con su losa): la chimenea
+    # acaba en 2,66 y la tapa en 2,80.
+    finish("chimney", prism(6, 0.25, 0.2, 2.12, 2.66, angle=HEX), CLAY_DARK, root, mat, 0.03)
 
     # Ventanitas de brasa: centradas en las caras este y oeste (planas, |x| ≈ 0,63 a esa altura) y hundidas.
     # Dentro, un montón de brasas de juguete en tres grupos (Godot enciende cada «ember_window…» a su ritmo)
@@ -379,7 +387,7 @@ def build() -> None:
             finish("ember_window_%s_%d" % (side, g), coal_group(pieces, 7 + g + (10 if sx > 0 else 0)), EMBER, root, glow, 0.0)
         for y in (-0.08, 0.0, 0.08):
             finish("ember_grate_%s_%d" % (side, int((y + 1) * 100)), box((0.018, 0.02, 0.24), (sx * 0.632, y, 1.14)), GRATE, root, mat, 0.0)
-        finish("ember_grate_%s_bar" % side, box((0.018, 0.3, 0.02), (sx * 0.632, 0.0, 1.2)), GRATE, root, mat, 0.0)
+        finish("ember_grate_%s_bar" % side, box((0.022, 0.3, 0.02), (sx * 0.632, 0.0, 1.2)), GRATE, root, mat, 0.0)
 
     # Fuelle sobre el zócalo, en la esquina suroeste, soplando hacia la cuba (al norte). César: «que no parezca
     # de plástico»: cuero oscuro en pliegues que sobresalen y se meten alternos, tablas de madera con flejes
@@ -399,7 +407,7 @@ def build() -> None:
         finish(name, wedge(-0.48, ya, yb, z_mid, ha + out, hb + out, 0.3 + 2 * out), LEATHER if k % 2 == 0 else LEATHER_DARK, root, mat, 0.0)
         moving.append(name)
     for name, z in (("bellows_board_top", z_mid + 0.1), ("bellows_board_bottom", z_mid - 0.1)):
-        finish(name, box((0.36, 0.34, 0.03), (-0.48, -0.775, z)), WOOD, root, mat, 0.0)
+        finish(name, box((0.36, 0.34, 0.03), (-0.48, -0.775, z)), WOOD, root, mat, 0.008)
         for k, y in enumerate((-0.86, -0.69)):
             strap = name + "_strap_%d" % k
             finish(strap, box((0.38, 0.03, 0.036), (-0.48, y, z)), IRON, root, mat, 0.0)
@@ -415,7 +423,7 @@ def build() -> None:
     moving += ["bellows_nozzle", "bellows_nozzle_collar"]
     # Orejeta en el canto este de la tabla de arriba y la biela que baja a la manivela del eje (se mueve con
     # la tabla: así el fuelle se ve empujado por el motor).
-    finish("bellows_lug", box((0.03, 0.05, 0.06), (-0.315, -0.85, z_mid + 0.11)), IRON, root, mat, 0.004)
+    finish("bellows_lug", box((0.03, 0.046, 0.06), (-0.312, -0.85, z_mid + 0.11)), IRON, root, mat, 0.004)   # sesión 58: sin caras comunes
     finish("bellows_rod", box((0.022, 0.022, 0.09), (-0.29, -0.85, z_mid + 0.08)), METAL, root, mat, 0.0)
     moving += ["bellows_lug", "bellows_rod"]
 
@@ -435,7 +443,7 @@ def build() -> None:
         obj.matrix_parent_inverse = Matrix.Translation(pivot_pos).inverted()
 
     # Motor eléctrico del fuelle (gris del Nexo y cristal), en la esquina sureste del zócalo.
-    finish("motor", box((0.28, 0.26, 0.24), (0.42, -0.74, 1.0)), METAL, root, mat)
+    finish("motor", box((0.28, 0.26, 0.24), (0.42, -0.74, 1.0)), METAL, root, mat, 0.03)
     finish("motor_glass", box((0.14, 0.16, 0.04), (0.37, -0.74, 1.13)), GLASS, root, mat, 0.01)
     # Detalles del motor (César): aletas de refrigeración en la cara sur, una tapa hexagonal al este con
     # tornillos y un anillo naranja.
@@ -457,7 +465,7 @@ def build() -> None:
     smoke = bpy.data.objects.new("smoke_origin", None)
     smoke.empty_display_type = "SPHERE"
     smoke.empty_display_size = 0.05
-    smoke.location = (0.0, 0.0, 2.83)
+    smoke.location = (0.0, 0.0, 2.69)
     smoke.parent = root
     bpy.context.collection.objects.link(smoke)
     # Eje del fuelle: del costado oeste del motor (x = 0,28) al fuelle (x = −0,33), por fuera de la
@@ -475,7 +483,7 @@ def build() -> None:
         hub = prism(6, 0.03, 0.03, -w, w, angle=math.radians(30))
         bmesh.ops.transform(hub, matrix=Matrix.Translation((x, -0.85, 1.0)) @ Matrix.Rotation(math.radians(90), 4, "Y"), verts=hub.verts)
         finish(name + "_hub", hub, (5, 5), root, mat, 0.0)
-    finish("drive_crank_pin", box((0.03, 0.022, 0.022), (-0.285, -0.85, 1.04)), (5, 5), root, mat, 0.0)
+    finish("drive_crank_pin", box((0.03, 0.026, 0.022), (-0.285, -0.85, 1.04)), (5, 5), root, mat, 0.0)
     finish("drive_bearing", box((0.08, 0.09, 0.08), (-0.01, -0.85, 1.0)), (5, 4), root, mat, 0.006)
     finish("drive_bearing_post", box((0.05, 0.05, 0.1), (-0.01, -0.85, 0.91)), (5, 5), root, mat, 0.0)
     for x in (-0.04, 0.02):
@@ -509,14 +517,14 @@ def add_details(root, mat, body_stone) -> None:
                 cy = sy * (0.92 - wy / 2 + D)
                 color = STONE_A if (k + (sx > 0) + (sy > 0)) % 2 == 0 else STONE_B
                 finish("quoin_%d_%d_%d" % (sx + 1, sy + 1, k), box((wx, wy, z1 - z0 - 0.02), (cx, cy, (z0 + z1) / 2)),
-                       color, root, mat, 0.01, 1)
+                       color, root, mat, 0.022)
 
     # Bloques sueltos en las caras norte y sur del zócalo.
     loose = [((-0.3, 0.92), (0.34, 0.16), 0.25, STONE_A), ((0.25, 0.92), (0.26, 0.14), 0.58, STONE_B),
              ((0.40, -0.92), (0.26, 0.16), 0.62, STONE_B)]   # el del sur, apartado de la toma
     for i, ((x, y), (w, h), z, color) in enumerate(loose):
         sign = 1 if y > 0 else -1
-        finish("stone_block_%d" % i, box((w, 2 * D + 0.02, h), (x, y + sign * D / 2, z)), color, root, mat, 0.01, 1)
+        finish("stone_block_%d" % i, box((w, 2 * D + 0.02, h), (x, y + sign * D / 2, z)), color, root, mat, 0.016)
 
     # Dos juntas hundidas alrededor de la piedra de la cuba (sin cruzar la ventanita: 1,02–1,26 m).
     for z in (0.98, 1.31):
@@ -536,12 +544,12 @@ def add_details(root, mat, body_stone) -> None:
         for dz in (-0.08, 0.08):
             finish("rivet_e_%d_%d" % (dy > 0, dz > 0), hex_rivet((0.56, -0.74 + dy, 1.0 + dz), (1, 0, 0)), METAL_DARK, root, mat, 0.0)
 
-    # Chimenea (termina en 2,8 m, radio 0,2): boca oscura, tres patas y tapa de metal.
-    finish("chimney_mouth", prism(6, 0.16, 0.16, 2.79, 2.805, angle=HEX), MOUTH, root, mat, 0.0)
+    # Chimenea (termina en 2,66 m, radio 0,2): boca oscura, tres patas y tapa de metal (arriba del todo, 2,80 m).
+    finish("chimney_mouth", prism(6, 0.16, 0.16, 2.65, 2.665, angle=HEX), MOUTH, root, mat, 0.0)
     for i in range(3):
         a = HEX + 2 * math.pi * i / 3
-        finish("cap_leg_%d" % i, box((0.025, 0.025, 0.11), (0.15 * math.cos(a), 0.15 * math.sin(a), 2.855)), METAL, root, mat, 0.0)
-    finish("chimney_cap", prism(6, 0.26, 0.22, 2.9, 2.94, angle=HEX), METAL_DARK, root, mat, 0.008, 1)
+        finish("cap_leg_%d" % i, box((0.025, 0.025, 0.11), (0.15 * math.cos(a), 0.15 * math.sin(a), 2.715)), METAL, root, mat, 0.0)
+    finish("chimney_cap", prism(6, 0.26, 0.22, 2.76, 2.80, angle=HEX), METAL_DARK, root, mat, 0.012)
 
     # Emblema de la colonia en placa (crest.py) en las dos caras de las ventanas de brasa (este y oeste),
     # sobre la arcilla, entre los dos flejes (César los quiere ahí aunque el naranja se parezca: el marco

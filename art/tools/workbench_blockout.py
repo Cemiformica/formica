@@ -50,27 +50,36 @@ def swatch_uv(row: int, col: int) -> Vector:
 
 
 def get_material():
-    mat = bpy.data.materials.get("palette")
-    if mat is not None:
-        return mat
+    # Paleta con su mapa de superficie (brillo por familia de color, D-105): así en Blender los metales se ven como en
+    # Godot (sesión 58). Se rehacen siempre los nodos.
+    mat = bpy.data.materials.get("palette") or bpy.data.materials.new("palette")
     img = bpy.data.images.load(TEXTURE, check_existing=True)
-    mat = bpy.data.materials.new("palette")
+    surface = bpy.data.images.load("//../../assets/textures/palette_surface.png", check_existing=True)
+    surface.colorspace_settings.name = "Non-Color"
     mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial"); out.location = (300, 0)
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled"); bsdf.location = (0, 0)
-    tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-350, 0)
+    tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-450, 150)
     tex.image = img
     tex.interpolation = "Closest"
-    bsdf.inputs["Roughness"].default_value = 0.8
+    stex = nt.nodes.new("ShaderNodeTexImage"); stex.location = (-450, -150)
+    stex.image = surface
+    stex.interpolation = "Closest"
+    sep = nt.nodes.new("ShaderNodeSeparateColor"); sep.location = (-200, -150)
     nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(stex.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Red"], bsdf.inputs["Metallic"])
+    nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     return mat
 
 
 def finish(name: str, bm: bmesh.types.BMesh, color, parent, material, bevel: float = 0.012, segments: int = 2):
-    if bevel <= 0.012:
+    # Sesión 58 (César: muy geométrico; regla D-443): bisel redondeado de 2 segmentos; los muy pequeños (< 9 mm), de 1,
+    # que no se nota y ahorra triángulos.
+    if bevel < 0.009:
         segments = 1
     if bevel > 0.0:
         bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=segments, affect="EDGES",
@@ -251,81 +260,108 @@ def cylinder_x(x0: float, x1: float, r: float, sides: int, y: float, z: float) -
 
 
 
+def leg_points(x: float, sy: float, leg_top: float):
+    # Cadera, rodilla y pie de una pata (sesión 58): todas se abren hacia fuera en y; las de los extremos, también en x
+    # hacia su lado; las del centro (x = 0) no se tuercen.
+    out = 0.0 if abs(x) < 1e-6 else (1.0 if x > 0 else -1.0)
+    hip = Vector((x, sy * (HALF_Y - 0.08), leg_top))
+    knee = Vector((x + 0.05 * out, sy * 0.46, 0.5))
+    foot = Vector((knee.x + 0.03 * out, sy * 0.44, 0.03))
+    return hip, knee, foot
+
+
+def ball(center, r: float) -> bmesh.types.BMesh:
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=10, v_segments=6, radius=r)
+    bmesh.ops.translate(bm, vec=Vector(center), verts=bm.verts)
+    return bm
+
+
 def build() -> None:
     clear_previous()
     mat = get_material()
     root = empty(ROOT, (0, 0, 0), None, "PLAIN_AXES", 0.3)
 
     # --- Seis patitas de hormiga (como el arcón) ---
+    # Sesión 58 (César: las patas del centro iban torcidas a un lado; muy geométricas): las del centro, rectas en x = 0
+    # (solo se abren hacia fuera, como todas, en y); las de los extremos se abren también hacia su lado. Tubos de 10 lados,
+    # rodilla en bola y pie redondeado.
     leg_top = TOP_Z - 0.1
     for i, x in enumerate((-0.72, 0.0, 0.72)):
         for side, sy in (("s", -1.0), ("n", 1.0)):
-            hip = Vector((x, sy * (HALF_Y - 0.08), leg_top))
-            knee = Vector((x + 0.05 * (1 if x >= 0 else -1), sy * 0.46, 0.5))
-            foot = Vector((knee.x + 0.03 * (1 if x >= 0 else -1), sy * 0.44, 0.03))
-            finish("leg_thigh_%d_%s" % (i, side), strut(hip, knee, 0.06, 6), METAL_DARK, root, mat, 0.0)
-            finish("leg_shin_%d_%s" % (i, side), strut(knee, foot, 0.055, 6), METAL_DARK, root, mat, 0.0)
-            finish("leg_knee_%d_%s" % (i, side), prism(6, 0.045, 0.045, knee.z - 0.035, knee.z + 0.035, x=knee.x, y=knee.y), ACCENT, root, mat, 0.0)
-            finish("leg_foot_%d_%s" % (i, side), prism(6, 0.045, 0.04, 0.0, 0.04, x=foot.x, y=foot.y), METAL_DEEP, root, mat, 0.0)
+            hip, knee, foot = leg_points(x, sy, leg_top)
+            finish("leg_thigh_%d_%s" % (i, side), strut(hip, knee, 0.058, 10), METAL_DARK, root, mat, 0.0)
+            finish("leg_shin_%d_%s" % (i, side), strut(knee, foot, 0.052, 10), METAL_DARK, root, mat, 0.0)
+            finish("leg_knee_%d_%s" % (i, side), ball(knee, 0.044), ACCENT, root, mat, 0.0)
+            finish("leg_foot_%d_%s" % (i, side), prism(10, 0.045, 0.036, 0.0, 0.045, x=foot.x, y=foot.y), METAL_DEEP, root, mat, 0.0)
 
     # --- Armazón, balda y tablero ---
-    finish("apron", box((2 * HALF_X - 0.08, 2 * HALF_Y - 0.08, 0.12), (0.0, 0.0, TOP_Z - 0.1)), WOOD_DARK, root, mat, 0.012)
-    finish("shelf", box((2 * HALF_X - 0.2, 2 * HALF_Y - 0.14, 0.04), (0.0, 0.0, 0.3)), WOOD_DARK, root, mat, 0.008)
+    finish("apron", box((2 * HALF_X - 0.08, 2 * HALF_Y - 0.08, 0.12), (0.0, 0.0, TOP_Z - 0.1)), WOOD_DARK, root, mat, 0.02)
+    finish("shelf", box((2 * HALF_X - 0.2, 2 * HALF_Y - 0.14, 0.04), (0.0, 0.0, 0.3)), WOOD_DARK, root, mat, 0.012)
     for k, x in enumerate((-0.82, 0.82)):
-        finish("shelf_rail_%d" % k, box((0.05, 2 * HALF_Y - 0.12, 0.05), (x, 0.0, 0.3)), METAL_DARK, root, mat, 0.0)
+        # Sesión 58 (César: en las esquinas quedaba un hueco): llega hasta el borde de fuera de los travesaños largos.
+        # (sin caras comunes con los largos: acaba 4 mm antes de su cara de fuera; sesión 58, parpadeos)
+        finish("shelf_rail_%d" % k, box((0.05, 2 * (HALF_Y - 0.044), 0.05), (x, 0.0, 0.3)), METAL_DARK, root, mat, 0.012)
     # Travesaños de la balda a cada pata (César: la balda parecía flotar), con un tornillo en la pata.
     for i, x in enumerate((-0.72, 0.0, 0.72)):
         for side, sy in (("s", -1.0), ("n", 1.0)):
-            knee = Vector((x + 0.05 * (1 if x >= 0 else -1), sy * 0.46, 0.5))
-            foot = Vector((knee.x + 0.03 * (1 if x >= 0 else -1), sy * 0.44, 0.03))
+            _hip, knee, foot = leg_points(x, sy, leg_top)
             t = (knee.z - 0.3) / (knee.z - foot.z)
             on_leg = knee.lerp(foot, t)
-            finish("shelf_brace_%d_%s" % (i, side), strut((on_leg.x, sy * (HALF_Y - 0.08), 0.3), (on_leg.x, on_leg.y, 0.3), 0.04, 6),
+            finish("shelf_brace_%d_%s" % (i, side), strut((on_leg.x, sy * (HALF_Y - 0.07), 0.3), (on_leg.x, on_leg.y, 0.3), 0.04, 10),
                    METAL_DARK, root, mat, 0.0)
             finish("shelf_bolt_%d_%s" % (i, side), hex_rivet((on_leg.x, on_leg.y + sy * 0.03, 0.3), (0, sy, 0), r=0.02, depth=0.025),
                    ACCENT, root, mat, 0.0)
     # Travesaños a lo largo de los lados largos de la balda (norte y sur), de pata a pata.
     for side, sy in (("s", -1.0), ("n", 1.0)):
-        finish("shelf_long_rail_%s" % side, box((2 * HALF_X - 0.2, 0.04, 0.05), (0.0, sy * (HALF_Y - 0.06), 0.3)), METAL_DARK, root, mat, 0.0)
+        # Hasta el borde de fuera de los laterales (x = ±0,845): las cuatro esquinas quedan enteras.
+        # Algo más bajo que los laterales y 4 mm más largo, para que ninguna cara coincida con ellos (parpadeos).
+        finish("shelf_long_rail_%s" % side, box((2 * 0.849, 0.04, 0.044), (0.0, sy * (HALF_Y - 0.06), 0.3)), METAL_DARK, root, mat, 0.012)
         for x in (-0.4, 0.4):
             finish("shelf_long_rivet_%s_%d" % (side, int((x + 1) * 100)), hex_rivet((x, sy * (HALF_Y - 0.04), 0.3), (0, sy, 0), r=0.013),
                    METAL_DEEP, root, mat, 0.0)
     # Lingotes de cobre en la balda (decoración: de ahí sale el hilo).
-    for k, (x, y) in enumerate(((-0.4, -0.08), (-0.22, -0.08), (-0.31, 0.1))):
-        ingot = prism(4, 0.09, 0.07, 0.32, 0.37, x=x, y=y, angle=math.radians(45))
+    # Sesión 58 (César: pasaban desapercibidos): más grandes, como 1,6 veces.
+    for k, (x, y) in enumerate(((-0.46, -0.1), (-0.18, -0.1), (-0.32, 0.12))):
+        ingot = prism(4, 0.145, 0.115, 0.32, 0.40, x=x, y=y, angle=math.radians(45))
         bmesh.ops.scale(ingot, vec=(1.0, 0.55, 1.0), space=Matrix.Translation((-x, -y, 0.0)), verts=ingot.verts)
-        finish("ingot_%d" % k, ingot, COPPER, root, mat, 0.0)
-    finish("top", box((2 * HALF_X, 2 * HALF_Y, 0.08), (0.0, 0.0, TOP_Z - 0.04)), WOOD, root, mat, 0.012)
-    for k, y in enumerate((-0.13, 0.13)):
-        finish("top_joint_%d" % k, box((2 * HALF_X - 0.02, 0.012, 0.012), (0.0, y, TOP_Z + 0.001)), WOOD_DARK, root, mat, 0.0)
+        finish("ingot_%d" % k, ingot, COPPER, root, mat, 0.008)
+    # Tablero de tres tablas de tonos distintos (sesión 58: la madera con más vida), con juntas oscuras entre ellas.
+    finish("top", box((2 * HALF_X - 0.02, 2 * HALF_Y - 0.02, 0.05), (0.0, 0.0, TOP_Z - 0.055)), WOOD_DEEP, root, mat, 0.01)
+    plank_d = (2 * HALF_Y) / 3
+    for k, color in enumerate((WOOD, WOOD_LIGHT, WOOD)):
+        y = -HALF_Y + plank_d * (k + 0.5)
+        dz = (0.0, 0.004, -0.002)[k]
+        finish("top_plank_%d" % k, box((2 * HALF_X, plank_d - 0.012, 0.05), (0.0, y, TOP_Z - 0.025 + dz)), color, root, mat, 0.012)
     # Cantos reforzados con fleje y remaches.
     for side, sy in (("s", -1.0), ("n", 1.0)):
-        finish("edge_strap_%s" % side, box((2 * HALF_X + 0.01, 0.025, 0.06), (0.0, sy * (HALF_Y + 0.008), TOP_Z - 0.04)), METAL_DARK, root, mat, 0.006)
+        finish("edge_strap_%s" % side, box((2 * HALF_X + 0.01, 0.025, 0.06), (0.0, sy * (HALF_Y + 0.008), TOP_Z - 0.04)), METAL_DARK, root, mat, 0.01)
+        finish("edge_strap_lip_%s" % side, box((2 * HALF_X + 0.0, 0.028, 0.012), (0.0, sy * (HALF_Y + 0.008), TOP_Z - 0.008)), METAL_LIGHT, root, mat, 0.005)
         for x in (-0.75, -0.25, 0.25, 0.75):
             finish("edge_rivet_%s_%d" % (side, int((x + 1) * 100)), hex_rivet((x, sy * (HALF_Y + 0.022), TOP_Z - 0.04), (0, sy, 0), r=0.014),
                    METAL_DEEP, root, mat, 0.0)
     for side, sx in (("e", 1.0), ("w", -1.0)):
-        finish("edge_cap_%s" % side, box((0.025, 2 * HALF_Y + 0.04, 0.06), (sx * (HALF_X + 0.008), 0.0, TOP_Z - 0.04)), METAL_DARK, root, mat, 0.006)
+        finish("edge_cap_%s" % side, box((0.025, 2 * HALF_Y + 0.04, 0.06), (sx * (HALF_X + 0.008), 0.0, TOP_Z - 0.04)), METAL_DARK, root, mat, 0.01)
 
     # --- Panel de herramientas al fondo (norte), con agujeros hexagonales y dos herramientas ---
     for k, x in enumerate((-0.82, 0.82)):
-        finish("board_post_%d" % k, box((0.06, 0.06, 0.92), (x, HALF_Y - 0.05, TOP_Z + 0.46)), WOOD_DARK, root, mat, 0.008)
+        finish("board_post_%d" % k, box((0.06, 0.06, 0.92), (x, HALF_Y - 0.05, TOP_Z + 0.46)), WOOD_DARK, root, mat, 0.016)
     # Panel de tablas verticales (César: el panel liso parecía plano): un fondo oscuro que asoma por las juntas,
     # cinco tablas de tonos y gruesos un poco distintos, y dos listones clavados que las sujetan.
     board_y = HALF_Y - 0.05
-    finish("pegboard_back", box((1.58, 0.02, 0.62), (0.0, board_y + 0.012, TOP_Z + 0.5)), WOOD_DEEP, root, mat, 0.0)
+    finish("pegboard_back", box((1.58, 0.02, 0.6), (0.0, board_y + 0.012, TOP_Z + 0.5)), WOOD_DEEP, root, mat, 0.0)
     plank_w = 1.58 / 5
     for k in range(5):
         depth = 0.036 + (0.008 if k % 2 else 0.0) + (0.004 if k == 2 else 0.0)
         x = -0.79 + plank_w * (k + 0.5)
         color = (WOOD, WOOD_LIGHT, WOOD, WOOD_DARK, WOOD)[k]
-        finish("pegboard_plank_%d" % k, box((plank_w - 0.012, depth, 0.62 - 0.01 * (k % 2)), (x, board_y + 0.02 - depth * 0.5, TOP_Z + 0.5)), color, root, mat, 0.006)
+        finish("pegboard_plank_%d" % k, box((plank_w - 0.012, depth, 0.62 - 0.01 * (k % 2)), (x, board_y + 0.02 - depth * 0.5, TOP_Z + 0.5)), color, root, mat, 0.01)
     for k, z in enumerate((TOP_Z + 0.24, TOP_Z + 0.78)):
-        finish("pegboard_batten_%d" % k, box((1.52, 0.024, 0.06), (0.0, board_y - 0.036, z)), WOOD_DARK, root, mat, 0.006)
+        finish("pegboard_batten_%d" % k, box((1.52, 0.024, 0.06), (0.0, board_y - 0.036, z)), WOOD_DARK, root, mat, 0.009)
         for c in range(5):
             x = -0.79 + plank_w * (c + 0.5)
             finish("pegboard_nail_%d_%d" % (k, c), hex_rivet((x, board_y - 0.05, z), (0, -1, 0), r=0.011, depth=0.012), METAL_DEEP, root, mat, 0.0)
-    finish("pegboard_cap", box((1.72, 0.08, 0.05), (0.0, HALF_Y - 0.05, TOP_Z + 0.94)), METAL_DARK, root, mat, 0.008)
+    finish("pegboard_cap", box((1.72, 0.08, 0.05), (0.0, HALF_Y - 0.05, TOP_Z + 0.94)), METAL_DARK, root, mat, 0.014)
     for x in (-0.7, -0.4, 0.4, 0.7):
         finish("cap_rivet_%d" % int((x + 1) * 100), hex_rivet((x, HALF_Y - 0.09, TOP_Z + 0.94), (0, -1, 0), r=0.014), METAL_DEEP, root, mat, 0.0)
     # Emblema de la colonia INTEGRADO en el remate (César: que forme parte de la barra y tenga protagonismo):
@@ -338,59 +374,64 @@ def build() -> None:
             bmesh.ops.transform(hole, matrix=Matrix.Translation((x, HALF_Y - 0.075, z)) @ Matrix.Rotation(math.radians(90), 4, "X"), verts=hole.verts)
             finish("peg_hole_%d_%d" % (r_i, c_i), hole, METAL_DEEP, root, mat, 0.0)
     # Martillo (mango y cabeza hexagonal) y llave colgados en el centro.
-    finish("hammer_handle", box((0.03, 0.025, 0.34), (-0.12, HALF_Y - 0.09, TOP_Z + 0.48)), WOOD_DARK, root, mat, 0.0)
+    finish("hammer_handle", box((0.03, 0.025, 0.34), (-0.12, HALF_Y - 0.09, TOP_Z + 0.48)), WOOD_DARK, root, mat, 0.01)
     head = prism(6, 0.035, 0.035, -0.08, 0.08, angle=math.radians(30))
     bmesh.ops.transform(head, matrix=Matrix.Translation((-0.12, HALF_Y - 0.1, TOP_Z + 0.66)) @ Matrix.Rotation(math.radians(90), 4, "Y"), verts=head.verts)
-    finish("hammer_head", head, METAL, root, mat, 0.0)
-    finish("wrench_bar", box((0.035, 0.02, 0.3), (0.1, HALF_Y - 0.09, TOP_Z + 0.5)), METAL_LIGHT, root, mat, 0.0)
+    finish("hammer_head", head, METAL, root, mat, 0.006)
+    finish("wrench_bar", box((0.035, 0.02, 0.3), (0.1, HALF_Y - 0.09, TOP_Z + 0.5)), METAL_LIGHT, root, mat, 0.007)
     jaw = ring_x(-0.01, 0.01, 0.05, 0.025, 6, 0.0)
-    bmesh.ops.transform(jaw, matrix=Matrix.Translation((0.1, HALF_Y - 0.09, TOP_Z + 0.68)) @ Matrix.Rotation(math.radians(90), 4, "Z"), verts=jaw.verts)
+    bmesh.ops.transform(jaw, matrix=Matrix.Translation((0.1, HALF_Y - 0.093, TOP_Z + 0.68)) @ Matrix.Rotation(math.radians(90), 4, "Z"), verts=jaw.verts)
     finish("wrench_ring", jaw, METAL_LIGHT, root, mat, 0.0)
 
     # --- Tornillo de banco en la esquina suroeste ---
     vx, vy = -0.65, -HALF_Y + 0.08
-    finish("vise_base", box((0.2, 0.16, 0.06), (vx, vy + 0.04, TOP_Z + 0.03)), METAL_DARK, root, mat, 0.008)
-    finish("vise_jaw_back", box((0.2, 0.05, 0.12), (vx, vy + 0.1, TOP_Z + 0.12)), METAL, root, mat, 0.008)
-    finish("vise_jaw_front", box((0.2, 0.05, 0.12), (vx, vy - 0.02, TOP_Z + 0.12)), METAL, root, mat, 0.008)
-    finish("vise_screw", strut((vx, vy - 0.04, TOP_Z + 0.1), (vx, vy - 0.18, TOP_Z + 0.1), 0.025, 6), METAL_LIGHT, root, mat, 0.0)
-    finish("vise_handle", strut((vx - 0.09, vy - 0.18, TOP_Z + 0.1), (vx + 0.09, vy - 0.18, TOP_Z + 0.1), 0.02, 6), ACCENT, root, mat, 0.0)
+    # Sesión 58: base redondeada, mordazas con los cantos muy suaves, husillo redondo y palanca con bolitas.
+    finish("vise_base", prism(12, 0.1, 0.085, TOP_Z, TOP_Z + 0.06, x=vx, y=vy + 0.04), METAL_DARK, root, mat, 0.0)
+    finish("vise_jaw_back", box((0.2, 0.055, 0.12), (vx, vy + 0.1, TOP_Z + 0.12)), METAL, root, mat, 0.022)
+    finish("vise_jaw_front", box((0.2, 0.055, 0.12), (vx, vy - 0.02, TOP_Z + 0.12)), METAL, root, mat, 0.022)
+    for k, yy in enumerate((vy + 0.07, vy + 0.01)):
+        finish("vise_pad_%d" % k, box((0.18, 0.012, 0.03), (vx, yy, TOP_Z + 0.165)), METAL_LIGHT, root, mat, 0.004)
+    finish("vise_screw", strut((vx, vy - 0.04, TOP_Z + 0.1), (vx, vy - 0.18, TOP_Z + 0.1), 0.025, 12), METAL_LIGHT, root, mat, 0.0)
+    finish("vise_handle", strut((vx - 0.09, vy - 0.18, TOP_Z + 0.1), (vx + 0.09, vy - 0.18, TOP_Z + 0.1), 0.02, 10), ACCENT, root, mat, 0.0)
+    for k, dx in enumerate((-0.095, 0.095)):
+        finish("vise_knob_%d" % k, ball((vx + dx, vy - 0.18, TOP_Z + 0.1), 0.02), ACCENT, root, mat, 0.0)
 
     # --- Devanadora de bobinas con manivela ---
     for k, dx in enumerate((-0.16, 0.16)):
-        finish("winder_post_%d" % k, box((0.04, 0.1, 0.26), (SPOOL_X + dx, SPOOL_Y, TOP_Z + 0.13)), METAL_DARK, root, mat, 0.006)
-    finish("winder_base", box((0.42, 0.16, 0.04), (SPOOL_X, SPOOL_Y, TOP_Z + 0.02)), METAL, root, mat, 0.006)
+        finish("winder_post_%d" % k, box((0.04, 0.1, 0.25), (SPOOL_X + dx, SPOOL_Y, TOP_Z + 0.135)), METAL_DARK, root, mat, 0.014)
+    finish("winder_base", box((0.42, 0.16, 0.04), (SPOOL_X, SPOOL_Y, TOP_Z + 0.02)), METAL, root, mat, 0.014)
     spool_pos = Vector((SPOOL_X, SPOOL_Y, SPOOL_Z))
     spool = empty("spool_pivot", spool_pos, root, "ARROWS", 0.12)
-    parts = [finish("spool_axle", cylinder_x(SPOOL_X - 0.2, SPOOL_X + 0.2, 0.018, 6, SPOOL_Y, SPOOL_Z), METAL_LIGHT, root, mat, 0.0)]
+    parts = [finish("spool_axle", cylinder_x(SPOOL_X - 0.2, SPOOL_X + 0.2, 0.018, 10, SPOOL_Y, SPOOL_Z), METAL_LIGHT, root, mat, 0.0)]
     for k, dx in enumerate((-0.1, 0.1)):
-        parts.append(finish("spool_flange_%d" % k, cylinder_x(SPOOL_X + dx - 0.012, SPOOL_X + dx + 0.012, 0.11, 6, SPOOL_Y, SPOOL_Z), ACCENT, root, mat, 0.0))
-    parts.append(finish("spool_core", cylinder_x(SPOOL_X - 0.09, SPOOL_X + 0.09, 0.04, 6, SPOOL_Y, SPOOL_Z), WOOD_DARK, root, mat, 0.0))
+        parts.append(finish("spool_flange_%d" % k, cylinder_x(SPOOL_X + dx - 0.012, SPOOL_X + dx + 0.012, 0.11, 16, SPOOL_Y, SPOOL_Z), ACCENT, root, mat, 0.0))
+    parts.append(finish("spool_core", cylinder_x(SPOOL_X - 0.09, SPOOL_X + 0.09, 0.04, 12, SPOOL_Y, SPOOL_Z), WOOD_DARK, root, mat, 0.0))
     for obj in parts:
         hang(obj, spool, spool_pos)
     fill = empty("coil_fill_pivot", spool_pos, spool, "SPHERE", 0.05)
     fill.matrix_parent_inverse = Matrix.Translation(spool_pos).inverted()
-    hang(finish("coil_fill", cylinder_x(SPOOL_X - 0.088, SPOOL_X + 0.088, 0.09, 8, SPOOL_Y, SPOOL_Z), COPPER, root, mat, 0.0), fill, spool_pos)
+    hang(finish("coil_fill", cylinder_x(SPOOL_X - 0.088, SPOOL_X + 0.088, 0.09, 16, SPOOL_Y, SPOOL_Z), COPPER, root, mat, 0.0), fill, spool_pos)
     # Manivela al este, con su puño.
     crank_pos = Vector((SPOOL_X + 0.2, SPOOL_Y, SPOOL_Z))
     crank = empty("crank_pivot", crank_pos, root, "ARROWS", 0.08)
     for obj in (
-        finish("crank_arm", box((0.025, 0.03, 0.16), (SPOOL_X + 0.21, SPOOL_Y, SPOOL_Z - 0.07)), METAL, root, mat, 0.0),
-        finish("crank_grip", cylinder_x(SPOOL_X + 0.22, SPOOL_X + 0.3, 0.02, 6, SPOOL_Y, SPOOL_Z - 0.14), ACCENT, root, mat, 0.0),
+        finish("crank_arm", box((0.025, 0.03, 0.16), (SPOOL_X + 0.21, SPOOL_Y, SPOOL_Z - 0.07)), METAL, root, mat, 0.009),
+        finish("crank_grip", cylinder_x(SPOOL_X + 0.22, SPOOL_X + 0.3, 0.02, 10, SPOOL_Y, SPOOL_Z - 0.14), ACCENT, root, mat, 0.0),
     ):
         hang(obj, crank, crank_pos)
     # Flexo del Nexo sobre la devanadora: brazo articulado desde el poste del este y pantalla hexagonal.
     lamp = Vector((SPOOL_X + 0.05, SPOOL_Y + 0.04, TOP_Z + 0.62))
     elbow = Vector((0.62, HALF_Y - 0.12, TOP_Z + 0.88))
-    finish("lamp_arm_0", strut((0.79, HALF_Y - 0.05, TOP_Z + 0.82), elbow, 0.025, 6), METAL_DARK, root, mat, 0.0)
-    finish("lamp_arm_1", strut(elbow, lamp + Vector((0.0, 0.0, 0.1)), 0.022, 6), METAL_DARK, root, mat, 0.0)
-    finish("lamp_joint", prism(6, 0.03, 0.03, elbow.z - 0.025, elbow.z + 0.025, x=elbow.x, y=elbow.y), ACCENT, root, mat, 0.0)
-    finish("lamp_shade", prism(6, 0.1, 0.045, lamp.z, lamp.z + 0.1, x=lamp.x, y=lamp.y, angle=math.radians(30)), METAL, root, mat, 0.006)
+    finish("lamp_arm_0", strut((0.79, HALF_Y - 0.05, TOP_Z + 0.82), elbow, 0.025, 10), METAL_DARK, root, mat, 0.0)
+    finish("lamp_arm_1", strut(elbow, lamp + Vector((0.0, 0.0, 0.1)), 0.022, 10), METAL_DARK, root, mat, 0.0)
+    finish("lamp_joint", ball(elbow, 0.032), ACCENT, root, mat, 0.0)
+    finish("lamp_shade", prism(6, 0.1, 0.045, lamp.z, lamp.z + 0.1, x=lamp.x, y=lamp.y, angle=math.radians(30)), METAL, root, mat, 0.012)
     finish("work_lamp", prism(6, 0.05, 0.05, lamp.z - 0.02, lamp.z + 0.01, x=lamp.x, y=lamp.y, angle=math.radians(30)), GLASS, root, mat, 0.0)
     # Luz propia del flexo: Godot pone aquí un foco cálido que apunta hacia abajo (−Z) mientras fabrica.
     empty("lamp_light", (lamp.x, lamp.y, lamp.z - 0.03), root, "SINGLE_ARROW", 0.15).rotation_euler = (math.radians(180), 0.0, 0.0)
 
     # Hilo de cobre que llega desde una bobina de alimentación (fija) en la mesa.
-    finish("feed_reel", cylinder_x(-0.15, -0.05, 0.07, 8, SPOOL_Y + 0.12, TOP_Z + 0.07), COPPER_DARK, root, mat, 0.0)
+    finish("feed_reel", cylinder_x(-0.15, -0.05, 0.07, 16, SPOOL_Y + 0.12, TOP_Z + 0.07), COPPER_DARK, root, mat, 0.0)
     finish("feed_wire", strut((-0.05, SPOOL_Y + 0.12, TOP_Z + 0.1), (SPOOL_X - 0.05, SPOOL_Y, SPOOL_Z + 0.08), 0.01, 4), COPPER, root, mat, 0.0)
 
     tris = 0

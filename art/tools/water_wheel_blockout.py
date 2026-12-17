@@ -50,6 +50,7 @@ RIM_R = 1.0           # radio de los aros
 WHEEL_HALF = 0.3      # medio ancho de la rueda (en X); el canal mide 1 m
 SPOKES = 6
 PADDLES = 12
+RIM_SIDES = 24        # lados de los aros y la llanta (sesión 58: con 12 se veía a tramos rectos)
 WHEEL_X = -0.5        # centro de la columna de agua
 DYN_X = 0.53          # centro de la dinamo (columna de tierra)
 
@@ -59,27 +60,35 @@ def swatch_uv(row: int, col: int) -> Vector:
 
 
 def get_material():
-    mat = bpy.data.materials.get("palette")
-    if mat is not None:
-        return mat
+    # Paleta con su mapa de superficie (brillo por familia de color, D-105): así en Blender los metales se ven como en
+    # Godot (sesión 58). Se rehacen siempre los nodos.
+    mat = bpy.data.materials.get("palette") or bpy.data.materials.new("palette")
     img = bpy.data.images.load(TEXTURE, check_existing=True)
-    mat = bpy.data.materials.new("palette")
+    surface = bpy.data.images.load("//../../assets/textures/palette_surface.png", check_existing=True)
+    surface.colorspace_settings.name = "Non-Color"
     mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial"); out.location = (300, 0)
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled"); bsdf.location = (0, 0)
-    tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-350, 0)
+    tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-450, 150)
     tex.image = img
     tex.interpolation = "Closest"
-    bsdf.inputs["Roughness"].default_value = 0.8
+    stex = nt.nodes.new("ShaderNodeTexImage"); stex.location = (-450, -150)
+    stex.image = surface
+    stex.interpolation = "Closest"
+    sep = nt.nodes.new("ShaderNodeSeparateColor"); sep.location = (-200, -150)
     nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(stex.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Red"], bsdf.inputs["Metallic"])
+    nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     return mat
 
 
 def finish(name: str, bm: bmesh.types.BMesh, color, parent, material, bevel: float = 0.012, segments: int = 2):
-    if bevel <= 0.012:
+    # Sesión 58 (César: muy geométrico; regla D-443): bisel redondeado de 2 segmentos; los muy pequeños (< 9 mm), de 1.
+    if bevel < 0.009:
         segments = 1
     if bevel > 0.0:
         bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=segments, affect="EDGES",
@@ -271,16 +280,17 @@ def build() -> None:
     for k, sx in enumerate((-1.0, 1.0)):
         x0 = WHEEL_X + sx * WHEEL_HALF
         x1 = WHEEL_X + sx * (WHEEL_HALF - 0.07)
-        parts.append(finish("rim_%d" % k, ring_x(min(x0, x1), max(x0, x1), RIM_R, RIM_R - 0.1, PADDLES, AXLE_Z), WOOD_DARK, root, mat, 0.0))
+        parts.append(finish("rim_%d" % k, ring_x(min(x0, x1), max(x0, x1), RIM_R, RIM_R - 0.1, RIM_SIDES, AXLE_Z), WOOD_DARK, root, mat, 0.0))
         parts.append(finish("hoop_%d" % k, ring_x(WHEEL_X + sx * (WHEEL_HALF + 0.005) - 0.015, WHEEL_X + sx * (WHEEL_HALF + 0.005) + 0.015,
-                                                  RIM_R + 0.012, RIM_R - 0.03, PADDLES, AXLE_Z), METAL_DARK, root, mat, 0.0))
+                                                  RIM_R + 0.012, RIM_R - 0.03, RIM_SIDES, AXLE_Z), METAL_DARK, root, mat, 0.0))
         # Radios: de la maza al aro, en cada cara.
         for s in range(SPOKES):
             a = 2 * math.pi * s / SPOKES
             xs = WHEEL_X + sx * (WHEEL_HALF - 0.04)
             p0 = Vector((xs, 0.12 * math.cos(a), AXLE_Z + 0.12 * math.sin(a)))
             p1 = Vector((xs, (RIM_R - 0.06) * math.cos(a), AXLE_Z + (RIM_R - 0.06) * math.sin(a)))
-            parts.append(finish("spoke_%d_%d" % (k, s), strut(p0, p1, 0.06), WOOD, root, mat, 0.0))
+            # 0,056 (no 0,06): su cara de dentro no coincide con la del aro (sesión 58, parpadeos).
+            parts.append(finish("spoke_%d_%d" % (k, s), strut(p0, p1, 0.056), WOOD, root, mat, 0.008))
     # Paletas entre los dos aros, de punta un poco más larga que el aro.
     for s in range(PADDLES):
         a = 2 * math.pi * (s + 0.5) / PADDLES
@@ -289,14 +299,14 @@ def build() -> None:
         paddle = box((2 * WHEEL_HALF - 0.02, 0.045, WHEEL_R - RIM_R + 0.1), (0.0, 0.0, 0.0))
         rot = Matrix.Rotation(a - math.pi / 2, 4, "X")
         bmesh.ops.transform(paddle, matrix=Matrix.Translation(center) @ rot, verts=paddle.verts)
-        parts.append(finish("paddle_%d" % s, paddle, WOOD, root, mat, 0.0))
+        parts.append(finish("paddle_%d" % s, paddle, WOOD, root, mat, 0.008))
     # Maza y eje.
-    parts.append(finish("hub", cylinder_x(WHEEL_X - WHEEL_HALF - 0.02, WHEEL_X + WHEEL_HALF + 0.02, 0.16, 8, 0.0, AXLE_Z), METAL, root, mat, 0.0))
-    parts.append(finish("axle", cylinder_x(-0.93, DYN_X, 0.06, 8, 0.0, AXLE_Z), METAL_DARK, root, mat, 0.0))
+    parts.append(finish("hub", cylinder_x(WHEEL_X - WHEEL_HALF - 0.02, WHEEL_X + WHEEL_HALF + 0.02, 0.16, 16, 0.0, AXLE_Z), METAL, root, mat, 0.006))
+    parts.append(finish("axle", cylinder_x(-0.93, DYN_X, 0.06, 12, 0.0, AXLE_Z), METAL_DARK, root, mat, 0.0))
     for k, sx in enumerate((-1.0, 1.0)):
         parts.append(finish("hub_cap_%d" % k, hex_rivet((WHEEL_X + sx * (WHEEL_HALF + 0.03), 0.0, AXLE_Z), (sx, 0, 0), r=0.1, depth=0.03), ACCENT, root, mat, 0.0))
     # Brida de acople en la punta del eje, del lado del agua (para las futuras ruedas de extensión).
-    parts.append(finish("coupling", cylinder_x(-0.97, -0.92, 0.13, 6, 0.0, AXLE_Z), ACCENT, root, mat, 0.0))
+    parts.append(finish("coupling", cylinder_x(-0.97, -0.92, 0.13, 16, 0.0, AXLE_Z), ACCENT, root, mat, 0.006))
     for b in range(6):
         a = 2 * math.pi * (b + 0.5) / 6
         parts.append(finish("coupling_bolt_%d" % b, hex_rivet((-0.975, 0.09 * math.cos(a), AXLE_Z + 0.09 * math.sin(a)), (-1, 0, 0), r=0.016),
@@ -305,49 +315,54 @@ def build() -> None:
         hang(obj, pivot, pivot_pos)
 
     # --- Cojinete en la orilla, entre la rueda y la dinamo (hierro sobre un dado de piedra) ---
-    finish("bearing_block", box((0.22, 0.5, AXLE_Z - 0.16), (0.12, 0.0, (AXLE_Z - 0.16) / 2)), STONE, root, mat, 0.015)
+    # Fondo 2 mm sobre el suelo: no coincide con el de la losa de la dinamo (sesión 58, parpadeo visto desde abajo).
+    finish("bearing_block", box((0.22, 0.5, AXLE_Z - 0.162), (0.12, 0.0, (AXLE_Z - 0.16) / 2 + 0.001)), STONE, root, mat, 0.03)
     finish("bearing_block_joint", box((0.23, 0.51, 0.02), (0.12, 0.0, 0.45)), STONE_DARK, root, mat, 0.0)
-    finish("bearing", box((0.2, 0.26, 0.2), (0.12, 0.0, AXLE_Z - 0.06)), METAL, root, mat, 0.015)
-    finish("bearing_cap", cylinder_x(0.02, 0.22, 0.1, 8, 0.0, AXLE_Z + 0.02), METAL_DARK, root, mat, 0.0)
+    finish("bearing", box((0.2, 0.26, 0.2), (0.12, 0.0, AXLE_Z - 0.06)), METAL, root, mat, 0.03)
+    finish("bearing_cap", cylinder_x(0.016, 0.224, 0.1, 16, 0.0, AXLE_Z + 0.02), METAL_DARK, root, mat, 0.006)
     for dy in (-0.09, 0.09):
         finish("bearing_bolt_%d" % (dy > 0), hex_rivet((0.12, dy, AXLE_Z + 0.105), (0, 0, 1), r=0.022), METAL_DEEP, root, mat, 0.0)
 
     # --- Dinamo al este: carcasa segmentada (abdomen) con mirillas de bobinas de cobre ---
-    finish("dynamo_base", box((0.84, 1.3, 0.14), (DYN_X + 0.02, 0.0, 0.07)), STONE, root, mat, 0.015)
-    body = finish("dynamo_body", box((0.66, 0.96, 0.9), (DYN_X, 0.0, 0.14 + 0.45)), METAL, root, mat, 0.02)
+    finish("dynamo_base", box((0.84, 1.3, 0.14), (DYN_X + 0.02, 0.0, 0.07)), STONE, root, mat, 0.035)
+    body = finish("dynamo_body", box((0.66, 0.96, 0.9), (DYN_X, 0.0, 0.14 + 0.45)), METAL, root, mat, 0.045)
     # Anillos naranjas y tapa abombada segmentada.
     for k, z in enumerate((0.36, 0.84)):
-        finish("dynamo_ring_%d" % k, box((0.69, 0.99, 0.05), (DYN_X, 0.0, z)), ACCENT, root, mat, 0.006)
-    cap = prism(8, 0.46, 0.3, 1.04, 1.24, x=DYN_X, y=0.0, angle=math.radians(22.5))
+        finish("dynamo_ring_%d" % k, box((0.69, 0.99, 0.05), (DYN_X, 0.0, z)), ACCENT, root, mat, 0.012)
+    # Tapa (sesión 58): 16 lados en lugar de 8 y cantos suaves, para que no se vea a facetas.
+    cap = prism(16, 0.46, 0.3, 1.04, 1.24, x=DYN_X, y=0.0, angle=math.radians(11.25))
     bmesh.ops.scale(cap, vec=(0.75, 1.0, 1.0), space=Matrix.Translation((-DYN_X, 0.0, 0.0)), verts=cap.verts)
-    finish("dynamo_cap", cap, METAL_DEEP, root, mat, 0.01)
+    finish("dynamo_cap", cap, METAL_DEEP, root, mat, 0.02)
     # Mirillas al norte y al sur, con las bobinas (anillos de cobre) dentro.
     for side, sy in (("north", 1.0), ("south", -1.0)):
         cut_recess(body, (0.42, 0.1, 0.32), (DYN_X, sy * 0.48, 0.6), METAL_DEEP)
         # Mirilla abierta (sin cristal): dentro del hueco, tres bobinas de cobre de cara a ella.
         for c, cx in enumerate((DYN_X - 0.13, DYN_X, DYN_X + 0.13)):
-            coil = ring_x(-0.02, 0.02, 0.07, 0.03, 8, 0.0)
+            coil = ring_x(-0.02, 0.02, 0.07, 0.03, 12, 0.0)
             bmesh.ops.transform(coil, matrix=Matrix.Translation((cx, sy * 0.455, 0.6)) @ Matrix.Rotation(math.radians(90), 4, "Z"),
                                 verts=coil.verts)
             finish("coil_%s_%d" % (side, c), coil, COPPER, root, mat, 0.0)
-            finish("coil_core_%s_%d" % (side, c), cylinder_x(-0.03, 0.03, 0.03, 6, 0.0, 0.0), METAL_DARK, root, mat, 0.0)
+            finish("coil_core_%s_%d" % (side, c), cylinder_x(-0.026, 0.026, 0.03, 10, 0.0, 0.0), METAL_DARK, root, mat, 0.0)
             core = bpy.data.objects["coil_core_%s_%d" % (side, c)]
             core.data.transform(Matrix.Translation((cx, sy * 0.45, 0.6)) @ Matrix.Rotation(math.radians(90), 4, "Z"))
-        finish("window_frame_%s" % side, box((0.48, 0.02, 0.04), (DYN_X, sy * 0.485, 0.78)), METAL_DARK, root, mat, 0.0)
-        finish("window_frame_low_%s" % side, box((0.48, 0.02, 0.04), (DYN_X, sy * 0.485, 0.42)), METAL_DARK, root, mat, 0.0)
-        # Luces de estado arriba, una a cada lado.
-        finish("status_light_" + side, prism(6, 0.05, 0.035, 1.22, 1.3, x=DYN_X, y=sy * 0.3), GLASS, root, mat, 0.006)
-    # Emblema de la colonia pintado (crest.py) en la cara este de la dinamo, la que mira a tierra (donde
-    # está el jugador), entre los dos anillos naranjas.
-    crest.add_crest(finish, root, mat, (DYN_X + 0.33, 0.0, 0.6), (1.0, 0.0, 0.0), scale=0.85, style="painted")
+        # Marco alrededor de toda la mirilla (sesión 58, como las demás), 2 mm fuera del borde del hueco.
+        finish("window_frame_%s" % side, box((0.48, 0.02, 0.04), (DYN_X, sy * 0.485, 0.782)), METAL_DARK, root, mat, 0.006)
+        finish("window_frame_low_%s" % side, box((0.48, 0.02, 0.04), (DYN_X, sy * 0.485, 0.418)), METAL_DARK, root, mat, 0.006)
+        for k, dx in enumerate((0.228, -0.228)):
+            finish("window_frame_side_%s_%d" % (side, k), box((0.026, 0.018, 0.408), (DYN_X + dx, sy * 0.485, 0.6)), METAL_DARK, root, mat, 0.006)
+        # Luces de estado arriba, una a cada lado, apoyadas en la parte plana de la tapa (radio 0,3 menos su
+        # bisel; sesión 58: en y=0,3 se salían por el borde y dejaban un escalón). Hundidas 5 mm.
+        finish("status_light_" + side, prism(6, 0.05, 0.035, 1.235, 1.315, x=DYN_X, y=sy * 0.17), GLASS, root, mat, 0.006)
+    # Sesión 58 (César): sin emblema en esta cara; su sitio, entre los dos anillos naranjas, es ahora de la toma.
     # Donde entra el eje: un collarín.
-    finish("dynamo_collar", cylinder_x(DYN_X - 0.37, DYN_X - 0.31, 0.12, 8, 0.0, AXLE_Z), METAL_DARK, root, mat, 0.0)
+    finish("dynamo_collar", cylinder_x(DYN_X - 0.37, DYN_X - 0.315, 0.12, 16, 0.0, AXLE_Z), METAL_DARK, root, mat, 0.008)
     for dy in (-0.36, 0.36):
         for dz in (0.25, 0.95):
             finish("dynamo_rivet_%d_%d" % (dy > 0, int(dz * 100)), hex_rivet((DYN_X - 0.335, dy, dz), (-1, 0, 0), r=0.018), METAL_DEEP, root, mat, 0.0)
     # Toma del cable (sesión 36, Puertos-de-cable.md): centrada en la cara este de la dinamo (la de tierra),
-    # abajo, bajo el emblema. Sustituye al borne de poste y aislante.
-    cable_socket.add_socket(finish, root, mat, (0.86, 0.0, 0.27), (1.0, 0.0, 0.0))
+    # a media altura, entre los dos anillos naranjas (sesión 58: abajo quedaba demasiado baja). Sustituye al
+    # borne de poste y aislante.
+    cable_socket.add_socket(finish, root, mat, (0.86, 0.0, 0.6), (1.0, 0.0, 0.0))
     # Salpicaduras: donde las paletas suben del agua (la corriente va hacia −Y en Blender, el sur).
     empty("splash_origin", (WHEEL_X, -0.9, -0.02), root, "SPHERE", 0.06)
 

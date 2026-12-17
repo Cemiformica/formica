@@ -14,6 +14,11 @@ signal building_opened(view: BuildingView)
 
 ## Parámetro global del shader del césped (Project Settings → Shader Globals, C5.6): la hierba se aparta de Mira.
 const GRASS_PLAYER_PARAM: StringName = &"player_position"
+## Chorro de la sopladora sobre el césped y las plantas (sesión 58, D-507; `blower_air.gdshaderinc`): boca y fuerza, y
+## dirección. La boca sale de la cámara: un poco delante, a la derecha y abajo, donde va la herramienta.
+const BLOWER_AIR_PARAM: StringName = &"blower_air"
+const BLOWER_DIR_PARAM: StringName = &"blower_dir"
+const BLOWER_MOUTH_OFFSET: Vector3 = Vector3(0.15, -0.15, -0.4)   # en ejes de la cámara (m)
 
 @export_group("Movimiento")
 @export var walk_speed: float = 4.5 ## Velocidad al caminar (m/s; César: 5 se sentía rápido).
@@ -93,6 +98,7 @@ var planter: PlantController
 var dismantler: DismantleController
 ## Sopladora de los hornos manuales (sesión 57): se saca con «Fundir» y se guarda con Esc.
 var blower: BlowerController
+var _blower_air_sent: float = 0.0   # última fuerza del chorro enviada a los shaders
 ## Pisadas (sesión 28): pasos según lo que se pisa, golpe al aterrizar y crujido de cuerda al trepar.
 var footsteps: Footsteps
 ## El clic izquierdo de trabajar (talar, picar…) empezó con el ratón ya capturado. Así, el clic que solo
@@ -263,8 +269,22 @@ func _process(delta: float) -> void:
 	camera.fov = lerpf(camera.fov, target_fov, 1.0 - exp(-8.0 * delta))
 	# Césped (C5.6): los pies de Mira, con la posición suavizada para que la hierba no dé tirones.
 	RenderingServer.global_shader_parameter_set(GRASS_PLAYER_PARAM, get_global_transform_interpolated().origin)
+	_update_blower_air()
 	# La vista y el sonido cambian si la cámara está sumergida.
 	underwater.update(camera.global_position, level)
+
+
+## Chorro de la sopladora para el césped y las plantas (sesión 58, D-507): con el cono encendido, su boca, su fuerza y
+## hacia dónde sopla; apagado, solo se avisa una vez (fuerza 0) para no escribir los globales en cada fotograma.
+func _update_blower_air() -> void:
+	var air: float = arm.air_amount() if arm != null else 0.0
+	if air <= 0.0 and _blower_air_sent <= 0.0:
+		return
+	_blower_air_sent = air
+	var view: Transform3D = camera.global_transform
+	var mouth: Vector3 = view * BLOWER_MOUTH_OFFSET
+	RenderingServer.global_shader_parameter_set(BLOWER_AIR_PARAM, Vector4(mouth.x, mouth.y, mouth.z, air))
+	RenderingServer.global_shader_parameter_set(BLOWER_DIR_PARAM, -view.basis.z.normalized())
 
 
 ## Altura de la cámara apartada de la superficie del agua (sesión 38, César: con los ojos a medias se veía la cara de

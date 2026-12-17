@@ -59,27 +59,35 @@ def swatch_uv(row: int, col: int) -> Vector:
 
 
 def get_material():
-    mat = bpy.data.materials.get("palette")
-    if mat is not None:
-        return mat
+    # Paleta con su mapa de superficie (brillo por familia de color, D-105): así en Blender los metales se ven como en
+    # Godot (sesión 58). Se rehacen siempre los nodos.
+    mat = bpy.data.materials.get("palette") or bpy.data.materials.new("palette")
     img = bpy.data.images.load(TEXTURE, check_existing=True)
-    mat = bpy.data.materials.new("palette")
+    surface = bpy.data.images.load("//../../assets/textures/palette_surface.png", check_existing=True)
+    surface.colorspace_settings.name = "Non-Color"
     mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial"); out.location = (300, 0)
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled"); bsdf.location = (0, 0)
-    tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-350, 0)
+    tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-450, 150)
     tex.image = img
     tex.interpolation = "Closest"
-    bsdf.inputs["Roughness"].default_value = 0.8
+    stex = nt.nodes.new("ShaderNodeTexImage"); stex.location = (-450, -150)
+    stex.image = surface
+    stex.interpolation = "Closest"
+    sep = nt.nodes.new("ShaderNodeSeparateColor"); sep.location = (-200, -150)
     nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(stex.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Red"], bsdf.inputs["Metallic"])
+    nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     return mat
 
 
 def finish(name: str, bm: bmesh.types.BMesh, color, parent, material, bevel: float = 0.012, segments: int = 2):
-    if bevel <= 0.012:
+    # Sesión 58 (César: muy geométrico; regla D-443): bisel redondeado de 2 segmentos; los muy pequeños (< 9 mm), de 1.
+    if bevel < 0.009:
         segments = 1
     if bevel > 0.0:
         bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=segments, affect="EDGES",
@@ -176,10 +184,11 @@ def prism(sides: int, r_bottom: float, r_top: float, z0: float, z1: float, x=0.0
     return bm
 
 
-def strut(p0, p1, thick: float) -> bmesh.types.BMesh:
+def strut(p0, p1, thick: float, sides: int = 0) -> bmesh.types.BMesh:
+    # Barra recta de p0 a p1: caja o, con `sides`, tubo de ese número de lados (sesión 58: patas y antenas redondas).
     p0, p1 = Vector(p0), Vector(p1)
     d = p1 - p0
-    bm = box((thick, thick, d.length), (0.0, 0.0, d.length / 2))
+    bm = prism(sides, thick / 2, thick / 2, 0.0, d.length) if sides else box((thick, thick, d.length), (0.0, 0.0, d.length / 2))
     rot = Vector((0.0, 0.0, 1.0)).rotation_difference(d.normalized()).to_matrix().to_4x4()
     bmesh.ops.transform(bm, matrix=Matrix.Translation(p0) @ rot, verts=bm.verts)
     return bm
@@ -261,7 +270,8 @@ def place_reference_port() -> None:
     refs.objects.link(obj)
 
 
-def arch_segment_y(y0: float, y1: float, half_x: float, z0: float, rise: float, sides: int = 6) -> bmesh.types.BMesh:
+def arch_segment_y(y0: float, y1: float, half_x: float, z0: float, rise: float, sides: int = 14) -> bmesh.types.BMesh:
+    # Sesión 58: 14 tramos (antes 6) para que el caparazón se vea redondo.
     # Segmento de tapa abombada (como en la caja logística): medio polígono en el plano XZ, de y0 a y1.
     bm = bmesh.new()
     rings = []
@@ -293,20 +303,33 @@ def build() -> None:
     # --- Cabeza (sobre la veta): bastidor metálico de 4 pies, con el taladro a la vista por debajo ---
     for i, (sx, sy) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1))):
         fx, fy = sx * 0.3, hy + sy * 0.3
-        finish("foot_%d" % i, prism(6, 0.075, 0.065, 0.0, VEIN_TOP + 0.04, x=fx, y=fy), METAL_DEEP, root, mat, 0.0)
-        finish("leg_%d" % i, strut((fx, fy, VEIN_TOP + 0.03), (sx * 0.2, hy + sy * 0.2, 0.62), 0.06), METAL_DARK, root, mat, 0.008)
+        finish("foot_%d" % i, prism(12, 0.07, 0.058, 0.0, VEIN_TOP + 0.04, x=fx, y=fy), METAL_DEEP, root, mat, 0.012)
+        finish("leg_%d" % i, strut((fx, fy, VEIN_TOP + 0.03), (sx * 0.2, hy + sy * 0.2, 0.62), 0.06, 10), METAL_DARK, root, mat, 0.0)
     # Aro hexagonal del bastidor y carcasa del motor encima (grises del Nexo, como la placa y los puertos).
-    finish("frame_ring", ring_bm(0.27, 0.33, 0.58, 0.66), METAL_DARK, root, mat)
-    finish("housing", hex_box(0.3, 0.66, 1.08, y=hy), METAL, root, mat, 0.02)
-    finish("housing_band", ring_bm(0.3, 0.325, 0.82, 0.9), ACCENT, root, mat)
-    finish("housing_cap", prism(6, 0.27, 0.2, 1.08, 1.16, y=hy), METAL_DARK, root, mat, 0.01)
-    finish("housing_glass", box((0.18, 0.02, 0.08), (0.0, hy - 0.262, 0.97)), GLASS, root, mat, 0.0)
-    # Remaches hexagonales en las caras rectas sur y norte de la carcasa, a los lados (César).
+    # Sesión 58 (César: entre el aro y la carcasa quedaba un hueco): el bastidor es una placa maciza que se mete 3 cm
+    # en la carcasa, así la carcasa (de cantos redondeados) asienta en ella sin dejar ver nada por debajo.
+    finish("frame_ring", prism(6, 0.335, 0.315, 0.58, 0.69, y=hy), METAL_DARK, root, mat, 0.02)
+    housing = finish("housing", hex_box(0.3, 0.66, 1.08, y=hy), METAL, root, mat, 0.035)
+    # Franja arriba (sesión 58, César: a media altura se solapaba con la del conducto) y la mirilla, abajo, en su sitio.
+    finish("housing_band", ring_bm(0.3, 0.325, 0.96, 1.04), ACCENT, root, mat)
+    finish("housing_cap", prism(6, 0.27, 0.2, 1.08, 1.16, y=hy), METAL_DARK, root, mat, 0.02)
     apothem = 0.3 * math.cos(math.radians(30))
+    # Mirilla del motor en la cara sur (sesión 58, César: parecía una matrícula pegada): hundida en la carcasa, con
+    # marco alrededor y el cristal al fondo, como las del almacén.
+    gz, gw, gh = 0.8, 0.2, 0.1
+    face_y = hy - apothem
+    cut_recess(housing, (gw, 0.06, gh), (0.0, face_y, gz), METAL_DEEP)
+    finish("housing_glass", box((gw, 0.006, gh), (0.0, face_y + 0.026, gz)), GLASS, root, mat, 0.0)
+    for k, dz in enumerate((gh / 2 + 0.014, -gh / 2 - 0.014)):   # 2 mm fuera del borde del hueco: sin caras comunes
+        finish("housing_glass_frame_%d" % k, box((gw + 0.06, 0.02, 0.024), (0.0, face_y - 0.004, gz + dz)), METAL_DARK, root, mat, 0.004)
+    for k, dx in enumerate((gw / 2 + 0.015, -gw / 2 - 0.015)):
+        finish("housing_glass_frame_%d" % (k + 2), box((0.024, 0.018, gh + 0.03), (dx, face_y - 0.004, gz)), METAL_DARK, root, mat, 0.004)
+    # Remaches hexagonales en las caras rectas sur y norte de la carcasa, a los lados (César): por encima y por
+    # debajo del marco de la mirilla y por debajo de la franja.
     for side, sy in (("s", -1.0), ("n", 1.0)):
         for dx in (-0.12, 0.12):
-            for dz in (0.74, 1.02):
-                finish("rivet_%s_%d_%d" % (side, dx > 0, dz > 0.9), hex_rivet((dx, hy + sy * apothem, dz), (0, sy, 0)),
+            for dz in (0.7, 0.92):
+                finish("rivet_%s_%d_%d" % (side, dx > 0, dz > 0.8), hex_rivet((dx, hy + sy * apothem, dz), (0, sy, 0)),
                        METAL_DEEP, root, mat, 0.0)
     # Antenas de hormiga en la cabeza (como las de la caja logística, César), inclinadas hacia la veta, con
     # la luz de estado en la punta: verde si al almacén le cabe algo más, ámbar si está lleno.
@@ -314,10 +337,14 @@ def build() -> None:
         p0 = Vector((sx * 0.13, hy - 0.08, 1.15))
         p1 = Vector((sx * 0.21, hy - 0.2, 1.3))
         p2 = Vector((sx * 0.31, hy - 0.33, 1.35))
-        finish("antenna_%s_socket" % side, prism(6, 0.04, 0.032, p0.z - 0.05, p0.z + 0.01, x=p0.x, y=p0.y), METAL_DEEP, root, mat, 0.0)
-        finish("antenna_%s_0" % side, strut(p0, p1, 0.03), METAL_DARK, root, mat, 0.0)
-        finish("antenna_%s_1" % side, strut(p1, p2, 0.026), METAL_DARK, root, mat, 0.0)
-        finish("antenna_%s_joint" % side, prism(6, 0.026, 0.026, p1.z - 0.02, p1.z + 0.02, x=p1.x, y=p1.y), ACCENT, root, mat, 0.0)
+        # Sesión 58: redondas (tubos de 10 lados, codo en bola, base de 12 lados), como las de la caja logística.
+        finish("antenna_%s_socket" % side, prism(12, 0.04, 0.03, p0.z - 0.05, p0.z + 0.01, x=p0.x, y=p0.y), METAL_DEEP, root, mat, 0.008)
+        finish("antenna_%s_0" % side, strut(p0, p1, 0.03, 10), METAL_DARK, root, mat, 0.0)
+        finish("antenna_%s_1" % side, strut(p1, p2, 0.026, 10), METAL_DARK, root, mat, 0.0)
+        joint = bmesh.new()
+        bmesh.ops.create_uvsphere(joint, u_segments=10, v_segments=6, radius=0.027)
+        bmesh.ops.translate(joint, vec=p1, verts=joint.verts)
+        finish("antenna_%s_joint" % side, joint, ACCENT, root, mat, 0.0)
         finish("status_light_" + side, prism(6, 0.04, 0.028, p2.z - 0.015, p2.z + 0.05, x=p2.x, y=p2.y), GLASS, root, mat, 0.006)
     # Toma del cable (sesión 36, Puertos-de-cable.md): arriba de la cabeza, mirando al cielo, delante de las
     # antenas vista desde la salida (al norte), donde estaba el borne de poste y aislante (César).
@@ -340,9 +367,9 @@ def build() -> None:
     empty("dust_origin", (0.0, hy, VEIN_TOP), root, "SPHERE", 0.05)
 
     # --- Conducto cerrado: de la carcasa al almacén (el mineral pasa por dentro) ---
-    finish("duct", box((0.18, 0.5, 0.16), (0.0, -0.08, 0.78)), METAL_DARK, root, mat, 0.012)
+    finish("duct", box((0.18, 0.5, 0.16), (0.0, -0.08, 0.78)), METAL_DARK, root, mat, 0.035)
     for i, y in enumerate((-0.2, 0.06)):
-        finish("duct_band_%d" % i, box((0.21, 0.035, 0.19), (0.0, y, 0.78)), ACCENT, root, mat, 0.0)
+        finish("duct_band_%d" % i, box((0.21, 0.035, 0.19), (0.0, y, 0.78)), ACCENT, root, mat, 0.012)
 
     # --- Cola: cámara de almacén como la de la caja logística (César) ---
     # Abajo, una caja metálica de la misma altura que el marco del puerto (0,62 m), plana por detrás y a ras
@@ -354,19 +381,23 @@ def build() -> None:
     store_y0, store_y1 = 0.12, 0.735
     trim_y0, trim_y1 = 0.1, 0.76
     trim_len, trim_mid = trim_y1 - trim_y0, (trim_y0 + trim_y1) / 2
-    half_x, z0, z1 = 0.4, 0.07, 0.62
+    # Sesión 58 (como la caja logística): el almacén, del ancho del marco del puerto (0,88), y el zócalo y la franja
+    # acaban 4 mm antes de su cara trasera (asomaban por la esquina redondeada de abajo del marco).
+    half_x, z0, z1 = 0.44, 0.07, 0.62
+    foot_y1 = store_y1 - 0.004
+    foot_len, foot_mid = foot_y1 - trim_y0, (trim_y0 + foot_y1) / 2
     store = finish("store", box((2 * half_x, store_y1 - store_y0, z1 - z0), (0.0, STORE_Y, (z0 + z1) / 2)), METAL, root, mat, 0.02)
-    finish("store_base", box((2 * half_x + 0.04, trim_len, z0 + 0.02), (0.0, trim_mid, (z0 + 0.02) / 2)), METAL_DEEP, root, mat, 0.01)
-    finish("store_band", box((2 * half_x + 0.02, trim_len, 0.05), (0.0, trim_mid, z0 + 0.1)), ACCENT, root, mat, 0.006)
-    finish("store_rim", box((2 * half_x + 0.04, trim_len, 0.05), (0.0, trim_mid, z1 + 0.02)), METAL_DARK, root, mat, 0.01)
+    finish("store_base", box((2 * half_x + 0.04, foot_len, z0 + 0.02), (0.0, foot_mid, (z0 + 0.02) / 2)), METAL_DEEP, root, mat, 0.012)
+    finish("store_band", box((2 * half_x + 0.02, foot_len, 0.05), (0.0, foot_mid, z0 + 0.1)), ACCENT, root, mat, 0.006)
+    finish("store_rim", box((2 * half_x + 0.04, trim_len, 0.05), (0.0, trim_mid, z1 + 0.02)), METAL_DARK, root, mat, 0.014)
     # Caparazón: 3 segmentos con 2 anillos naranjas (como la caja logística y la tapa del arcón).
     shell_z = z1 + 0.045
     segs = [(trim_y0, 0.3, 0.85), (0.34, 0.52, 1.0), (0.56, trim_y1, 0.7)]
     for k, (y0, y1, scale) in enumerate(segs):
         finish("shell_%d" % k, arch_segment_y(y0, y1, (half_x + 0.02) * (0.9 + 0.1 * scale), shell_z, 0.3 * scale),
-               METAL_DEEP, root, mat, 0.012)
+               METAL_DEEP, root, mat, 0.015)
     for k, (y0, y1) in enumerate(((0.29, 0.35), (0.51, 0.57))):
-        finish("shell_ring_%d" % k, arch_segment_y(y0, y1, half_x + 0.035, shell_z, 0.3 + 0.025), ACCENT, root, mat, 0.006)
+        finish("shell_ring_%d" % k, arch_segment_y(y0, y1, half_x + 0.035, shell_z, 0.3 + 0.025), ACCENT, root, mat, 0.008)
 
     # Mirillas HUNDIDAS en los costados este y oeste (César), con un marco arriba y abajo y el mineral dentro.
     win_z, win_h, win_w = 0.3, 0.14, 0.32
@@ -375,7 +406,12 @@ def build() -> None:
         for k, dz in enumerate((win_h / 2 + 0.015, -win_h / 2 - 0.015)):
             finish("store_window_frame_%s_%d" % (side, k), box((0.02, win_w + 0.08, 0.03), (sx * (half_x + 0.005), STORE_Y, win_z + dz)),
                    METAL_DARK, root, mat, 0.004)
-        finish("store_window_" + side, box((0.01, win_w, win_h), (sx * (half_x - 0.045), STORE_Y, win_z)), GLASS, root, mat, 0.0)
+        # Lados del marco (sesión 58: que rodee toda la ventana), sin caras en común con los de arriba y abajo.
+        for k, dy in enumerate((win_w / 2 + 0.03, -win_w / 2 - 0.03)):
+            finish("store_window_frame_%s_%d" % (side, k + 2), box((0.018, 0.026, win_h + 0.05), (sx * (half_x + 0.005), STORE_Y + dy, win_z)),
+                   METAL_DARK, root, mat, 0.004)
+        # El cristal (opaco en Godot: fondo de la mirilla), delgado y al fondo; el mineral, 6 mm por delante (sesión 58).
+        finish("store_window_" + side, box((0.006, win_w, win_h), (sx * (half_x - 0.046), STORE_Y, win_z)), GLASS, root, mat, 0.0)
         for dy in (-0.25, 0.25):
             finish("store_rivet_%s_%d" % (side[0], dy > 0), hex_rivet((sx * (half_x + 0.004), STORE_Y + dy, win_z), (sx, 0, 0), r=0.016),
                    METAL_DEEP, root, mat, 0.0)
@@ -385,8 +421,8 @@ def build() -> None:
     fill_pos = Vector((0.0, STORE_Y, win_z - win_h / 2))
     fill = empty("store_fill_pivot", fill_pos, root, "ARROWS", 0.08)
     for side, sx in (("east", 1.0), ("west", -1.0)):
-        # En el mismo plano que el cristal (apenas 1 mm por delante): parece que el cristal se llena.
-        ore = finish("store_ore_" + side, box((0.012, win_w, win_h), (sx * (half_x - 0.044), STORE_Y, win_z)), ORE, root, mat, 0.0)
+        # Por delante del cristal y algo más pequeño, sin caras en común (sesión 58): parece que la mirilla se llena.
+        ore = finish("store_ore_" + side, box((0.006, win_w - 0.01, win_h - 0.01), (sx * (half_x - 0.038), STORE_Y, win_z)), ORE, root, mat, 0.0)
         ore.parent = fill
         ore.matrix_parent_inverse = Matrix.Translation(fill_pos).inverted()
 

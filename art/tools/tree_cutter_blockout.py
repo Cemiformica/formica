@@ -54,27 +54,35 @@ def swatch_uv(row: int, col: int) -> Vector:
 
 
 def get_material():
-    mat = bpy.data.materials.get("palette")
-    if mat is not None:
-        return mat
+    # Paleta con su mapa de superficie (brillo por familia de color, D-105): así en Blender los metales se ven como en
+    # Godot (sesión 58). Se rehacen siempre los nodos.
+    mat = bpy.data.materials.get("palette") or bpy.data.materials.new("palette")
     img = bpy.data.images.load(TEXTURE, check_existing=True)
-    mat = bpy.data.materials.new("palette")
+    surface = bpy.data.images.load("//../../assets/textures/palette_surface.png", check_existing=True)
+    surface.colorspace_settings.name = "Non-Color"
     mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial"); out.location = (300, 0)
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled"); bsdf.location = (0, 0)
-    tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-350, 0)
+    tex = nt.nodes.new("ShaderNodeTexImage"); tex.location = (-450, 150)
     tex.image = img
     tex.interpolation = "Closest"
-    bsdf.inputs["Roughness"].default_value = 0.8
+    stex = nt.nodes.new("ShaderNodeTexImage"); stex.location = (-450, -150)
+    stex.image = surface
+    stex.interpolation = "Closest"
+    sep = nt.nodes.new("ShaderNodeSeparateColor"); sep.location = (-200, -150)
     nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(stex.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Red"], bsdf.inputs["Metallic"])
+    nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     return mat
 
 
 def finish(name: str, bm: bmesh.types.BMesh, color, parent, material, bevel: float = 0.012, segments: int = 2):
-    if bevel <= 0.012:
+    # Sesión 58 (César: muy geométrico; regla D-443): bisel redondeado de 2 segmentos; los muy pequeños (< 9 mm), de 1.
+    if bevel < 0.009:
         segments = 1
     if bevel > 0.0:
         bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=segments, affect="EDGES",
@@ -278,6 +286,13 @@ def jaw_rib_outline(sx: float):
     return pts
 
 
+def ball(center, r: float) -> bmesh.types.BMesh:
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=10, v_segments=6, radius=r)
+    bmesh.ops.translate(bm, vec=Vector(center), verts=bm.verts)
+    return bm
+
+
 def build() -> None:
     clear_previous()
     mat = get_material()
@@ -285,18 +300,18 @@ def build() -> None:
 
     # --- Patas y chasis: un cuerpo bajo y largo, como el tórax de la hormiga ---
     for i, (fx, fy) in enumerate(((1.3, 0.1), (-1.3, 0.1), (1.3, -0.15), (-1.3, -0.15), (0.6, -0.15), (-0.6, -0.15))):
-        finish("foot_%d" % i, prism(6, 0.075, 0.065, 0.0, 0.1, x=fx, y=fy), METAL_DEEP, root, mat, 0.0)
+        finish("foot_%d" % i, prism(12, 0.075, 0.062, 0.0, 0.1, x=fx, y=fy), METAL_DEEP, root, mat, 0.0)
     depth, mid_y = BODY_Y1 - BODY_Y0, (BODY_Y0 + BODY_Y1) / 2
-    finish("chassis", box((2.84, depth, 0.36), (0.0, mid_y, 0.27)), METAL, root, mat, 0.02)
+    finish("chassis", box((2.84, depth, 0.36), (0.0, mid_y, 0.27)), METAL, root, mat, 0.035)
     # Faldón, franja y tapa sobresalen alrededor, salvo detrás en la casilla central: ahí está el puerto
     # de salida y nada puede pasar de y = −0,25 (si no, asoman por su boca; César).
     def trim_outline(out: float):
         hx, notch, y_in = 1.42 + out, 0.45, BODY_Y0 + 0.004
         return [(-hx, BODY_Y0 - out), (-notch, BODY_Y0 - out), (-notch, y_in), (notch, y_in), (notch, BODY_Y0 - out),
                 (hx, BODY_Y0 - out), (hx, BODY_Y1 + out), (-hx, BODY_Y1 + out)]
-    finish("chassis_skirt", slab(trim_outline(0.02), 0.08, 0.14), METAL_DARK, root, mat, 0.0)
-    finish("chassis_band", slab(trim_outline(0.015), 0.33, 0.39), ACCENT, root, mat, 0.0)
-    finish("chassis_top", slab(trim_outline(0.02), BODY_TOP - 0.05, BODY_TOP), METAL_DARK, root, mat, 0.0)
+    finish("chassis_skirt", slab(trim_outline(0.02), 0.08, 0.14), METAL_DARK, root, mat, 0.012)
+    finish("chassis_band", slab(trim_outline(0.015), 0.33, 0.39), ACCENT, root, mat, 0.008)
+    finish("chassis_top", slab(trim_outline(0.02), BODY_TOP - 0.05, BODY_TOP), METAL_DARK, root, mat, 0.014)
     # Paneles en los costados largos, uno por casilla (César: que no sea una plancha lisa de 3 m), con dos
     # tornillos. Detrás, el de en medio no: ahí va el puerto de salida. Delante, en medio, una
     # rejilla de ventilación junto a la cabeza.
@@ -308,11 +323,11 @@ def build() -> None:
                 continue
             if cx == 0.0:
                 finish("grille_frame", box((0.62, 0.016, 0.17), (0.0, y + 0.008, 0.235)), METAL_DARK, root, mat, 0.004)
-                finish("grille_back", box((0.54, 0.02, 0.12), (0.0, y + 0.01, 0.235)), GRILLE_DEEP, root, mat, 0.0)
+                finish("grille_back", box((0.54, 0.02, 0.12), (0.0, y + 0.013, 0.235)), GRILLE_DEEP, root, mat, 0.0)
                 for j in range(4):
-                    finish("grille_slat_%d" % j, box((0.54, 0.03, 0.014), (0.0, y + 0.012, 0.19 + j * 0.03)), METAL, root, mat, 0.0)
+                    finish("grille_slat_%d" % j, box((0.536, 0.03, 0.014), (0.0, y + 0.012, 0.19 + j * 0.03)), METAL, root, mat, 0.0)
                 continue
-            finish("panel_%s_%d" % (side, k), box((0.86, 0.014, 0.16), (cx, y + sy * 0.007, 0.235)), PANEL, root, mat, 0.0)
+            finish("panel_%s_%d" % (side, k), box((0.86, 0.014, 0.16), (cx, y + sy * 0.007, 0.235)), PANEL, root, mat, 0.005)
             # Dos tornillos en esquinas opuestas (con cuatro se pasaba del presupuesto de triángulos).
             for dx, z in ((-0.38, 0.29), (0.38, 0.18)):
                 finish("panel_bolt_%s_%d_%d" % (side, k, dx > 0),
@@ -328,27 +343,27 @@ def build() -> None:
     core_x, core_y0, core_y1, core_top = 0.46, -0.255, 0.2, 0.66
     core_mid = (core_y0 + core_y1) / 2
     finish("core", box((2 * core_x, core_y1 - core_y0, core_top - 0.3), (0.0, core_mid, (core_top + 0.3) / 2)),
-           METAL, root, mat, 0.015)
+           METAL, root, mat, 0.03)
     # Tapa oscura con reborde naranja, como el chasis, donde se asienta el cuello.
     finish("core_band", box((2 * core_x + 0.02, core_y1 - core_y0 + 0.012, 0.03), (0.0, core_mid, core_top - 0.04)),   # justo bajo la tapa (César)
-           ACCENT, root, mat, 0.0)
+           ACCENT, root, mat, 0.006)
     finish("core_top", box((2 * core_x + 0.03, core_y1 - core_y0 + 0.02, 0.035), (0.0, core_mid + 0.004, core_top + 0.005)),
-           METAL_DARK, root, mat, 0.008)
+           METAL_DARK, root, mat, 0.014)
     # Un tornillo en cada costado, mirando a las bandejas.
     for sx in (-1.0, 1.0):
         finish("core_bolt_%d" % (sx > 0), hex_rivet((sx * (core_x + 0.004), core_mid, 0.56), (sx, 0, 0), r=0.016, depth=0.014),
                METAL_DEEP, root, mat, 0.0)
 
     # --- Cabeza de hormiga, en el centro, mirando a la arboleda ---
-    finish("neck", prism(6, 0.24, 0.22, 0.47, 0.57, y=0.02), METAL_DARK, root, mat, 0.01)
+    finish("neck", prism(6, 0.24, 0.22, 0.47, 0.57, y=0.02), METAL_DARK, root, mat, 0.02)
     head = prism(6, 0.3, 0.34, 0.55, 0.98, y=0.06)
-    finish("head", head, METAL, root, mat, 0.02)
+    finish("head", head, METAL, root, mat, 0.035)
     finish("head_band", prism(6, 0.345, 0.345, 0.7, 0.745, y=0.06), ACCENT, root, mat, 0.006)   # justo sobre la tapa del cuerpo (César)
     # Caparazón oscuro abombado sobre la cabeza, con su reborde naranja (como los almacenes, César).
     finish("head_rim", prism(6, 0.36, 0.36, 0.965, 1.0, y=0.06), ACCENT, root, mat, 0.006)
     finish("head_cap", prism(6, 0.35, 0.29, 0.995, 1.07, y=0.06), METAL_DEEP, root, mat, 0.012)
-    finish("head_cap_top", prism(6, 0.29, 0.17, 1.07, 1.13, y=0.06), METAL_DEEP, root, mat, 0.0)
-    finish("head_cap_crown", prism(6, 0.17, 0.08, 1.13, 1.16, y=0.06), METAL_DEEP, root, mat, 0.0)
+    finish("head_cap_top", prism(6, 0.29, 0.17, 1.07, 1.13, y=0.06), METAL_DEEP, root, mat, 0.012)
+    finish("head_cap_crown", prism(6, 0.17, 0.08, 1.13, 1.16, y=0.06), METAL_DEEP, root, mat, 0.008)
     # Ojos compuestos: cúpulas facetadas de cristal oscuro (brillan), más grandes, a los lados de la cara.
     for side, sx in (("east", 1.0), ("west", -1.0)):
         eye = prism(6, 0.075, 0.042, -0.02, 0.04, angle=math.radians(30))
@@ -382,13 +397,14 @@ def build() -> None:
         # Godot balancea «antenna_pivot_…» mientras trabaja, como una hormiga tanteando (César);
         # la luz de estado cuelga de él y se mueve con la antena.
         pivot = empty("antenna_pivot_" + side, p0, root, "ARROWS", 0.08)
-        finish("antenna_%s_socket" % side, prism(6, 0.065, 0.055, p0.z - 0.04, p0.z + 0.02, x=p0.x, y=p0.y), METAL_DARK, root, mat, 0.0)
-        finish("antenna_%s_collar" % side, prism(6, 0.045, 0.045, p0.z + 0.02, p0.z + 0.045, x=p0.x, y=p0.y), ACCENT, root, mat, 0.0)
+        # Sesión 58: antenas redondas (bases de 12 lados, tubos de 10, codo en bola).
+        finish("antenna_%s_socket" % side, prism(12, 0.065, 0.052, p0.z - 0.04, p0.z + 0.02, x=p0.x, y=p0.y), METAL_DARK, root, mat, 0.0)
+        finish("antenna_%s_collar" % side, prism(12, 0.045, 0.045, p0.z + 0.021, p0.z + 0.045, x=p0.x, y=p0.y), ACCENT, root, mat, 0.006)
         for obj in (
-            finish("antenna_%s_0" % side, strut(p0, p1, 0.035, 6), METAL_DARK, root, mat, 0.0),
-            finish("antenna_%s_1" % side, strut(p1, p2, 0.03, 6), METAL_DARK, root, mat, 0.0),
-            finish("antenna_%s_joint" % side, prism(6, 0.03, 0.03, p1.z - 0.025, p1.z + 0.025, x=p1.x, y=p1.y), ACCENT, root, mat, 0.0),
-            finish("status_light_" + side, prism(6, 0.05, 0.035, p2.z - 0.02, p2.z + 0.06, x=p2.x, y=p2.y), GLASS, root, mat, 0.0),
+            finish("antenna_%s_0" % side, strut(p0, p1, 0.035, 10), METAL_DARK, root, mat, 0.0),
+            finish("antenna_%s_1" % side, strut(p1, p2, 0.03, 10), METAL_DARK, root, mat, 0.0),
+            finish("antenna_%s_joint" % side, ball(p1, 0.032), ACCENT, root, mat, 0.0),
+            finish("status_light_" + side, prism(6, 0.05, 0.035, p2.z - 0.02, p2.z + 0.06, x=p2.x, y=p2.y), GLASS, root, mat, 0.008),
         ):
             hang(obj, pivot, p0)
 
@@ -397,7 +413,7 @@ def build() -> None:
         pivot_pos = Vector((sx * JAW_PIVOT[0], JAW_PIVOT[1], JAW_Z))
         pivot = empty("jaw_pivot_" + side, pivot_pos, root, "ARROWS", 0.12)
         pts = [(pivot_pos.x + x, pivot_pos.y + y) for (x, y) in jaw_outline(sx)]
-        blade = finish("jaw_" + side, slab(pts, JAW_Z - 0.075, JAW_Z + 0.075), METAL_DARK, root, mat, 0.0)
+        blade = finish("jaw_" + side, slab(pts, JAW_Z - 0.075, JAW_Z + 0.075), METAL_DARK, root, mat, 0.008)
         hang(blade, pivot, pivot_pos)
         # Filo de metal claro que asoma por todo el borde, dientes incluidos (César).
         edge = slab(grow_outline(pts, 0.014), JAW_Z - 0.022, JAW_Z + 0.022)
@@ -405,18 +421,18 @@ def build() -> None:
         # Filo metálico en el borde de dentro de la punta y nervio por encima.
         rib_pts = [(pivot_pos.x + x, pivot_pos.y + y) for (x, y) in jaw_rib_outline(sx)]
         rib = slab(rib_pts, JAW_Z + 0.07, JAW_Z + 0.095)
-        hang(finish("jaw_rib_" + side, rib, ACCENT, root, mat, 0.0), pivot, pivot_pos)
-        hinge = prism(6, 0.08, 0.08, JAW_Z - 0.095, JAW_Z + 0.095, x=pivot_pos.x, y=pivot_pos.y)
-        finish("jaw_hinge_" + side, hinge, METAL_DARK, root, mat, 0.0)
-        finish("jaw_washer_" + side, prism(8, 0.065, 0.065, JAW_Z + 0.095, JAW_Z + 0.112, x=pivot_pos.x, y=pivot_pos.y),
+        hang(finish("jaw_rib_" + side, rib, ACCENT, root, mat, 0.006), pivot, pivot_pos)
+        hinge = prism(12, 0.08, 0.08, JAW_Z - 0.094, JAW_Z + 0.094, x=pivot_pos.x, y=pivot_pos.y)
+        finish("jaw_hinge_" + side, hinge, METAL_DARK, root, mat, 0.008)   # sesión 58: un segmento (triángulos)
+        finish("jaw_washer_" + side, prism(16, 0.065, 0.065, JAW_Z + 0.095, JAW_Z + 0.112, x=pivot_pos.x, y=pivot_pos.y),
                COPPER, root, mat, 0.0)
         finish("jaw_bolt_" + side, hex_rivet((pivot_pos.x, pivot_pos.y, JAW_Z + 0.122), (0, 0, 1), r=0.045, depth=0.035),
                METAL_DEEP, root, mat, 0.0)
-        finish("jaw_washer_low_" + side, prism(8, 0.065, 0.065, JAW_Z - 0.112, JAW_Z - 0.095, x=pivot_pos.x, y=pivot_pos.y),
+        finish("jaw_washer_low_" + side, prism(16, 0.065, 0.065, JAW_Z - 0.112, JAW_Z - 0.095, x=pivot_pos.x, y=pivot_pos.y),
                COPPER, root, mat, 0.0)
         # Brazo que une la bisagra a la cabeza.
-        finish("jaw_arm_" + side, strut((sx * 0.08, 0.1, JAW_Z), (pivot_pos.x, pivot_pos.y - 0.02, JAW_Z), 0.09),
-               METAL_DARK, root, mat, 0.008)
+        finish("jaw_arm_" + side, strut((sx * 0.08, 0.1, JAW_Z), (pivot_pos.x, pivot_pos.y - 0.02, JAW_Z), 0.09, 12),
+               METAL_DARK, root, mat, 0.0)
     # Donde muerde la mandíbula sale el serrín (fijo).
     empty("chips_origin", (0.0, 0.48, JAW_Z), root, "SPHERE", 0.05)
 
@@ -436,16 +452,16 @@ def build() -> None:
             to_yz = Matrix(((0, 0, 1, 0), (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
             bmesh.ops.transform(cradle, matrix=Matrix.Translation((cx, mid_y, BODY_TOP - 0.005)) @ to_yz, verts=cradle.verts)
             bmesh.ops.recalc_face_normals(cradle, faces=cradle.faces)
-            finish("cradle_%s_%d" % (side, k), cradle, METAL_DARK, root, mat, 0.0)
+            finish("cradle_%s_%d" % (side, k), cradle, METAL_DARK, root, mat, 0.006)
         # Largueros naranjas por fuera de las cunas y topes en los extremos para que no rueden los troncos.
         for dy in (-0.285, 0.285):
             finish("tray_rail_%s_%d" % (side, dy > 0), box((hi - lo - 0.1, 0.025, 0.04), ((lo + hi) / 2, mid_y + dy, BODY_TOP + 0.15)),
-                   ACCENT, root, mat, 0.0)
+                   ACCENT, root, mat, 0.008)
         for k, ex in enumerate((lo + 0.005, hi - 0.005)):
             for dy in (0.0,):
-                finish("tray_stop_%s_%d_%d" % (side, k, dy > 0), prism(6, 0.025, 0.025, BODY_TOP, BODY_TOP + 0.3, x=ex, y=mid_y + dy),
+                finish("tray_stop_%s_%d_%d" % (side, k, dy > 0), prism(10, 0.025, 0.025, BODY_TOP, BODY_TOP + 0.3, x=ex, y=mid_y + dy),
                        METAL_DARK, root, mat, 0.0)
-                finish("tray_stop_cap_%s_%d_%d" % (side, k, dy > 0), prism(6, 0.032, 0.022, BODY_TOP + 0.3, BODY_TOP + 0.33, x=ex, y=mid_y + dy),
+                finish("tray_stop_cap_%s_%d_%d" % (side, k, dy > 0), prism(10, 0.032, 0.022, BODY_TOP + 0.3, BODY_TOP + 0.33, x=ex, y=mid_y + dy),
                        ACCENT, root, mat, 0.0)
         for (ly, row) in slots:
             z = BODY_TOP + 0.035 + log_r + row * (log_r * 1.73)

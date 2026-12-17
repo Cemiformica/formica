@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="VeinData" format=3]
+
+[ext_resource type="Script" path="res://core/content/vein_data.gd" id="1_vein"]
+[ext_resource type="Resource" path="res://content/items/stone.tres" id="2_stone"]
+[ext_resource type="PackedScene" path="res://assets/models/buildings/stone_vein.glb" id="3_model"]
+
+[resource]
+script = ExtResource("1_vein")
+id = &"stone_vein"
+name_key = "VEIN_STONE"
+item = ExtResource("2_stone")
+scene = ExtResource("3_model")
+required_tool = &"hand_drill"

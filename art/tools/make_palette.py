@@ -45,12 +45,13 @@ ENAMEL = (0.0, 0.2)
 DRY = (0.0, 0.9)           # paja y musgo: lo más mate
 FROSTED = (0.0, 0.6)       # cristal esmerilado
 SATIN_METAL = (0.2, 0.7)   # metal mate
+SOLAR_GLASS = (0.45, 0.05)  # sesión 58 (César): células de la placa solar, cristal azul con mucho reflejo (fila 7, col 4)
 
 
 def surface(row: int, col: int) -> tuple:
     if row == 5: return METAL
     if row == 3: return COPPER if col < 4 else CRYSTAL
-    if row == 7: return CRYSTAL
+    if row == 7: return SOLAR_GLASS if col == 4 else CRYSTAL
     if row == 6: return FIRE
     if row < 8: return MATTE
     return {8: IRON, 9: RUST, 10: BRASS, 11: MATTE, 12: LACQUER, 13: DRY, 14: ENAMEL, 15: DRY}[row]
@@ -59,6 +60,7 @@ def surface(row: int, col: int) -> tuple:
 def alt_surface(row: int, col: int) -> tuple:
     """Acabado contrario (cols 8-15): lo mate sale pulido y lo brillante sale mate."""
     if row == 6: return AMBER_GLOSS   # sesión 43: antes repetía el fuego; nadie la usaba y ahora es la de la resina
+    if row == 7: return FROSTED       # sesión 58: el cristal de la placa solar tiene metal, pero su contrario sigue esmerilado
     base = surface(row, col)
     if base[0] >= 0.2:                    # metales -> metal mate
         return SATIN_METAL
