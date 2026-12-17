@@ -502,6 +502,27 @@ func _rebuild_links() -> void:
 	_link_back_to_back()
 	_order_link_targets()
 	_links_dirty = false
+	_return_orphan_mouths()
+
+
+## Sesión 57 (César): si a una cinta que junta le quitan una entrada (por ejemplo, al mover la caja logística que la
+## llenaba), el ítem que esperaba en esa boca ya no podría pasar y se quedaba flotando. Vuelve a la mochila. Lo mismo si la
+## cinta deja de juntar (le queda una sola entrada): sus bocas se vacían, porque lo que entra ya no pasa por ellas.
+func _return_orphan_mouths() -> void:
+	for placed: PlacedBuilding in buildings.values():
+		if not placed.is_belt() or placed.belt_mouths.is_empty():
+			continue
+		var linked: Dictionary[int, bool] = {}
+		if placed.uses_belt_mouths():
+			for link: Dictionary in placed.links_in:
+				linked[(link["in"] as PortData).side] = true
+		for side: int in placed.belt_mouths.keys():
+			if linked.has(side):
+				continue
+			var item: ItemData = placed.belt_mouths[side]["item"]
+			placed.belt_mouths.erase(side)
+			if item != null and WorldState.player_inventory != null:
+				WorldState.player_inventory.add_item(item, 1)
 
 
 ## Ordena `_link_targets` de abajo arriba (sesión 28): cada destino va antes que los que le dan. Así, en un paso,

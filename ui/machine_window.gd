@@ -1,5 +1,7 @@
 class_name MachineWindow
 extends CanvasLayer
+
+## Botón «Fundir» de un horno manual (sesión 57): la ventana se cierra y el jugador saca la sopladora.
 ## Ventana de una construcción (C1.3; tema en C2), con E. Sustituye al intercambio rápido.
 ## Desde la sesión 25, con el diseño de tres columnas del banco (César: en las ventanas manda lo que se hace):
 ## a la izquierda, lo que trabaja (entrada, progreso y salida, o el contenido de un almacén); en el centro, la
@@ -30,6 +32,9 @@ var _input_grid: InventoryGrid
 var _progress_box: VBoxContainer
 var _progress: UiCellProgress
 var _progress_label: Label
+var _heat_box: VBoxContainer   # horno manual (sesión 57): calor y su estado
+var _heat_bar: UiCellProgress
+var _heat_label: Label
 var _output_section: UiSection
 var _output_box: VBoxContainer
 var _output_grid: InventoryGrid
@@ -50,6 +55,7 @@ var _status_row: HBoxContainer
 var _status_hex: UiHex
 var _status: Label
 var _fuse_button: Button
+var _blow_hint: Label   # horno manual (sesión 57): «Aviva las brasas con la sopladora»
 ## Talador (sesión 32): qué cosecha (madera, esparto o juncos), con un selector desde la sesión 48.
 var _harvest_box: VBoxContainer
 var _harvest_picker: UiOptionPicker
@@ -104,6 +110,16 @@ func _ready() -> void:
 	_progress_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_progress_box.add_child(_progress_label)
 	left.add_child(_progress_box)
+	# Calor (hornos manuales)
+	_heat_box = VBoxContainer.new()
+	_heat_bar = UiCellProgress.new()
+	_heat_bar.custom_minimum_size = Vector2(LEFT_WIDTH, 30)
+	_heat_box.add_child(_heat_bar)
+	_heat_label = _make_label("", 12, UiStyle.SUBTLE)
+	_heat_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_heat_box.add_child(_heat_label)
+	_heat_box.visible = false
+	left.add_child(_heat_box)
 	# Salida o almacén
 	_output_box = VBoxContainer.new()
 	_output_box.add_theme_constant_override("separation", 8)
@@ -209,6 +225,12 @@ func _ready() -> void:
 	_fuse_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_fuse_button.pressed.connect(_on_reset_fuse)
 	_info.add_child(_fuse_button)
+	# Sesión 57 (César): la sopladora es una herramienta de la barra; la ventana solo recuerda cómo se funde.
+	_blow_hint = _make_label(tr("WINDOW_SMELT_HINT"), 14, UiStyle.AMBER)
+	_blow_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_blow_hint.custom_minimum_size.x = INFO_WIDTH
+	_blow_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_info.add_child(_blow_hint)
 	# Mochila compacta a la derecha
 	row.add_child(VSeparator.new())
 	row.add_child(PlayerInventoryPanel.new(true))
@@ -246,6 +268,8 @@ func open_for(view: BuildingView) -> void:
 	_progress_box.visible = placed.is_machine() or placed.is_extractor() or placed.is_harvester()
 	_harvest_box.visible = placed.is_harvester()
 	_fuse_button.visible = placed.data.power > 0.0
+	_heat_box.visible = placed.data.manual_heat
+	_blow_hint.visible = placed.data.manual_heat
 	_build_recipe_picker(placed)
 	_build_recipe(placed.recipe if placed.is_machine() else null)
 	_refresh()
@@ -469,8 +493,19 @@ func _refresh() -> void:
 		_harvest_picker.set_current(HARVEST_TARGETS.find(placed.harvest_target))
 	if placed.is_machine() and _recipe_options.size() > 1:
 		_recipe_picker.set_current(_recipe_options.find(placed.recipe))
+	if placed.data.manual_heat:
+		# Horno manual (sesión 57): barra de calor y cómo está (frío, tibio, en su punto o demasiado caliente).
+		_heat_bar.value = placed.heat
+		var heat_key: String = "WINDOW_HEAT_COLD"
+		if placed.heat > PlacedBuilding.HEAT_IDEAL_TO:
+			heat_key = "WINDOW_HEAT_HOT"
+		elif placed.heat >= PlacedBuilding.HEAT_IDEAL_FROM:
+			heat_key = "WINDOW_HEAT_IDEAL"
+		elif placed.heat >= PlacedBuilding.HEAT_MIN_WORK:
+			heat_key = "WINDOW_HEAT_LOW"
+		_heat_label.text = "%s %d %%  ·  %s" % [tr("WINDOW_HEAT"), roundi(placed.heat * 100.0), tr(heat_key)]
 	var has_info: bool = _harvest_box.visible or _recipe_box.visible or _rates_box.visible or _status_box.visible \
-			or _fuse_button.visible or _pump_box.visible or _spray_box.visible
+			or _fuse_button.visible or _blow_hint.visible or _pump_box.visible or _spray_box.visible
 	_info.visible = has_info
 	_info_separator.visible = has_info
 

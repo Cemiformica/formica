@@ -96,6 +96,8 @@ const SPLASH_COLOR: Color = Color(0.78, 0.92, 1.0)
 # Banco de trabajo (D-095): la manivela y el carrete giran mientras fabrica, la bobina crece con el
 # progreso y el flexo del Nexo se enciende (bombilla y un foco cálido de verdad, sin sombras: es barato).
 const CRANK_SPIN: float = 5.0
+## Aspas del ventilador de la carbonera eléctrica (sesión 57), en radianes por segundo a pleno.
+const FAN_SPIN: float = 14.0
 ## Bomba de balancín del pozo (sesión 52): radianes/s de la manivela a pleno ritmo (un cabeceo cada ~2,6 s), la velocidad
 ## mínima con una sola salida (de 0 a 1; con todas conectadas, a pleno) y lo que tarda en arrancar y en pararse (por segundo).
 const PUMP_SPIN: float = 2.4
@@ -272,6 +274,20 @@ var _ember_phases: PackedFloat32Array = []
 ## Humo de cada «smoke_origin…» del modelo (una o varias columnas).
 var _smokes: Array[GPUParticles3D] = []
 var _bellows: Node3D = null
+## Ventilador (sesión 57, carbonera eléctrica): «fan_pivot», gira sobre su Z mientras trabaja.
+var _fan: Node3D = null
+## Horno de pozo (sesión 57): sus brasas siguen al termómetro (`PlacedBuilding.heat`), con una luz cálida en la boca.
+var _pit_material: StandardMaterial3D = null
+var _pit_light: OmniLight3D = null
+var _pit_sparks: GPUParticles3D = null   # chispas que suben de la boca mientras se sopla (sesión 57)
+## Hoguera (sesión 57): fuego abierto (luz, llamas, brasas, chispas y crepitar), troncos de la pila del carbón que se
+## oscurecen según avanza la receta y sus brasas.
+var _cook_glow: LanternGlow = null
+var _cook_recipe: RecipeData = null
+var _charcoal_wood: MeshInstance3D = null
+var _charcoal_material: StandardMaterial3D = null
+var _charcoal_glow_material: StandardMaterial3D = null
+var _charcoal_burnt: float = 0.0   # lo quemados que se ven ahora los troncos (0 claros, 1 carbón), con un fundido suave
 ## Solo extractores con modelo: taladro (gira y sube y baja) y punto de donde sale el polvo.
 var _drill: Node3D = null
 var _drill_rest: Vector3 = Vector3.ZERO
@@ -612,11 +628,47 @@ static func show_output_tunnel(model: Node3D, turn: int) -> void:
 ## Variantes de puertos (sesión 50, ensambladora E2/E3): las piezas cuyo nombre empieza por `data.extra_ports_nodes` solo
 ## se ven en la variante 1. En otros modelos no hace nada. La usa también el fantasma.
 static func show_port_variant(model: Node3D, data: BuildingData, turn: int) -> void:
+	if data != null:
+		show_cook_variant(model, data.recipe)   # hoguera (sesión 57): también el fantasma enseña solo la variante de su receta
 	if data == null or data.extra_ports_nodes == "":
 		return
 	var shown: bool = posmod(turn, 2) == 1
 	for piece: Node in model.find_children(data.extra_ports_nodes + "*", "Node3D", true, false):
 		(piece as Node3D).visible = shown
+
+
+## Hoguera (sesión 57): piezas del modelo que se ven con cada receta. Lo que no está en `COOK_VIEWS`, con el fuego abierto.
+## Cuando haya asar y hervir: su receta → [&"cook_fire", &"cook_grill"] y [&"cook_fire", &"cook_kettle"].
+const COOK_VARIANTS: Array[StringName] = [&"cook_fire", &"cook_charcoal", &"cook_grill", &"cook_kettle"]
+const COOK_VIEWS: Dictionary = {&"burn_charcoal": [&"cook_charcoal"]}
+## Color al que llegan los troncos de la pila al acabar el carbón (multiplica el de la madera).
+const CHARCOAL_DONE: Color = Color(0.14, 0.13, 0.13)
+const CHARCOAL_GLOW: float = 2.0
+## Lo deprisa que cambia el tono de los troncos cuando salta (al sacar el carbón): fracción por segundo.
+const CHARCOAL_FADE: float = 1.5
+
+
+static func cook_parts(recipe: RecipeData) -> Array:
+	if recipe != null and COOK_VIEWS.has(recipe.id):
+		return COOK_VIEWS[recipe.id]
+	return [&"cook_fire"]
+
+
+## Enseña las piezas de la hoguera de `recipe` (en otros modelos no hace nada). Sin fuego abierto, sin llamas ni brasas;
+## sin la pila del carbón, sin sus brasas.
+static func show_cook_variant(model: Node3D, recipe: RecipeData) -> void:
+	if model.find_child("cook_fire", true, false) == null:
+		return
+	var parts: Array = cook_parts(recipe)
+	for variant: StringName in COOK_VARIANTS:
+		var node := model.find_child(String(variant), true, false) as Node3D
+		if node != null:
+			node.visible = parts.has(variant)
+	for node: Node in model.find_children("hearth_*", "MeshInstance3D", true, false):
+		(node as Node3D).visible = parts.has(&"cook_fire")
+	var glow := model.find_child("charcoal_glow", true, false) as Node3D
+	if glow != null:
+		glow.visible = parts.has(&"cook_charcoal")
 
 
 ## Tomas «cable_socket*» dentro del modelo (sin girar), ordenadas por nombre. Instancia el modelo una sola vez.
@@ -706,6 +758,8 @@ func setup(p_placed: PlacedBuilding, p_island: IslandState) -> void:
 		show_output_tunnel(model, placed.output_turn)
 		show_port_variant(model, placed.data, placed.output_turn)
 		_setup_machine_visuals(model)
+		_setup_campfire(model)
+		_setup_pit_embers(model)
 		_setup_status_lights(model)
 		if placed.data.plant_height > 0.0:
 			_setup_fertilizer_crumbs()
@@ -735,6 +789,10 @@ func _process(delta: float) -> void:
 		_update_status_lights(delta)
 	if placed.is_machine() or placed.is_extractor() or placed.is_harvester() or placed.is_workbench():
 		_update_machine_visuals(delta)
+	if _cook_glow != null:
+		_update_campfire(delta)
+	if _pit_material != null:
+		_update_pit_embers()
 	if _wheel != null:
 		_update_water_wheel(delta)
 	if _pump_beam != null:
@@ -1130,10 +1188,10 @@ func _arrow_size(across: float, along: float) -> Vector3:
 func _update_belt_items() -> void:
 	# Si la salida está conectada, el de delante puede asomar un poco por ella mientras llega el paso que
 	# lo pasa a la siguiente (allí empieza justo donde iba): así no se para en cada unión.
-	var front_limit: float = 1.0
-	if _belt_out_linked and not placed.belt_progress.is_empty() and placed.belt_progress[0] < 1.0:
-		front_limit = 1.0 + placed.data.belt_speed * Simulation.TICK
-	var shown: Array[float] = placed.predict_belt_progress(Simulation.time_since_step(), front_limit)
+	# Sesión 57: `view_belt_progress` mira qué hará el próximo paso (si el de delante sale, hasta dónde asoma) para no
+	# dibujar saltos entre pasos. Sin salida conectada, el de delante se para en el borde.
+	var shown: Array[float] = placed.view_belt_progress(Simulation.time_since_step()) if _belt_out_linked \
+			else placed.predict_belt_progress(Simulation.time_since_step())
 	var exit_order: Array[int] = [] # se calcula solo si algún ítem pasa de la mitad
 	for i: int in _belt_cubes.size():
 		var cube: MeshInstance3D = _belt_cubes[i]
@@ -1382,6 +1440,187 @@ func _update_fertilizer_crumbs() -> void:
 	_fertilizer_crumbs.visible = count > 0
 
 
+## Hoguera (sesión 57): el fuego abierto usa la misma luz que el fogón del refugio (`LanternGlow`, en «hearth_light»); los
+## troncos de la pila del carbón llevan una copia de la paleta para oscurecerlos y sus brasas, un material que brilla.
+func _setup_campfire(model: Node3D) -> void:
+	if model.find_child("cook_fire", true, false) == null:
+		return
+	var flames: Array[MeshInstance3D] = []
+	for node: Node in model.find_children("hearth_flame*", "MeshInstance3D", true, false):
+		flames.append(node as MeshInstance3D)
+	var embers := model.find_child("hearth_embers", true, false) as MeshInstance3D
+	_cook_glow = LanternGlow.new()
+	_cook_glow.setup(flames, true, embers)
+	var anchor := model.find_child("hearth_light", true, false) as Node3D
+	(anchor if anchor != null else model).add_child(_cook_glow)
+	_charcoal_wood = model.find_child("charcoal_wood", true, false) as MeshInstance3D
+	if _charcoal_wood != null:
+		var base: Material = _charcoal_wood.get_active_material(0)
+		if base is StandardMaterial3D:
+			_charcoal_material = (base as StandardMaterial3D).duplicate() as StandardMaterial3D
+			_charcoal_wood.material_override = _charcoal_material
+	var glow := model.find_child("charcoal_glow", true, false) as MeshInstance3D
+	if glow != null:
+		_charcoal_glow_material = StandardMaterial3D.new()
+		_charcoal_glow_material.albedo_color = EMBER_DARK
+		_charcoal_glow_material.emission_enabled = true
+		_charcoal_glow_material.emission = EMBER_COLOR
+		_charcoal_glow_material.emission_energy_multiplier = 0.0
+		glow.material_override = _charcoal_glow_material
+	_cook_recipe = placed.recipe
+	show_cook_variant(model, _cook_recipe)
+
+
+## Hoguera: la variante de su receta, el fuego encendido mientras trabaja y la pila que se oscurece según el progreso (negra
+## mientras haya carbón en la salida). La pila se ve con madera dentro, carbón en la salida o a medias.
+func _update_campfire(delta: float) -> void:
+	if placed.recipe != _cook_recipe:
+		_cook_recipe = placed.recipe
+		show_cook_variant(_model_root, _cook_recipe)
+	var parts: Array = cook_parts(_cook_recipe)
+	var burning: bool = _heat > 0.5
+	var open_fire: bool = burning and parts.has(&"cook_fire")
+	if _cook_glow.is_lit() != open_fire:
+		_cook_glow.set_lit(open_fire)
+	if _charcoal_wood != null and parts.has(&"cook_charcoal"):
+		var duration: float = _cook_recipe.duration if _cook_recipe != null else 0.0
+		var fraction: float = clampf(placed.progress / duration, 0.0, 1.0) if duration > 0.0 else 0.0
+		var has_wood: bool = false
+		for stack: ItemStack in placed.input.slots:
+			if stack != null:
+				has_wood = true
+				break
+		var has_charcoal: bool = false
+		for stack: ItemStack in placed.output.slots:
+			if stack != null:
+				has_charcoal = true
+				break
+		# César: mientras haya carbón en la salida, los troncos se ven quemados del todo; al sacarlo, si queda madera, se ven
+		# como va la quema de ahora. Al acabar un ciclo con el carbón dentro no vuelven a verse claros.
+		var target: float = 1.0 if has_charcoal else fraction
+		_charcoal_burnt = move_toward(_charcoal_burnt, target, CHARCOAL_FADE * delta) if target < _charcoal_burnt else target
+		_charcoal_wood.visible = has_wood or has_charcoal or fraction > 0.0
+		if _charcoal_material != null:
+			_charcoal_material.albedo_color = Color.WHITE.lerp(CHARCOAL_DONE, _charcoal_burnt)
+	if _charcoal_glow_material != null:
+		var pulse: float = 0.75 + 0.25 * sin(_time * 2.1)
+		_charcoal_glow_material.emission_energy_multiplier = CHARCOAL_GLOW * _heat * pulse
+		_charcoal_glow_material.albedo_color = EMBER_DARK.lerp(EMBER_COLOR * 0.6, _heat)
+
+
+## Horno de pozo: material propio para las brasas («pit_embers») y una luz sobre la boca.
+func _setup_pit_embers(model: Node3D) -> void:
+	var embers := model.find_child("pit_embers", true, false) as MeshInstance3D
+	if embers == null:
+		return
+	_pit_material = StandardMaterial3D.new()
+	_pit_material.emission_enabled = true
+	embers.material_override = _pit_material
+	embers.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_pit_light = OmniLight3D.new()
+	_pit_light.light_color = Color(1.0, 0.55, 0.22)
+	_pit_light.omni_range = 2.2
+	_pit_light.shadow_enabled = false
+	_pit_light.distance_fade_enabled = true
+	_pit_light.distance_fade_begin = 25.0
+	_pit_light.distance_fade_length = 8.0
+	var anchor := model.find_child("smoke_origin", true, false) as Node3D
+	(anchor if anchor != null else model).add_child(_pit_light)
+	_pit_sparks = _make_pit_sparks()
+	(anchor if anchor != null else model).add_child(_pit_sparks)
+	_pit_sparks.position = Vector3(0.0, -0.08, 0.0)   # en la boca, sobre las brasas
+	_update_pit_embers()
+
+
+## Punto redondo y difuminado para partículas (sesión 57, César: las chispas y el aire se veían cuadrados): blanco y
+## opaco en el centro hasta `core` del radio y transparente en el borde. Se comparte entre las que lo piden.
+static var _soft_dots: Dictionary = {}
+
+
+static func soft_dot_texture(core: float) -> GradientTexture2D:
+	if _soft_dots.has(core):
+		return _soft_dots[core]
+	var gradient := Gradient.new()
+	gradient.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
+	gradient.add_point(core, Color(1.0, 1.0, 1.0, 0.9))
+	gradient.set_color(gradient.get_point_count() - 1, Color(1.0, 1.0, 1.0, 0.0))
+	var texture := GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(0.5, 0.0)
+	texture.width = 32
+	texture.height = 32
+	_soft_dots[core] = texture
+	return texture
+
+
+## Chispas del horno de pozo al soplar (sesión 57): suben desde las brasas, flotan un poco y se apagan.
+func _make_pit_sparks() -> GPUParticles3D:
+	var process := ParticleProcessMaterial.new()
+	process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	process.emission_sphere_radius = 0.12
+	process.direction = Vector3.UP
+	process.spread = 28.0
+	process.initial_velocity_min = 0.8
+	process.initial_velocity_max = 2.0
+	process.gravity = Vector3(0.0, -1.2, 0.0)
+	process.damping_min = 0.6
+	process.damping_max = 1.2
+	process.scale_min = 0.5
+	process.scale_max = 1.2
+	process.turbulence_enabled = true
+	process.turbulence_noise_strength = 0.6
+	process.turbulence_influence_min = 0.05
+	process.turbulence_influence_max = 0.15
+	# Colores por encima de 1 (César: que brillen más): con el resplandor de la cámara, cada chispa tiene su halo.
+	var fade := Gradient.new()
+	fade.set_color(0, Color(3.2, 2.8, 1.6, 1.0))
+	fade.add_point(0.35, Color(3.0, 1.5, 0.4, 1.0))
+	fade.set_color(fade.get_point_count() - 1, Color(1.2, 0.3, 0.05, 0.0))
+	var ramp := GradientTexture1D.new()
+	ramp.gradient = fade
+	ramp.use_hdr = true
+	process.color_ramp = ramp
+	var mesh := QuadMesh.new()
+	mesh.size = Vector2(0.018, 0.018)   # César: grandes se veían demasiado
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD   # brillan sobre lo de detrás, como chispas de verdad
+	material.vertex_color_use_as_albedo = true
+	# César: se veían cuadradas. Punto redondo con el centro claro y el borde que se apaga.
+	material.albedo_texture = soft_dot_texture(0.25)
+	mesh.material = material
+	var sparks := GPUParticles3D.new()
+	sparks.amount = 28
+	sparks.lifetime = 1.1
+	sparks.local_coords = false
+	sparks.process_material = process
+	sparks.draw_pass_1 = mesh
+	sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sparks.emitting = false
+	return sparks
+
+
+## Color de las brasas según el calor, el mismo degradado que el termómetro de la sopladora (`BlowerHud.HeatGauge`):
+## apagadas en frío, rojo oscuro, naranja y amarillo claro. Brillan más cuanto más calor, con un temblor suave.
+func _update_pit_embers() -> void:
+	var heat: float = placed.heat
+	var color: Color = BlowerHud.HeatGauge.color_at(heat)
+	var flicker: float = 1.0 + 0.12 * sin(_time * 9.3 + _phase) + 0.06 * sin(_time * 21.7)
+	_pit_material.albedo_color = Color(0.12, 0.09, 0.08).lerp(color, clampf(heat * 1.6, 0.0, 1.0))
+	_pit_material.emission = color
+	_pit_material.emission_energy_multiplier = 3.2 * heat * flicker
+	_pit_light.visible = heat > 0.03
+	_pit_light.light_energy = 1.6 * heat * flicker
+	# Chispas mientras se sopla (y un poco después), más cuanto más calor.
+	if _pit_sparks != null:
+		_pit_sparks.emitting = Time.get_ticks_msec() - placed.last_blow_msec < 150
+		_pit_sparks.amount_ratio = 0.35 + 0.65 * heat
+
+
 func _setup_machine_visuals(model: Node3D) -> void:
 	_model_root = model
 	_setup_water_wheel(model)
@@ -1405,6 +1644,7 @@ func _setup_machine_visuals(model: Node3D) -> void:
 		smoke_origin.add_child(smoke)
 		_smokes.append(smoke)
 	_bellows = model.find_child("bellows_pivot", true, false) as Node3D
+	_fan = model.find_child("fan_pivot", true, false) as Node3D
 	_drill = model.find_child("drill_pivot", true, false) as Node3D
 	if _drill != null:
 		_drill_rest = _drill.position
@@ -1649,6 +1889,8 @@ func _update_machine_visuals(delta: float) -> void:
 		_chunks.emitting = _heat > 0.5
 		if _chunks.emitting:
 			_chunk_material.albedo_color = _crush_chunk_color()
+	if _fan != null:
+		_fan.rotate_object_local(Vector3.BACK, FAN_SPIN * _heat * delta)
 	if _crank != null:
 		_crank.rotation.x += CRANK_SPIN * _heat * delta
 	if _spool != null:

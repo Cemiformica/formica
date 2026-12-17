@@ -89,15 +89,32 @@ func _step() -> void:
 ## Si no, espera sin perder el progreso. Al completar el ciclo consume y produce a la vez.
 func _step_machine(placed: PlacedBuilding) -> void:
 	var recipe: RecipeData = placed.recipe
+	# Horno manual (sesión 57): el calor baja solo siempre; sin calor suficiente no avanza y, con calor, más despacio al principio.
+	var speed: float = 1.0
+	if placed.data.manual_heat:
+		placed.cool_down(TICK)
+		speed = placed.heat_speed()
 	if not placed.input.has_items(recipe.inputs) or not placed.output_fits(recipe.outputs):
 		return
-	placed.progress += TICK
+	if speed <= 0.0:
+		return
+	placed.progress += TICK * speed
 	if placed.progress + EPSILON >= recipe.duration:
 		for item: ItemData in recipe.inputs:
 			placed.input.remove_item(item, recipe.inputs[item])
 		for item: ItemData in recipe.outputs:
 			placed.output.add_item(item, recipe.outputs[item])
 		placed.progress = 0.0
+	# Pasarse de calor gasta más carbón (sesión 57). Va después de completar el ciclo para no quitar el carbón de una receta ya pagada.
+	if placed.data.manual_heat:
+		if placed.heat > PlacedBuilding.HEAT_IDEAL_TO:
+			placed.overheat_time += TICK
+			if placed.overheat_time + EPSILON >= PlacedBuilding.OVERHEAT_BURN_TIME:
+				placed.overheat_time = 0.0
+				if recipe.fuel != null and placed.input.get_total(recipe.fuel) > 0:
+					placed.input.remove_item(recipe.fuel, 1)
+		else:
+			placed.overheat_time = 0.0
 
 
 ## Talador (B2.7, D-069): si en su área hay un árbol maduro y cabe la madera, avanza; al completar

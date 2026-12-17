@@ -61,6 +61,9 @@ extends Resource
 ## Color del humo de sus «smoke_origin…» mientras trabaja (B3.7): casi negro el horno (carbón), blanco
 ## grisáceo la carbonera (vapor y madera, como en las carboneras reales). El humo se aclara al subir.
 @export var smoke_color: Color = Color(0.12, 0.11, 0.1)
+## Hornos manuales (sesión 57, César: el horno de pozo): no usan energía; hay que soplar las brasas con la sopladora para
+## subir su calor, y el calor baja solo poco a poco. Solo funden mientras tengan calor suficiente (ver `PlacedBuilding.heat`).
+@export var manual_heat: bool = false
 ## Solo cajas logísticas (B3.7, D-093; C2b): F no refleja, sino que recorre las 9 combinaciones de entrada
 ## (detrás, derecha, izquierda) y salida (recta, derecha, izquierda), dibujo de César. `turn` = entrada × 3 +
 ## salida; los tres primeros son los de antes (entrada detrás). La entrada y la salida son los puertos de tipo

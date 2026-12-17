@@ -8,15 +8,28 @@
 # hay copias de referencia (colección «ref_ports», no se exporta).
 # Convenciones: norte = +Y, este = +X, origen en el centro de la huella a ras de suelo, x, y ∈ [−1,5, 1,5].
 #
-# Nodos para Godot: ember_window_south_0…2 / north_0…2 (brasas, cada grupo a su ritmo), smoke_origin_top / smoke_origin_vent_0…2 (humo).
+# Nodos para Godot: ember_window_south_0…2 / north_0…2 (brasas, cada grupo a su ritmo), smoke_origin_top / smoke_origin_vent_0…2 (humo),
+# cable_insulator / cable_insulator_b, cable_anchor(_b) y cable_socket(_b) (dos tomas, sur y norte, como el horno; sesión 57)
+# y fan_pivot (aspas del ventilador eléctrico, giran mientras trabaja).
+# Sesión 57 (César): carbonera eléctrica. Cantos suavizados (D-443), cúpula de 16 lados, tomas a los dos lados y un
+# ventilador de cobre en la cara sureste que empuja el aire (por eso gasta 1 de energía).
 #
 # Uso: Editor de texto de Blender → abrir → Alt+P. Si ya existe «charcoal_kiln», lo borra y lo rehace.
 # Dónde tocar: las medidas están en build(); cada pieza dice su color como (fila, columna).
 
 import bpy
 import bmesh
+import importlib
 import math
+import random
+import os
+import sys
 from mathutils import Matrix, Vector
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.normpath(bpy.path.abspath("//../tools")))
+import cable_socket   # toma de cable común (Puertos-de-cable.md)
+importlib.reload(cable_socket)
 
 PALETTE = 128
 SWATCH = 8
@@ -312,6 +325,99 @@ def log_bm(length: float, r: float, center, bark, bark_dark, sapwood, ring_color
     return bm
 
 
+def coiled_dome(profile, sides, coil, ridge, light, mid, soot):
+    # Cúpula de rodetes (sesión 57, la misma textura que el horno de pozo): sólido de revolución por `profile` (radio, z)
+    # con un lomo de `ridge` en el centro de cada rodete de `coil` de alto, abierta abajo y cerrada arriba. Los colores
+    # van por caras: `light` abajo, `mid` a media altura y `soot` arriba, con el borde de cada zona irregular.
+    z_bottom, z_top = profile[0][1], profile[-1][1]
+    def radius_at(z):
+        for (r0, z0), (r1, z1) in zip(profile, profile[1:]):
+            if z0 <= z <= z1:
+                return r0 + (r1 - r0) * (z - z0) / (z1 - z0)
+        return profile[-1][0]
+    points = []
+    z = z_bottom
+    while z < z_top - 1e-6:
+        points.append((radius_at(z), z))
+        mid_z = min(z + coil * 0.5, z_top)
+        points.append((radius_at(mid_z) + ridge, mid_z))
+        z = min(z + coil, z_top)
+    points.append((radius_at(z_top), z_top))
+    bm = bmesh.new()
+    rings = [[bm.verts.new((r * math.cos(2 * math.pi * i / sides), r * math.sin(2 * math.pi * i / sides), zz)) for i in range(sides)]
+             for r, zz in points]
+    for a, b in zip(rings, rings[1:]):
+        for i in range(sides):
+            j = (i + 1) % sides
+            bm.faces.new((a[i], a[j], b[j], b[i]))
+    bm.faces.new(rings[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    uv = bm.loops.layers.uv.new("UVMap")
+    for face in bm.faces:
+        c = face.calc_center_median()
+        ang = math.atan2(c.y, c.x)
+        t = (c.z - z_bottom) / (z_top - z_bottom)
+        wobble = 0.5 * math.sin(ang * 5 + 1.1) + 0.3 * math.sin(ang * 9)
+        color = light
+        if t > 0.72 + 0.06 * wobble:
+            color = soot
+        elif t > 0.4 + 0.06 * wobble:
+            color = mid
+        for loop in face.loops:
+            loop[uv].uv = swatch_uv(*color)
+    return bm
+
+
+def clay_spout(r_root, r_tip, z_root, length, r_hole, depth, sides, body, soot, mouth, seed):
+    # Tobera de arcilla redondeada (sesión 57, César: como la tobera del horno de pozo, sin aristas rectas). Eje +Z: una
+    # raíz maciza de z_root a 0 (metida en la cúpula), el cuerpo que se estrecha hasta la boca con el borde vuelto y un
+    # hueco corto con el fondo negro. Colores: `body` abajo, `soot` (el marrón ahumado) en la parte de arriba y la boca.
+    rng = random.Random(seed)
+    L = length
+    outer = [(r_root, z_root), (r_root, 0.0)]
+    for t in (0.3, 0.55, 0.8):
+        outer.append((r_root + (r_tip - r_root) * (t ** 0.7) + (0.004 if t == 0.55 else 0.0), t * L))
+    rim = [(r_tip + 0.006, 0.93 * L), (r_tip, L), (r_hole + 0.007, L + 0.006)]
+    inner = [(r_hole, L - 0.004), (r_hole, L - depth)]
+    profile = outer + rim + inner
+    bm = bmesh.new()
+    rows = []
+    for r, z in profile:
+        row = []
+        for i in range(sides):
+            ang = 2 * math.pi * i / sides
+            f = 1.0 + (0.03 * math.sin(ang * 3 + z * 17) + rng.uniform(-0.012, 0.012) if r > r_hole + 0.01 else 0.0)
+            row.append(bm.verts.new((r * f * math.cos(ang), r * f * math.sin(ang), z)))
+        rows.append(row)
+    uv = bm.loops.layers.uv.new("UVMap")
+    def face(verts, color):
+        f = bm.faces.new(verts)
+        for loop in f.loops:
+            loop[uv].uv = swatch_uv(*color)
+    face(list(reversed(rows[0])), body)
+    n_out = len(outer)
+    for k, (a, b) in enumerate(zip(rows, rows[1:])):
+        z_mid = (profile[k][1] + profile[k + 1][1]) * 0.5
+        if k >= n_out + 2:
+            color = mouth   # solo el hueco; el canto de la boca, ahumado
+        elif z_mid > 0.5 * L:
+            color = soot
+        else:
+            color = body
+        for i in range(sides):
+            j = (i + 1) % sides
+            face((a[i], a[j], b[j], b[i]), color)
+    face(rows[-1], mouth)   # el fondo negro
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
+def place_y(bm):
+    # Prisma modelado a lo largo de Z → a lo largo de Y (el eje del ventilador en su pivote).
+    bmesh.ops.rotate(bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(-90), 3, "X"), verts=bm.verts)
+    return bm
+
+
 def build() -> None:
     clear_previous()
     mat, glow = get_materials()
@@ -320,12 +426,15 @@ def build() -> None:
     bpy.context.collection.objects.link(root)
 
     STONE, STONE_DARK, STONE_DEEP = (1, 2), (1, 4), (1, 5)
+    SOOT = (4, 7)           # arcilla ahumada (como el horno de pozo)
     STONE_A, STONE_B = (1, 3), (1, 5)
     CLAY, CLAY_DARK, CLAY_DEEP = (4, 2), (4, 3), (4, 4)
     WOOD, WOOD_DARK, WOOD_END = (0, 3), (0, 5), (0, 2)
     METAL_DARK = (5, 4)
     EMBER = (6, 3)
-    SIDES = 12
+    SIDES = 16   # sesión 57: más redonda (cantos suavizados, D-443)
+    COPPER, COPPER_DARK = (3, 1), (3, 3)
+    IRON, IRON_DARK = (5, 2), (5, 4)
 
     MOUTH = (5, 6)          # interior oscuro de los conductos (como la boca de los puertos)
     BARK, BARK_DARK = (0, 5), (0, 6)
@@ -343,12 +452,11 @@ def build() -> None:
     # (César). Van en las caras sur, norte y diagonales; las este y oeste llevan los puertos.
     # (ángulo de la cara, desplazamiento a lo largo de la cara, z, ancho, alto, cuánto sobresale)
     stones = [
-        (-90, -0.38, 0.16, 0.26, 0.18, 0.03), (-90, 0.36, 0.22, 0.3, 0.2, 0.02), (-90, 0.02, 0.3, 0.18, 0.12, 0.025),
-        (90, -0.34, 0.24, 0.28, 0.22, 0.025), (90, 0.3, 0.14, 0.34, 0.16, 0.03), (90, 0.02, 0.36, 0.16, 0.1, 0.02),
+        (-90, -0.42, 0.16, 0.26, 0.18, 0.03), (-90, 0.4, 0.22, 0.3, 0.2, 0.02),
+        (90, -0.38, 0.24, 0.28, 0.22, 0.025), (90, 0.36, 0.14, 0.3, 0.16, 0.03),
         (45, -0.25, 0.18, 0.4, 0.2, 0.03), (45, 0.22, 0.48, 0.3, 0.18, 0.02), (45, 0.3, 0.14, 0.2, 0.14, 0.025),
         (135, 0.2, 0.2, 0.36, 0.22, 0.025), (135, -0.28, 0.5, 0.26, 0.16, 0.03), (135, -0.1, 0.12, 0.16, 0.1, 0.02),
         (225, -0.18, 0.22, 0.38, 0.2, 0.03), (225, 0.26, 0.46, 0.28, 0.2, 0.02), (225, 0.3, 0.16, 0.18, 0.12, 0.025),
-        (315, 0.22, 0.17, 0.34, 0.2, 0.025), (315, -0.24, 0.47, 0.3, 0.18, 0.03), (315, -0.3, 0.14, 0.16, 0.12, 0.02),
     ]
     tones = [STONE_A, STONE_B, STONE_DARK]
     for i, (deg, along, z, w, h, out) in enumerate(stones):
@@ -364,14 +472,18 @@ def build() -> None:
     # --- Cúpula de arcilla: troncos de cono apilados, con hiladas marcadas ---
     profile = [(1.1, 0.48), (1.06, 0.85), (0.94, 1.2), (0.74, 1.5), (0.48, 1.74), (0.24, 1.86)]
     profile = [(r, z + LIFT) for r, z in profile]
+    # Sesión 57 (César): la misma textura que el horno de pozo, a su tamaño: rodetes suaves y anchos y tonos por zonas
+    # (arcilla clara abajo, una banda más oscura a media altura y la parte alta ahumada, con el borde irregular). Los aros
+    # de las hiladas se quedan, más finos.
+    finish("dome", coiled_dome(profile, 20, 0.15, 0.01, CLAY, CLAY_DARK, SOOT), None, root, mat, 0.0, painted=True)
     for k in range(len(profile) - 1):
-        (r0, z0), (r1, z1) = profile[k], profile[k + 1]
-        finish("dome_%d" % k, prism(SIDES, r0, r1, z0, z1), CLAY if k % 2 == 0 else CLAY_DARK, root, mat, 0.0)
-        finish("course_%d" % k, ring(SIDES, r1 - 0.01, r1 + 0.025, z1 - 0.02, z1 + 0.02), CLAY_DEEP, root, mat, 0.0)
+        r1, z1 = profile[k + 1]
+        finish("course_%d" % k, ring(20, r1 - 0.005, r1 + 0.026, z1 - 0.012, z1 + 0.012), CLAY_DEEP, root, mat, 0.0)
     # Respiradero de arriba: un conducto hueco con el fondo oscuro (César), como la boca de los puertos.
     top = profile[-1][1]
-    finish("top_vent", ring(SIDES, 0.13, 0.21, top, top + 0.18), CLAY_DARK, root, mat, 0.0)
-    finish("top_vent_hole", prism(SIDES, 0.135, 0.135, top - 0.02, top + 0.06), MOUTH, root, mat, 0.0)
+    spout = clay_spout(0.225, 0.19, -0.05, 0.18, 0.13, 0.04, 20, CLAY_DARK, SOOT, MOUTH, 11)
+    bmesh.ops.translate(spout, vec=(0.0, 0.0, top), verts=spout.verts)
+    finish("top_vent", spout, None, root, mat, 0.0, painted=True)
     empty("smoke_origin_top", (0.0, 0.0, top + 0.2), root)
     # Tres respiraderos pequeños alrededor: tubitos huecos de arcilla con el fondo oscuro.
     for i, deg in enumerate((60, 180, 300)):
@@ -379,16 +491,10 @@ def build() -> None:
         r, z = 0.84, 1.36 + LIFT
         tilt = Matrix.Rotation(a, 4, "Z") @ Matrix.Rotation(math.radians(40), 4, "Y")
         place = Matrix.Translation((r * math.cos(a), r * math.sin(a), z)) @ tilt
-        tube = ring(8, 0.045, 0.08, 0.0, 0.17)
+        # Tobera redondeada con su raíz metida en la cúpula y el fondo negro (César: sin esquinas rectas, marrón arriba).
+        tube = clay_spout(0.088, 0.07, -0.16, 0.17, 0.042, 0.035, 14, CLAY_DEEP, SOOT, MOUTH, 20 + i)
         bmesh.ops.transform(tube, matrix=place, verts=tube.verts)
-        finish("vent_%d" % i, tube, CLAY_DEEP, root, mat, 0.0)
-        # Raíz maciza del tubo, metida en la cúpula: cierra el hueco que quedaba por debajo (César).
-        root_bm = prism(8, 0.08, 0.08, -0.16, 0.002)
-        bmesh.ops.transform(root_bm, matrix=place, verts=root_bm.verts)
-        finish("vent_root_%d" % i, root_bm, CLAY_DEEP, root, mat, 0.0)
-        hole = prism(8, 0.05, 0.05, -0.05, 0.11)
-        bmesh.ops.transform(hole, matrix=place, verts=hole.verts)
-        finish("vent_hole_%d" % i, hole, MOUTH, root, mat, 0.0)
+        finish("vent_%d" % i, tube, None, root, mat, 0.0, painted=True)
         tip = place @ Vector((0.0, 0.0, 0.2))
         empty("smoke_origin_vent_%d" % i, tuple(tip), root, 0.03)
 
@@ -405,7 +511,59 @@ def build() -> None:
                 pieces.append(((x, sy * (APOTHEM - 0.03 - 0.008 * (k % 2)), z), 0.02 + 0.004 * ((k + g) % 3)))
             finish("ember_window_%s_%d" % (side, g), coal_group(pieces, 3 + g + (10 if sy > 0 else 0)), EMBER, root, glow, 0.0)
         for x in (-0.2, -0.1, 0.0, 0.1, 0.2):
-            finish("ember_grate_%s_%d" % (side, int((x + 1) * 100)), box((0.012, 0.014, 0.09), (x, sy * (APOTHEM - 0.006), 0.6)), METAL_DARK, root, mat, 0.0)
+            finish("ember_grate_%s_%d" % (side, int((x + 1) * 100)), box((0.014, 0.014, 0.09), (x, sy * (APOTHEM - 0.006), 0.6)), METAL_DARK, root, mat, 0.004)
+
+    # --- Tomas del cable (sesión 57, César: como el horno, una a cada lado): centro de las caras sur y norte del zócalo,
+    # por debajo de las rendijas de brasa, para meter el cable por un lado y sacarlo por el otro.
+    cable_socket.add_socket(finish, root, mat, (0.0, -APOTHEM, 0.34), (0.0, -1.0, 0.0))
+    cable_socket.add_socket(finish, root, mat, (0.0, APOTHEM, 0.34), (0.0, 1.0, 0.0), index=1)
+
+    # --- Ventilador eléctrico en la cara sureste (sesión 57): tambor de cobre atornillado al zócalo, rejilla de hierro y
+    # aspas en «fan_pivot» (Godot las hace girar mientras trabaja). Su eje mira hacia fuera, a lo largo del Y local del
+    # pivote (en Godot, su Z), y las aspas van en su plano XZ.
+    n = Vector((math.cos(math.radians(-45)), math.sin(math.radians(-45)), 0.0))
+    yaw = math.atan2(n.y, n.x) - math.pi / 2
+    fan_z = 0.38
+    face = n * APOTHEM
+    drum_rot = Matrix.Rotation(yaw, 4, "Z") @ Matrix.Rotation(math.radians(-90), 4, "X")   # eje del tambor = +Y local
+    def on_face(bm, depth_from, depth_to):
+        bmesh.ops.transform(bm, matrix=Matrix.Translation((face.x, face.y, fan_z)) @ drum_rot, verts=bm.verts)
+        return bm
+    # Brida de montaje (placa de 8 lados), tambor y aro de delante.
+    finish("fan_flange", on_face(prism(8, 0.24, 0.24, -0.02, 0.03, angle=math.radians(22.5)), 0, 0), IRON_DARK, root, mat, 0.012)
+    finish("fan_drum", on_face(ring(16, 0.17, 0.2, 0.02, 0.17), 0, 0), COPPER, root, mat, 0.008)
+    finish("fan_drum_back", on_face(prism(16, 0.18, 0.18, 0.02, 0.05), 0, 0), COPPER_DARK, root, mat, 0.0)
+    finish("fan_lip", on_face(ring(16, 0.165, 0.215, 0.15, 0.18), 0, 0), COPPER_DARK, root, mat, 0.0)
+    for k in range(4):   # tornillos de la brida
+        a = math.radians(45 + 90 * k)
+        local = Vector((0.205 * math.cos(a), 0.205 * math.sin(a), 0.04))
+        world = Matrix.Translation((face.x, face.y, fan_z)) @ drum_rot @ local
+        finish("fan_bolt_%d" % k, hex_rivet(world, n, 0.016, 0.022), METAL_DARK, root, mat, 0.004)
+    # Rejilla: cuatro radios y un aro, delante de las aspas.
+    grille = bmesh.new()
+    for k in range(4):
+        spoke = box((0.012, 0.012, 0.33), (0.0, 0.0, 0.0))
+        bmesh.ops.rotate(spoke, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(45 * k), 3, "Z") @ Matrix.Rotation(math.radians(90), 3, "X"), verts=spoke.verts)
+        bmesh.ops.translate(spoke, vec=(0.0, 0.0, 0.165), verts=spoke.verts)
+        m = bpy.data.meshes.new("_tmp"); spoke.to_mesh(m); spoke.free(); grille.from_mesh(m); bpy.data.meshes.remove(m)
+    hub_ring = ring(16, 0.075, 0.09, 0.158, 0.172)
+    m = bpy.data.meshes.new("_tmp"); hub_ring.to_mesh(m); hub_ring.free(); grille.from_mesh(m); bpy.data.meshes.remove(m)
+    finish("fan_grille", on_face(grille, 0, 0), IRON, root, mat, 0.0)
+    # Aspas: cinco paletas inclinadas y un buje, en el pivote.
+    pivot_pos = face + n * 0.1
+    pivot = bpy.data.objects.new("fan_pivot", None)
+    pivot.empty_display_type = "PLAIN_AXES"
+    pivot.empty_display_size = 0.1
+    pivot.location = (pivot_pos.x, pivot_pos.y, fan_z)
+    pivot.rotation_euler = (0.0, 0.0, yaw)
+    pivot.parent = root
+    bpy.context.collection.objects.link(pivot)
+    finish("fan_hub", place_y(prism(10, 0.04, 0.035, -0.03, 0.03)), COPPER_DARK, pivot, mat, 0.008)
+    for k in range(5):
+        blade = box((0.13, 0.008, 0.06), (0.09, 0.0, 0.0))
+        bmesh.ops.rotate(blade, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(25), 3, "X"), verts=blade.verts)
+        bmesh.ops.rotate(blade, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(72 * k), 3, "Y"), verts=blade.verts)
+        finish("fan_blade_%d" % k, blade, COPPER, pivot, mat, 0.004)
 
     # --- Pila de troncos al noroeste: corteza con vetas pintadas y anillos en los cortes (César) ---
     # Leñero ordenado en el suelo de la esquina noroeste (César), paralelo a la cara diagonal del zócalo:

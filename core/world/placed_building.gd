@@ -108,6 +108,24 @@ const WATERED_SPEED: float = 1.3
 var wet_time_left: float = 0.0
 var wet_seen: bool = false
 
+## Hornos manuales (sesión 57, `BuildingData.manual_heat`): calor de 0 a 1. Sube al soplar (`blow`) y baja solo (`cool_down`).
+## Por debajo de `HEAT_MIN_WORK` no funde; entre ese y `HEAT_IDEAL_FROM` funde más despacio; en la franja ideal (ancha, para
+## poder alternar entre hornos, César) funde a su ritmo; por encima de `HEAT_IDEAL_TO` sigue fundiendo igual pero gasta más
+## carbón (1 extra cada `OVERHEAT_BURN_TIME` segundos).
+const HEAT_BLOW_RATE: float = 0.30
+const HEAT_COOL_BASE: float = 0.035
+const HEAT_COOL_EXTRA: float = 0.03
+const HEAT_MIN_WORK: float = 0.30
+const HEAT_IDEAL_FROM: float = 0.50
+const HEAT_IDEAL_TO: float = 0.90
+const HEAT_SLOWEST: float = 0.4
+const OVERHEAT_BURN_TIME: float = 8.0
+var heat: float = 0.0
+## Cuándo se sopló por última vez (ms de `Time.get_ticks_msec`; sesión 57): la vista echa chispas mientras se sopla. No
+## se guarda.
+var last_blow_msec: int = -100000
+var overheat_time: float = 0.0
+
 
 func _init(p_id: int, p_data: BuildingData, p_origin: Vector2i, p_rotation: int = 0, p_flipped: bool = false,
 		p_turn: int = 0) -> void:
@@ -137,7 +155,10 @@ func _init(p_id: int, p_data: BuildingData, p_origin: Vector2i, p_rotation: int 
 				if option.fuel == ingredient:
 					if not fuel_filter.has(ingredient):
 						fuel_filter.append(ingredient)
-					continue
+					# Si el combustible es lo único que lleva la receta (la hoguera: madera + madera, sesión 57), tiene también
+					# su casilla de material: así la ventana enseña dos casillas, como las recetas de material + combustible.
+					if option.inputs.size() > 1:
+						continue
 				while material_filters.size() <= material_index:
 					var empty_filter: Array[ItemData] = []
 					material_filters.append(empty_filter)
@@ -196,6 +217,48 @@ func has_pipe_end(side: int) -> bool:
 ## Litros por minuto que da ahora una bomba (0 si no lo es, no tiene tuberías conectadas o no tiene energía).
 func pump_supply() -> float:
 	return data.pump_flow * pump_outlets if data.pump_flow > 0.0 and pump_running else 0.0
+
+
+## Sopla `seconds` segundos las brasas de un horno manual: sube el calor (sesión 57). Sin combustible dentro no hay
+## brasas que avivar y no sube (César); tampoco sin el resto de la receta (sesión 57, César: si no, el calor subía sin
+## nada que fundir). Así nunca se gasta carbón en vacío.
+func blow(seconds: float) -> void:
+	if data.manual_heat and has_fuel() and has_materials():
+		heat = minf(heat + HEAT_BLOW_RATE * seconds, 1.0)
+		last_blow_msec = Time.get_ticks_msec()
+
+
+## ¿Tiene dentro todo lo que pide su receta, aparte del combustible? (sesión 57)
+func has_materials() -> bool:
+	if input == null or recipe == null:
+		return false
+	for item: ItemData in recipe.inputs:
+		if item != recipe.fuel and input.get_total(item) < recipe.inputs[item]:
+			return false
+	return true
+
+
+## ¿Tiene combustible dentro para su receta? (las que no gastan combustible, siempre)
+func has_fuel() -> bool:
+	if input == null or recipe == null or recipe.fuel == null:
+		return true
+	return input.get_total(recipe.fuel) > 0
+
+
+## Enfría un horno manual `dt` segundos: baja más deprisa cuanto más caliente está (sesión 57).
+func cool_down(dt: float) -> void:
+	if heat > 0.0:
+		heat = maxf(heat - (HEAT_COOL_BASE + HEAT_COOL_EXTRA * heat) * dt, 0.0)
+
+
+## Qué fracción de su ritmo funde un horno manual con el calor de ahora: 0 si está frío, `HEAT_SLOWEST` justo al empezar
+## a fundir y 1 desde el principio de la franja ideal.
+func heat_speed() -> float:
+	if heat < HEAT_MIN_WORK:
+		return 0.0
+	if heat < HEAT_IDEAL_FROM:
+		return lerpf(HEAT_SLOWEST, 1.0, (heat - HEAT_MIN_WORK) / (HEAT_IDEAL_FROM - HEAT_MIN_WORK))
+	return 1.0
 
 
 ## Las recetas que se pueden elegir: `data.recipes` o, si no hay lista, solo la de `data.recipe` (sesión 47).
@@ -717,11 +780,151 @@ func _belt_arm_rear(side: int, with_mouth: bool = true) -> float:
 func predict_belt_mouths(dt: float) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var merge: float = belt_merge_point()
+	# Sesión 57 (César: los ítems daban saltitos al entrar en el cruce). Dos cosas, probadas con una réplica de la
+	# simulación fotograma a fotograma: (1) el tope de cada boca se mide con la cola ya movida, como hace
+	# `_advance_belt_mouths` (antes se medía con la cola de antes y el ítem se paraba y luego avanzaba de golpe); y (2) el que
+	# va a pasar a la cola en el próximo paso no se para en el punto de unión: llega hasta el hueco que deja la cola.
+	var queue_now: Array[float] = predict_belt_progress(dt)
+	var passing: int = -1
+	var room: float = merge
+	if belt_items.size() < data.belt_capacity:
+		var queue_next: Array[float] = predict_belt_progress(Simulation.TICK)
+		var room_next: float = _belt_ceiling()
+		if not queue_next.is_empty():
+			room_next = queue_next[queue_next.size() - 1] - _belt_spacing()
+		if room_next >= merge - BELT_EPSILON:
+			for k: int in 4:
+				var side: int = (in_turn + k) % 4
+				if belt_mouths.has(side) and float(belt_mouths[side]["p"]) + data.belt_speed * Simulation.TICK >= merge - BELT_EPSILON:
+					passing = side
+					break
+		if passing >= 0:
+			room = _belt_ceiling()
+			if not queue_now.is_empty():
+				room = queue_now[queue_now.size() - 1] - _belt_spacing()
 	for side: int in belt_mouths:
 		var p: float = float(belt_mouths[side]["p"])
-		var shown: float = maxf(p, minf(p + data.belt_speed * dt, minf(merge, _belt_arm_rear(side, false) - _belt_spacing())))
+		var rear: float = _arm_rear_in(side, queue_now, belt_entries)
+		for exit_side: int in belt_exits:
+			for leaving: Dictionary in belt_exits[exit_side]:
+				if int(leaving["e"]) == side and float(leaving["p"]) < rear:
+					rear = float(leaving["p"])
+		var cap: float = minf(merge, rear - _belt_spacing())
+		if side == passing:
+			cap = maxf(cap, room)
+		var shown: float = maxf(p, minf(p + data.belt_speed * dt, cap))
 		result.append({"item": belt_mouths[side]["item"], "p": shown, "side": side})
 	return result
+
+
+## Lo más atrás de la cola que entró por `side` (sin la boca), con los avances `queue` (en el orden de `entries`).
+static func _arm_rear_in(side: int, queue: Array[float], entries: Array[int]) -> float:
+	var rear: float = 1.0
+	for i: int in mini(queue.size(), entries.size()):
+		if entries[i] == side and queue[i] < rear:
+			rear = queue[i]
+	return rear
+
+
+# --- Vista de las cintas (sesión 57): dónde dibujar cada ítem entre dos pasos sin saltos ---
+# La vista adivina la posición entre pasos. Para no equivocarse, mira qué hará el próximo paso: si el de delante sale
+# (llega al final y lo de después lo aceptará ya movido), los de detrás no se frenan tras él, porque la simulación los
+# recupera al salir (`_recover_belt_queue`), y él asoma por la salida justo hasta donde entrará en lo de después. Si no
+# sale, se para en el borde. La decisión no depende del momento del fotograma: se calcula una vez por paso.
+
+## Paso para el que vale lo guardado en `_view_leaving` y `_view_poke`.
+var _view_tick: int = -1
+var _view_leaving: bool = false
+var _view_poke: float = 0.0
+## Hasta dónde se mira cinta abajo para decidir si el de delante sale (las líneas largas paran pronto: basta una cinta
+## con hueco).
+const VIEW_DEPTH: int = 12
+
+
+## Avances para dibujar la cola de una cinta (sin brazos de salida) dentro de `dt` segundos.
+func view_belt_progress(dt: float) -> Array[float]:
+	if uses_exit_arms() or not belt_exits.is_empty():
+		return predict_belt_progress(dt)   # las cintas que dividen, como siempre
+	var result: Array[float] = _view_queue(dt, view_front_leaves())
+	if not result.is_empty() and view_front_leaves():
+		result[0] = maxf(belt_progress[0], minf(belt_progress[0] + data.belt_speed * dt, 1.0 + _view_poke))
+	return result
+
+
+## ¿Sale el de delante en el próximo paso? (guardado por paso)
+func view_front_leaves() -> bool:
+	if _view_tick != Simulation.tick_count:
+		_view_tick = Simulation.tick_count
+		_view_leaving = _front_leaves(0)
+		_view_poke = _poke_room() if _view_leaving else 0.0
+	return _view_leaving
+
+
+## Cola dentro de `dt`, sin dejar que el de delante pase de 1; si sale, los de detrás no se frenan tras él.
+func _view_queue(dt: float, leaving: bool) -> Array[float]:
+	var result: Array[float] = []
+	var limit: float = _belt_ceiling()
+	for i: int in belt_progress.size():
+		var current: float = belt_progress[i]
+		var value: float = maxf(current, minf(current + data.belt_speed * dt, limit))
+		result.append(value)
+		limit = (_belt_ceiling() if leaving and i == 0 else value - _belt_spacing())
+	return result
+
+
+func _front_leaves(depth: int) -> bool:
+	if belt_items.is_empty() or depth > VIEW_DEPTH or uses_exit_arms() or not belt_exits.is_empty():
+		return false
+	if belt_progress[0] + data.belt_speed * Simulation.TICK < 1.0 - BELT_EPSILON:
+		return false
+	for link: Dictionary in links_out:
+		if (link["to"] as PlacedBuilding)._accepts_after_step(belt_items[0], link["in"], depth + 1):
+			return true
+	return false
+
+
+## ¿Aceptará `item` por `port` después de moverse en el próximo paso? (los destinos avanzan antes de los traspasos)
+func _accepts_after_step(item: ItemData, port: PortData, depth: int) -> bool:
+	if not is_belt() or uses_exit_arms() or not belt_exits.is_empty():
+		return can_accept(item, port)
+	if port.item_filter != null and port.item_filter != item:
+		return false
+	var leaving: bool = _front_leaves(depth)
+	var queue: Array[float] = _view_queue(Simulation.TICK, leaving)
+	var entries: Array[int] = belt_entries.duplicate()
+	if leaving and not queue.is_empty():
+		queue.remove_at(0)
+		entries.remove_at(0)
+	if uses_belt_mouths():
+		return not belt_mouths.has(port.side) and _arm_rear_in(port.side, queue, entries) >= _belt_spacing() - BELT_EPSILON
+	if queue.size() >= data.belt_capacity:
+		return false
+	return queue.is_empty() or queue[queue.size() - 1] >= _belt_spacing() - BELT_EPSILON
+
+
+## Cuánto asoma el de delante por la salida: lo que avanza en un paso, sin pasar del sitio donde entrará en lo de después
+## (una boca o una cinta ocupadas lo dejan más atrás).
+func _poke_room() -> float:
+	var best: float = 0.0
+	for link: Dictionary in links_out:
+		var target: PlacedBuilding = link["to"]
+		var port: PortData = link["in"]
+		if not target.is_belt():
+			best = maxf(best, data.belt_speed * Simulation.TICK)
+			continue
+		var leaving: bool = target._front_leaves(1)
+		var queue: Array[float] = target._view_queue(Simulation.TICK, leaving)
+		var entries: Array[int] = target.belt_entries.duplicate()
+		if leaving and not queue.is_empty():
+			queue.remove_at(0)
+			entries.remove_at(0)
+		var room: float = target._belt_ceiling()
+		if target.uses_belt_mouths():
+			room = minf(target.belt_merge_point(), _arm_rear_in(port.side, queue, entries) - target._belt_spacing())
+		elif not queue.is_empty():
+			room = queue[queue.size() - 1] - target._belt_spacing()
+		best = maxf(best, minf(data.belt_speed * Simulation.TICK, room))
+	return maxf(best, 0.0)
 
 
 ## Avance que tendrían los ítems de la cinta dentro de `dt` segundos, con las mismas reglas que
@@ -841,6 +1044,8 @@ func to_data() -> Dictionary:
 		result["fuse"] = fuse_tripped
 	if data.plant_height > 0.0 and fertilizer_charges > 0:
 		result["fert"] = fertilizer_charges   # solo parcelas abonadas: las partidas antiguas no cambian
+	if data.manual_heat and heat > 0.0:
+		result["heat"] = snappedf(heat, 0.01)   # solo hornos manuales calientes (sesión 57)
 	if is_belt():
 		var items: Array = []
 		for i: int in belt_items.size():
@@ -880,6 +1085,8 @@ static func from_data(entry: Dictionary) -> PlacedBuilding:
 		placed.input.load_data(_as_array(entry.get("in")))
 		placed.output.load_data(_as_array(entry.get("out")))
 		placed.progress = clampf(float(entry.get("progress", 0.0)), 0.0, placed.recipe.duration)
+		if building_data.manual_heat:
+			placed.heat = clampf(float(entry.get("heat", 0.0)), 0.0, 1.0)
 	elif placed.is_harvester():
 		placed.output.load_data(_as_array(entry.get("out")))
 		placed.progress = clampf(float(entry.get("progress", 0.0)), 0.0, building_data.harvest_time)

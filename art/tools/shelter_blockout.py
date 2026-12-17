@@ -16,7 +16,8 @@
 # Detalles (no se reparan):
 #   - lantern: candil colgado de un soporte en la pared suroeste; su llama «lantern_flame» va aparte y el vacío
 #     «lantern_light» es donde Godot pone la luz. Se enciende al completar el refugio y luego con E.
-#   - hearth: fogón en la alcoba del este, con llamas «hearth_flame_N», brasas «hearth_embers» y «hearth_light».
+#   - hearth: fogón en la alcoba del este (la hoguera del catálogo, sin olla; sesión 57), con llamas «hearth_flame_N»,
+#     brasas «hearth_embers» y «hearth_light».
 #   - ruins: aros de la boca y cacharros (`build_ruins`).
 #
 # Planta (`Refugio.md` §3): 8 × 7 casillas con el origen en el centro de la huella, a ras de suelo. En Blender el
@@ -1002,65 +1003,22 @@ def pot_shell(profile, sides, wall):
 
 
 def build_hearth(root, mat):
+    # Sesión 57 (César): el fogón es la hoguera del catálogo (`campfire_blockout.py`) con el fuego abierto y SIN olla: el
+    # anillo de piedras, los seis troncos en estrella, las brasas «hearth_embers» y las llamas «hearth_flame_N». Sigue siendo
+    # una luz del refugio que se enciende y se apaga con E (se probó como pieza que se convierte en hoguera de verdad y quedaba
+    # descentrada en la alcoba: descartado). Las demás piezas llevan delante «hearth_» para no chocar de nombre.
+    path = bpy.path.abspath("//../tools/campfire_blockout.py")
+    campfire = {"__name__": "campfire_for_shelter"}
+    exec(compile(open(path, encoding="utf8").read(), path, "exec"), campfire)
+    pivot = empty("hearth", root, (HEARTH_CENTER[0], HEARTH_CENTER[1], FLOOR_Z + TILE_THICK))
+    pivot.scale = (campfire["SCALE"],) * 3
     rng = random.Random(41)
-    base = FLOOR_Z + TILE_THICK
-    pivot = empty("hearth", root, (HEARTH_CENTER[0], HEARTH_CENTER[1], base))
-    pivot.scale = (HEARTH_SCALE, HEARTH_SCALE, HEARTH_SCALE)
-    # Ceniza y anillo de piedras, cada una con su tamaño, su giro y su tono.
-    finish("hearth_ash", prism(10, 0.25, 0.23, 0.0, 0.018), STONE_DARK, pivot, mat)
-    stone_colors = (STONE, STONE_LIGHT, STONE_DARK, STONE)
-    # 16 piedras que se tocan y cierran el círculo (César: con 10 quedaban huecos), unas grandes y otras pequeñas,
-    # alargadas a lo largo del anillo.
-    count = 16
-    sizes = [0.085 if k % 3 == 0 else (0.06 if k % 3 == 1 else 0.07) for k in range(count)]
-    for k in range(count):
-        a = 2 * math.pi * k / count + rng.uniform(-0.05, 0.05)
-        r = sizes[k] * rng.uniform(0.92, 1.08)
-        h = r * rng.uniform(1.0, 1.35)
-        stone = prism(6, r, r * 0.72, 0.0, h, rng.uniform(0, math.pi))
-        bmesh.ops.scale(stone, vec=(rng.uniform(0.75, 0.9), rng.uniform(1.05, 1.25), 1.0), verts=stone.verts)
-        place(stone, (math.cos(a) * HEARTH_RING_R, math.sin(a) * HEARTH_RING_R, -0.01), Matrix.Rotation(a, 4, "Z"))
-        finish("hearth_stone_%d" % k, stone, stone_colors[k % 4], pivot, mat, 0.008)
-    # Tres troncos que se cruzan en el centro, con las puntas quemadas hacia dentro.
-    for k in range(3):
-        a = 2 * math.pi * k / 3 + 0.4
-        out = Vector((math.cos(a) * 0.27, math.sin(a) * 0.27, 0.03))
-        inner = Vector((math.cos(a) * 0.03, math.sin(a) * 0.03, 0.1))
-        finish("hearth_log_%d" % k, beam(out, inner.lerp(out, 0.35), 0.055), PLANK, pivot, mat, 0.01)
-        finish("hearth_log_end_%d" % k, beam(inner.lerp(out, 0.35), inner, 0.05), BARK_DARK, pivot, mat, 0.008)
-    # Brasas: trocitos chatos sobre la ceniza, en una sola malla.
-    parts = []
-    for k in range(9):
-        a = rng.uniform(0, 2 * math.pi)
-        d = rng.uniform(0.02, 0.15)
-        r = rng.uniform(0.025, 0.04)
-        parts.append(place(prism(5, r, r * 0.6, 0.0, rng.uniform(0.015, 0.03), rng.uniform(0, 3)), (math.cos(a) * d, math.sin(a) * d, 0.012)))
-    finish("hearth_embers", merged(parts), BARK_DARK, pivot, mat)
-    # Llamas: gotas de seis lados, la más alta en el centro. Cada una con su origen en su base.
-    for k, (dx, dy, r, h) in enumerate(((0.0, 0.0, 0.055, 0.26), (0.06, 0.035, 0.045, 0.19), (-0.05, 0.04, 0.042, 0.17),
-                                       (0.01, -0.06, 0.04, 0.15))):
-        flame = prism(6, r, 0.0, 0.0, h, k * 0.5)
-        bmesh.ops.remove_doubles(flame, verts=flame.verts, dist=0.0005)
-        obj = finish("hearth_flame_%d" % k, flame, FLAME, pivot, mat)
-        obj.location = (dx, dy, 0.07)
-    # Trébede: aro de hierro de seis tramos y tres patas abiertas.
-    ring = [Vector((math.cos(2 * math.pi * k / 6) * 0.17, math.sin(2 * math.pi * k / 6) * 0.17, TRIVET_Z)) for k in range(6)]
-    for k in range(6):
-        a, b = ring[k], ring[(k + 1) % 6]
-        d = (b - a).normalized()
-        finish("hearth_trivet_ring_%d" % k, beam(a - d * 0.012, b + d * 0.012, 0.022), BARK_DARK, pivot, mat)
-    for k in range(3):
-        a = 2 * math.pi * k / 3 + math.pi / 6
-        top = Vector((math.cos(a) * 0.17, math.sin(a) * 0.17, TRIVET_Z))
-        foot = Vector((math.cos(a) * 0.26, math.sin(a) * 0.26, 0.0))
-        finish("hearth_trivet_leg_%d" % k, beam(foot, top, 0.022), BARK_DARK, pivot, mat)
-    # Olla de barro sobre el trébede, con el borde vuelto y el fondo oscuro por dentro.
-    k = POT_SCALE   # olla más grande (César); su barriga sigue apoyada en el aro del trébede
-    pot = pot_shell([(0.07 * k, TRIVET_Z - 0.04 * k), (0.12 * k, TRIVET_Z), (0.15 * k, TRIVET_Z + 0.08 * k),
-                     (0.14 * k, TRIVET_Z + 0.16 * k), (0.11 * k, TRIVET_Z + 0.21 * k), (0.125 * k, TRIVET_Z + 0.235 * k)],
-                    12, POT_WALL)
-    finish("hearth_pot", pot, POT_IRON, pivot, mat)
-    empty("hearth_light", pivot, (0.0, 0.0, 0.22))
+    campfire["build_base"](pivot, mat, rng)
+    campfire["build_fire"](pivot, mat, rng)
+    empty("hearth_light", pivot, (0.0, 0.0, 0.25))
+    for obj in pivot.children_recursive:
+        if not obj.name.startswith("hearth_"):
+            obj.name = "hearth_" + obj.name
     n = sum(sum(len(p.vertices) - 2 for p in c.data.polygons) for c in pivot.children_recursive if c.type == "MESH")
     print("refugio: fogón %d triángulos" % n)
 

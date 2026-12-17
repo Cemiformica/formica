@@ -65,9 +65,22 @@ const BITE_OPEN_DEGREES: float = 24.0 # cuánto se abre cada mandíbula
 const BITE_PUSH: float = 0.035        # cuánto empuja el brazo con cada mordisco (m)
 const DRILL_SPIN: float = 30.0        # giro de la broca trabajando (rad/s)
 const DRILL_SHAKE: float = 0.004      # vibración del brazo con la barrena (m)
+const TURBINE_SPIN: float = 45.0      # giro de la turbina de la sopladora a tope (rad/s; sesión 57)
+const TURBINE_IDLE: float = 0.0       # en reposo, parada
+const BLOWER_SHAKE: float = 0.0015    # la sopladora vibra menos que la barrena (m)
+## Cono de aire de la sopladora (sesión 57): shader de líneas de viento, su largo y sus radios (m, en la herramienta).
+const AIR_CONE_SHADER: Shader = preload("res://assets/materials/air_cone.gdshader")
+const AIR_CONE_LENGTH: float = 0.6
+const AIR_CONE_MOUTH: float = 0.012
+const AIR_CONE_FAR: float = 0.11
+const AIR_CONE_FADE: float = 6.0      # cuánto tarda en encenderse o apagarse (1 / segundos)
 ## Motores de las herramientas (C3, make_sounds.py), en bucle, y su volumen a tope (los dos iguales, César).
 const BITER_SOUND: AudioStreamWAV = preload("res://assets/audio/biter_loop.wav")
 const DRILL_SOUND: AudioStreamWAV = preload("res://assets/audio/drill_loop.wav")
+## Sopladora (sesión 57, make_sounds.py `blower_loop`): aire, silbido de turbina y algo de motor. Más baja que las
+## otras dos, porque se mantiene más rato.
+const BLOWER_SOUND: AudioStreamWAV = preload("res://assets/audio/blower_loop.wav")
+const BLOWER_MAX_DB: float = -8.0
 const BITER_MAX_DB: float = -4.0
 const DRILL_MAX_DB: float = -4.0
 const MOTOR_QUIET_DB: float = -40.0
@@ -97,6 +110,12 @@ var _time: float = 0.0
 var _jaws: Array[Node3D] = []   # mandíbulas de la mordedora (izquierda, derecha)
 var _bit: Node3D = null         # broca de la barrena
 var _bit_speed: float = 0.0
+var _turbine: Node3D = null     # turbina de la sopladora (sesión 57)
+var _turbine_speed: float = 0.0
+var _jet: GPUParticles3D = null   # chorro de aire de la sopladora (sesión 57), en su boca «air_mouth»
+var _air_cone: Node3D = null   # cono de líneas de viento (sesión 57): pivote en la boquilla, con la malla dentro
+var _air_material: ShaderMaterial = null
+var _air: float = 0.0              # 0 apagado, 1 a tope
 var _motor: float = 0.0          # 0 apagado, 1 a tope
 var _motor_max_db: float = 0.0
 var _motor_player: AudioStreamPlayer
@@ -157,7 +176,7 @@ func _ready() -> void:
 	_set_no_shadow(_model)
 	visible = _should_show()
 	# Los bucles se marcan por código. Sobre una variable: la constante no deja cambiar sus propiedades.
-	for sound: AudioStreamWAV in [BITER_SOUND, DRILL_SOUND]:
+	for sound: AudioStreamWAV in [BITER_SOUND, DRILL_SOUND, BLOWER_SOUND]:
 		var stream: AudioStreamWAV = sound
 		if stream.loop_mode == AudioStreamWAV.LOOP_DISABLED:
 			stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
@@ -185,6 +204,11 @@ func _process(delta: float) -> void:
 	if not visible:
 		if _motor_player != null and _motor_player.playing:
 			_motor_player.stop()
+		if _jet != null:
+			_jet.emitting = false
+		if _air_cone != null:
+			_air = 0.0
+			_air_cone.visible = false
 		return
 	_time += delta
 	if plan_mode != PlanMode.NONE:
@@ -208,6 +232,22 @@ func _process(delta: float) -> void:
 		_bit_speed = move_toward(_bit_speed, DRILL_SPIN * eased, DRILL_SPIN * 2.0 * delta)
 		_bit.rotation.x += _bit_speed * delta
 		position_now += Vector3(sin(_time * 71.0), sin(_time * 83.0), 0.0) * DRILL_SHAKE * eased
+	# Sopladora: la turbina arranca y frena despacio (sigue girando un poco al soltar) y el brazo vibra un poco.
+	if _turbine != null:
+		var target: float = TURBINE_SPIN if _working else TURBINE_IDLE
+		var rate: float = TURBINE_SPIN * (1.5 if _working else 0.6)
+		_turbine_speed = move_toward(_turbine_speed, target, rate * delta)
+		_turbine.rotation.x += _turbine_speed * delta
+		position_now += Vector3(sin(_time * 97.0), sin(_time * 89.0), 0.0) * BLOWER_SHAKE * eased
+		if _jet != null:
+			_jet.emitting = _working and _turbine_speed > TURBINE_SPIN * 0.3
+		# El cono se enciende con la turbina y crece desde la boquilla; al soltar se apaga y se recoge.
+		if _air_cone != null:
+			_air = move_toward(_air, 1.0 if _working and _turbine_speed > TURBINE_SPIN * 0.3 else 0.0, AIR_CONE_FADE * delta)
+			_air_cone.visible = _air > 0.001
+			_air_material.set_shader_parameter("intensity", _air)
+			var grow: float = 0.35 + 0.65 * ease(_air, 0.5)
+			_air_cone.scale = Vector3(grow, grow, grow)
 	# Motor: arranca y frena suave; el volumen y el tono suben con él.
 	if _motor_player.stream != null:
 		_motor = move_toward(_motor, 1.0 if _working else 0.0, MOTOR_SPIN_UP * delta)
@@ -224,6 +264,11 @@ func _process(delta: float) -> void:
 func _process_plan(delta: float) -> void:
 	if _motor_player.playing:
 		_motor_player.stop()
+	if _jet != null:
+		_jet.emitting = false
+	if _air_cone != null:
+		_air = 0.0
+		_air_cone.visible = false
 	_raise = move_toward(_raise, 1.0, PLAN_RAISE_SPEED * delta)
 	_tap = move_toward(_tap, 0.0, PLAN_TAP_SPEED * delta)
 	_cross_t = move_toward(_cross_t, 1.0 if plan_mode == PlanMode.DISMANTLE else 0.0, PLAN_CROSS_SPEED * delta)
@@ -271,6 +316,12 @@ func _set_item(item: ItemData) -> void:
 	_jaws.clear()
 	_bit = null
 	_bit_speed = 0.0
+	_turbine = null
+	_turbine_speed = 0.0
+	_jet = null
+	_air_cone = null
+	_air_material = null
+	_air = 0.0
 	_motor = 0.0
 	if _motor_player != null:
 		_motor_player.stop()
@@ -290,12 +341,22 @@ func _set_item(item: ItemData) -> void:
 			if jaw != null:
 				_jaws.append(jaw)
 		_bit = model.find_child("bit_pivot", true, false) as Node3D
+		_turbine = model.find_child("turbine_pivot", true, false) as Node3D
+		var mouth := model.find_child("air_mouth", true, false) as Node3D
+		if mouth != null:
+			# Sesión 57 (César): los hilos sueltos se abrían hacia los lados y parecían agua salpicando; queda solo el
+			# cono. `_make_air_jet` se guarda por si se quiere volver a probar.
+			_air_cone = _make_air_cone()
+			mouth.add_child(_air_cone)
 		if not _jaws.is_empty():
 			_motor_player.stream = BITER_SOUND
 			_motor_max_db = BITER_MAX_DB
 		elif _bit != null:
 			_motor_player.stream = DRILL_SOUND
 			_motor_max_db = DRILL_MAX_DB
+		elif _turbine != null:
+			_motor_player.stream = BLOWER_SOUND
+			_motor_max_db = BLOWER_MAX_DB
 		return
 	_item_grip = MiraHandGrip.Grip.HOLD
 	var box := BoxMesh.new()
@@ -308,6 +369,106 @@ func _set_item(item: ItemData) -> void:
 	mesh.material_override = material
 	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_held_anchor.add_child(mesh)
+
+
+## Cono de aire (sesión 57, con la referencia de César): cilindro abierto, estrecho en la boquilla y ancho lejos,
+## tumbado hacia delante (+X de la herramienta), con el shader `air_cone.gdshader` de líneas de viento nítidas que corren
+## hacia fuera. Ruido simplex nativo (`FastNoiseLite`), sin costuras, estirado a lo largo del cono por el shader.
+func _make_air_cone() -> Node3D:
+	var noise := FastNoiseLite.new()
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise.frequency = 0.035
+	noise.fractal_octaves = 2
+	var texture := NoiseTexture2D.new()
+	texture.noise = noise
+	texture.width = 256
+	texture.height = 128
+	texture.seamless = true
+	_air_material = ShaderMaterial.new()
+	_air_material.shader = AIR_CONE_SHADER
+	_air_material.set_shader_parameter("noise", texture)
+	var cylinder := CylinderMesh.new()
+	cylinder.top_radius = AIR_CONE_FAR      # +Y del cilindro → lejos
+	cylinder.bottom_radius = AIR_CONE_MOUTH  # −Y → la boquilla
+	cylinder.height = AIR_CONE_LENGTH
+	cylinder.radial_segments = 24
+	cylinder.rings = 1
+	cylinder.cap_top = false
+	cylinder.cap_bottom = false
+	cylinder.material = _air_material
+	var cone := MeshInstance3D.new()
+	cone.mesh = cylinder
+	cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# El eje del cilindro (+Y) pasa a +X, y la boquilla queda en el origen; al crecer, crece desde ella.
+	var pivot := Node3D.new()
+	cone.transform = Transform3D(Basis(Vector3.BACK, -PI * 0.5), Vector3(AIR_CONE_LENGTH * 0.5, 0.0, 0.0))
+	pivot.add_child(cone)
+	pivot.visible = false
+	return pivot
+
+
+## Chorro de aire de la sopladora (sesión 57, César): hilos de aire finos y casi transparentes que salen disparados de
+## la boquilla hacia delante (+X de la herramienta), se abren un poco, se frenan y se apagan. Cada hilo es la estela de
+## una partícula (cinta de dos planos cruzados, fina en las puntas), así que se estira con la velocidad y se acorta al
+## frenarse (César: las motas, aunque fueran pequeñas, parecían gotas de agua). Blanco celeste y menguan hasta 0. Van
+## con el cono de aire (`_make_air_cone`). Se quedan en el mundo.
+func _make_air_jet() -> GPUParticles3D:
+	var process := ParticleProcessMaterial.new()
+	process.direction = Vector3(1.0, 0.0, 0.0)
+	process.spread = 11.0
+	process.initial_velocity_min = 5.0
+	process.initial_velocity_max = 8.0
+	process.gravity = Vector3.ZERO
+	process.damping_min = 7.0
+	process.damping_max = 11.0
+	process.turbulence_enabled = true
+	process.turbulence_noise_strength = 1.2
+	process.turbulence_noise_scale = 2.0
+	process.turbulence_influence_min = 0.08
+	process.turbulence_influence_max = 0.22
+	var fade := Gradient.new()
+	fade.set_color(0, Color(0.92, 0.97, 1.0, 0.0))
+	fade.add_point(0.1, Color(0.92, 0.97, 1.0, 0.5))
+	fade.set_color(fade.get_point_count() - 1, Color(0.85, 0.94, 1.0, 0.2))
+	var ramp := GradientTexture1D.new()
+	ramp.gradient = fade
+	process.color_ramp = ramp
+	# Menguan hasta desaparecer al final de su vida (referencia de César).
+	var shrink := Curve.new()
+	shrink.add_point(Vector2(0.0, 1.0))
+	shrink.add_point(Vector2(1.0, 0.0))
+	var shrink_texture := CurveTexture.new()
+	shrink_texture.curve = shrink
+	process.scale_curve = shrink_texture
+	# Hilo: cinta fina, más gruesa en medio y en punta en los extremos.
+	var taper := Curve.new()
+	taper.add_point(Vector2(0.0, 0.0))
+	taper.add_point(Vector2(0.5, 1.0))
+	taper.add_point(Vector2(1.0, 0.0))
+	var mesh := RibbonTrailMesh.new()
+	mesh.shape = RibbonTrailMesh.SHAPE_CROSS
+	mesh.size = 0.006
+	mesh.sections = 6
+	mesh.section_length = 0.03
+	mesh.curve = taper
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.vertex_color_use_as_albedo = true
+	material.use_particle_trails = true
+	mesh.material = material
+	var jet := GPUParticles3D.new()
+	jet.amount = 22
+	jet.lifetime = 0.38
+	jet.trail_enabled = true
+	jet.trail_lifetime = 0.09
+	jet.local_coords = false
+	jet.process_material = process
+	jet.draw_pass_1 = mesh
+	jet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	jet.emitting = false
+	return jet
 
 
 func _should_show() -> bool:

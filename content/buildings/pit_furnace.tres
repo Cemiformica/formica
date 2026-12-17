@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="BuildingData" format=3]
+
+[ext_resource type="Script" path="res://core/content/building_data.gd" id="1_building"]
+[ext_resource type="Script" path="res://core/content/item_data.gd" id="2_itemscript"]
+[ext_resource type="Resource" path="res://content/items/wood.tres" id="4_wood"]
+[ext_resource type="Resource" path="res://content/items/stone.tres" id="5_stone"]
+[ext_resource type="Resource" path="res://content/recipes/smelt_copper_pit.tres" id="8_smelt"]
+[ext_resource type="PackedScene" path="res://assets/models/buildings/pit_furnace.glb" id="9_model"]
+[ext_resource type="Texture2D" path="res://assets/textures/icons/buildings/pit_furnace.png" id="90_icon"]
+
+[resource]
+script = ExtResource("1_building")
+id = &"pit_furnace"
+footstep_surface = &"stone"
+name_key = "BUILDING_PIT_FURNACE"
+icon = ExtResource("90_icon")
+category = &"crafts"
+scene = ExtResource("9_model")
+size = Vector2i(1, 1)
+height = 1
+cost = Dictionary[ExtResource("2_itemscript"), int]({
+ExtResource("4_wood"): 4,
+ExtResource("5_stone"): 8
+})
+recipe = ExtResource("8_smelt")
+manual_heat = true

@@ -26,9 +26,10 @@ HIDDEN = ("belt_join_", "tunnel_left", "tunnel_right", "tunnel_v", "belt_side_ea
           "join_open_", "join_fill_", "join_corner_", "join_stub_",  # piezas de unión (sesión 32): sale la construcción suelta
           "glass_pane",  # cristal de la trituradora (sesión 47): sin él se ve el sinfín
           "input_mid",   # entrada central de la ensambladora (sesión 50): el icono enseña la variante E2
-          "belt_dock")   # acople de la cinta con el puerto (sesión 51): el icono, sin él
+          "belt_dock",   # acople de la cinta con el puerto (sesión 51): el icono, sin él
+          "cook_charcoal", "charcoal_wood", "charcoal_glow", "cook_grill", "cook_kettle")   # hoguera (sesión 57): el icono, con el fuego abierto
 BUILDINGS = ["workbench", "water_wheel", "solar_panel", "power_pole", "conveyor", "tree_cutter",
-        "charcoal_kiln", "furnace", "extractor", "storage_chest", "logistic_box", "farm_plot", "crusher", "assembler", "constructor", "pipe", "well", "sprinkler"]
+        "charcoal_kiln", "furnace", "extractor", "storage_chest", "logistic_box", "farm_plot", "crusher", "assembler", "constructor", "pipe", "well", "sprinkler", "campfire", "pit_furnace"]
 
 
 PROPS = os.path.join(PROJECT, "assets", "models", "props")

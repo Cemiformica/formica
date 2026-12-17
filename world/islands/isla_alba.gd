@@ -8,7 +8,7 @@ extends Node3D
 
 const ISLAND_ID: StringName = &"isla_alba"
 const LAYOUT_PATH: String = "res://content/islands/isla_alba.txt"
-## Equipo de pruebas hasta C6 (en el juego, Mira trae 7 células y 9 hierros del laboratorio). Ponlo en
+## Equipo de pruebas hasta C6 (en el juego, Mira trae 12 hierros y 4 células del Nexo del laboratorio, sesión 57). Ponlo en
 ## false para empezar con las manos vacías.
 const DEV_KIT: bool = true
 ## Rocas y palos que ya hay al llegar: se dejan aparecer los que saldrían en unos minutos.
@@ -66,7 +66,7 @@ func _place_player_at_portal(layout: IslandLayout) -> void:
 
 func _give_dev_kit() -> void:
 	var inventory: Inventory = WorldState.player_inventory
-	for entry: Array in [[&"wood", 100], [&"stone", 100], [&"iron_ingot", 14], [&"solar_cell", 14],
+	for entry: Array in [[&"wood", 100], [&"stone", 100], [&"iron_ingot", 14], [&"solar_cell", 14], [&"nexus_cell", 4],
 			[&"copper_ingot", 10], [&"copper_coil", 10], [&"timber", 17], [&"stone_tile", 10]]:
 			# Sin fibra desde la sesión 32: se cosecha de las matas de esparto. 17 maderos: 4 más para la pasarela (los
 			# tablones se hacen con madera en el banco)

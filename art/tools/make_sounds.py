@@ -902,11 +902,41 @@ def write_mineral_previews(folder):
         write_wav(os.path.join(folder, "mineral_%s.wav" % key), make())
 
 
+def blower_loop():
+    """Sopladora en bucle (2 s; sesión 57, César: como las sopladoras de las empresas de limpieza, la mezcla C): el chorro
+    de aire (ruido ancho que respira un poco, a 1 Hz), el silbido de la turbina (740 y 1480 Hz, con el paso de las
+    aspas) y debajo una vibración de motor grave y flojita (95 Hz con un temblor de 25 Hz), sin el traqueteo de un
+    motor de gasolina. El tono lo sube y baja `FirstPersonArm` al arrancar y parar (de 0,6 a 1). Frecuencias enteras
+    y el ruido empalmado con un fundido: el bucle no chasquea."""
+    rng = random.Random(157)
+    seconds = 2.0
+    n = int(RATE * seconds)
+    fade = int(RATE * 0.25)
+    air = _noise_band(rng, n + fade, 0.55, 0.05)
+    hiss = _noise_band(rng, n + fade, 0.9, 0.3)
+    out = [0.0] * n
+    for i in range(n):
+        t = i / RATE
+        a, h = air[i], hiss[i]
+        if i < fade:   # empalme: el final del ruido se funde con el principio
+            k = i / fade
+            a = a * k + air[n + i] * (1.0 - k)
+            h = h * k + hiss[n + i] * (1.0 - k)
+        gust = 0.85 + 0.15 * math.sin(2 * math.pi * 1.0 * t)
+        blades = 0.8 + 0.2 * math.sin(2 * math.pi * 120.0 * t)
+        whine = (math.sin(2 * math.pi * 740.0 * t) * 0.05 + math.sin(2 * math.pi * 1480.0 * t) * 0.035) * blades
+        motor = sum(math.sin(2 * math.pi * 95.0 * k * t) / k for k in range(1, 5)) * 0.07
+        motor *= 0.8 + 0.2 * math.sin(2 * math.pi * 25.0 * t)
+        out[i] = a * 0.55 * gust + h * 0.12 + whine + motor
+    return out
+
+
 def write_tool_sounds(assets_folder):
     """Escribe los sonidos de C3 en assets/audio. Los que acaban en _loop se repiten mientras se trabaja."""
     # El mineral: la versión O, elegida por César tras cuatro tandas de pruebas (mineral_o).
     sounds = {"biter_loop": biter_loop, "drill_loop": drill_loop, "vein_grind_loop": vein_grind_loop,
-              "vein_yield": mineral_o, "wood_saw_loop": wood_saw_loop, "tree_fall": tree_fall}
+              "vein_yield": mineral_o, "wood_saw_loop": wood_saw_loop, "tree_fall": tree_fall,
+              "blower_loop": blower_loop}   # sesión 57
     for name, make in sounds.items():
         write_wav(os.path.join(assets_folder, name + ".wav"), make())
     return sorted(sounds)

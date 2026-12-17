@@ -45,7 +45,7 @@ HEAD_SCALE = 1.3
 HEAD_FROM, HEAD_TO = 0.41, 0.33
 HEAD = Matrix.Translation((0, 0, HEAD_TO)) @ Matrix.Scale(HEAD_SCALE, 4) @ Matrix.Translation((0, 0, -HEAD_FROM))
 
-TOOLS = ["biter", "hand_drill", "blueprint"]
+TOOLS = ["biter", "hand_drill", "blower", "blueprint"]
 EXPORT = True   # al terminar, exporta los .glb (export())
 DEVICE_SCALE = 1.6      # tamaño del aparato respecto al primer boceto (la empuñadura no cambia); 1,35 hasta D-225
 DEVICE_BASE = 0.06      # altura de lo alto de la empuñadura, desde donde se agranda
@@ -411,79 +411,190 @@ def antennae(root, mat, base, spread, height, reach):
         b = Vector(base) + Vector((0, side * spread, 0))
         elbow = b + Vector((-reach * 0.3, side * spread * 0.4, height))
         tip = elbow + Vector((reach, side * spread * 0.3, height * 0.25))
-        finish("antenna_%d" % (side + 1), rod(b, elbow, 0.0028, 0.0024, 5), METAL_DARK, root, mat)
-        finish("antenna_tip_%d" % (side + 1), rod(elbow, tip, 0.0024, 0.0022, 5), METAL_DARK, root, mat)
-        finish("antenna_light_%d" % (side + 1), ellipsoid(tip, (0.0045, 0.0045, 0.0045), 6, 3), AMBER, root, glow)
+        # Sesión 57 (César: las uniones se veían escalonadas): 8 lados y una bolita en la base y en el codo, del grosor
+        # de la varilla, para que los tramos se unan sin escalón.
+        finish("antenna_%d" % (side + 1), rod(b, elbow, 0.0028, 0.0025, 8), METAL_DARK, root, mat)
+        finish("antenna_tip_%d" % (side + 1), rod(elbow, tip, 0.0025, 0.0022, 8), METAL_DARK, root, mat)
+        finish("antenna_base_%d" % (side + 1), ellipsoid(b, (0.0042, 0.0042, 0.0042), 8, 5), METAL_DARK, root, mat)
+        finish("antenna_elbow_%d" % (side + 1), ellipsoid(elbow, (0.0029, 0.0029, 0.0029), 8, 5), METAL_DARK, root, mat)
+        finish("antenna_light_%d" % (side + 1), ellipsoid(tip, (0.0045, 0.0045, 0.0045), 8, 5), AMBER, root, glow)
 
 
 def biter(root, mat):
-    # Mordedora (en lugar del hacha): la cabeza del talador en pequeño. Cuerpo con caparazón y anillos de
-    # cobre, cabeza con ojos de cristal y luz de estado, y dos mandíbulas dentadas que se cierran (vistas
-    # desde arriba, como una pinza) sobre pernos de cobre.
+    # Mordedora (en lugar del hacha): la cabeza del talador en pequeño. Rehecha en la sesión 57 (César: como la
+    # sopladora, sin cajas ni piezas que se atraviesen): cuerpo redondeado de revolución con dos anillos de cobre y un
+    # caparazón que se apoya encima, célula detrás, cabeza redonda con ojos de cristal y dos mandíbulas dentadas que se
+    # cierran (vistas desde arriba, como una pinza) sobre pernos de cobre.
     pistol_grip(root, mat)
-    finish("body", box((0.12, 0.05, 0.05), (0.02, 0, 0.085)), METAL, root, mat, 0.006)
-    finish("shell", ellipsoid((0.015, 0, 0.11), (0.062, 0.03, 0.02), 6, 4), METAL_DARK, root, mat)
-    for k, x in enumerate((-0.015, 0.03)):
-        finish("ring_%d" % k, box((0.008, 0.056, 0.058), (x, 0, 0.087)), COPPER, root, mat, 0.002)
-    cell(root, mat, (-0.04, 0, 0.085), (-0.068, 0, 0.085))
-    finish("head", ellipsoid((0.095, 0, 0.085), (0.032, 0.036, 0.03), 6, 4), METAL_DARK, root, mat)
+    axis_z = 0.088
+    body = lathe_x([(-0.042, 0.016), (-0.04, 0.023), (-0.034, 0.027), (0.05, 0.027), (0.062, 0.024), (0.068, 0.018)], 16)
+    finish("body", place(body, (0, 0, axis_z)), METAL, root, mat)
+    for k, x in enumerate((-0.02, 0.024)):
+        ring = lathe_x([(x, 0.027), (x + 0.002, 0.0305), (x + 0.01, 0.0305), (x + 0.012, 0.027)], 16)
+        finish("ring_%d" % k, place(ring, (0, 0, axis_z)), COPPER, root, mat)
+    # Caparazón: media cáscara oscura apoyada sobre el lomo, entre los anillos (no los atraviesa).
+    finish("shell", ellipsoid((0.002, 0, axis_z + 0.016), (0.019, 0.022, 0.016), 12, 7), METAL_DARK, root, mat)
+    finish("neck", place(lathe_x([(0.064, 0.02), (0.07, 0.022), (0.078, 0.021)], 16, caps=False), (0, 0, axis_z)),
+           COPPER, root, mat)
+    cell(root, mat, (-0.04, 0, axis_z), (-0.068, 0, axis_z))
+    finish("head", ellipsoid((0.094, 0, axis_z), (0.028, 0.031, 0.025), 14, 8), METAL_DARK, root, mat)
     glow = get_emissive(mat)
     for side in (-1, 1):
-        finish("eye_%d" % (side + 1), ellipsoid((0.112, side * 0.025, 0.097), (0.008, 0.008, 0.008), 6, 3), CELL_LIGHT, root, glow)
-        finish("pin_%d" % (side + 1), rod((0.12, side * 0.021, 0.066), (0.12, side * 0.021, 0.1), 0.006, 0.006), COPPER, root, mat)
-    antennae(root, mat, (0.098, 0, 0.11), 0.01, 0.018, 0.02)
+        finish("eye_%d" % (side + 1), ellipsoid((0.108, side * 0.021, axis_z + 0.01), (0.0075, 0.0075, 0.0075), 10, 6), CELL_LIGHT, root, glow)
+        finish("pin_%d" % (side + 1), rod((0.12, side * 0.021, axis_z - 0.017), (0.12, side * 0.021, axis_z + 0.015), 0.0055, 0.0055, 10),
+               COPPER, root, mat)
+    antennae(root, mat, (0.096, 0, axis_z + 0.022), 0.01, 0.018, 0.02)
     jaw = [(0.112, 0.016), (0.13, 0.033), (0.16, 0.042), (0.19, 0.036), (0.21, 0.02), (0.217, 0.005), (0.2, 0.01),
            (0.192, 0.017), (0.182, 0.01), (0.172, 0.018), (0.162, 0.011), (0.15, 0.019), (0.135, 0.013), (0.118, 0.012)]
     for side in (-1, 1):
         points = [(x, side * y) for x, y in jaw]
         if side < 0:
             points.reverse()
-        bm = flat(points, 0.02, 0.083)
+        bm = flat(points, 0.018, axis_z - 0.002)
         for v in bm.verts:
             # Más finas y algo caídas hacia la punta, como una mandíbula de verdad.
             t = max(0.0, (v.co.x - 0.112) / 0.105)
-            v.co.z = 0.083 + (v.co.z - 0.083) * (1.0 - 0.55 * t) - 0.008 * t * t
+            v.co.z = axis_z - 0.002 + (v.co.z - axis_z + 0.002) * (1.0 - 0.55 * t) - 0.008 * t * t
         pivot = bpy.data.objects.new("jaw_pivot_%s" % ("l" if side > 0 else "r"), None)
         pivot.empty_display_size = 0.02
         bpy.context.collection.objects.link(pivot)
         pivot.parent = root
-        pivot.location = (0.12, side * 0.021, 0.083)
-        jaw_obj = finish("jaw_%d" % (side + 1), bm, METAL_LIGHT, root, mat, 0.002)
+        pivot.location = (0.12, side * 0.021, axis_z - 0.002)
+        jaw_obj = finish("jaw_%d" % (side + 1), bm, METAL_LIGHT, root, mat, 0.003)
         jaw_obj.parent = pivot
         jaw_obj.matrix_parent_inverse = Matrix.Translation(-pivot.location)
 
 
 def hand_drill(root, mat):
-    # Barrena de mano (en lugar del pico): el taladro del extractor en pequeño. Motor con bobinas de cobre a
-    # la vista y aletas, célula detrás, portabrocas hexagonal de cobre y una broca en espiral.
+    # Barrena de mano (en lugar del pico): el taladro del extractor en pequeño. Rehecha en la sesión 57 (César: como la
+    # sopladora): motor redondeado con tres bobinas de cobre y aletas de refrigeración en anillo, célula detrás,
+    # portabrocas de cobre que se estrecha y una broca en espiral.
     pistol_grip(root, mat)
-    finish("motor", rod((-0.05, 0, 0.09), (0.07, 0, 0.09), 0.031, 0.029, 6), METAL, root, mat, 0.003)
-    for k, x in enumerate((-0.025, -0.002, 0.021)):
-        finish("coil_%d" % k, rod((x, 0, 0.09), (x + 0.012, 0, 0.09), 0.034, 0.034, 6), COPPER, root, mat, 0.002)
-    for k, x in enumerate((-0.03, -0.01, 0.01, 0.03)):
-        finish("fin_%d" % k, box((0.006, 0.026, 0.014), (x, 0, 0.124)), METAL_DARK, root, mat, 0.001)
-    cell(root, mat, (-0.05, 0, 0.09), (-0.078, 0, 0.09))
-    antennae(root, mat, (-0.058, 0, 0.108), 0.01, 0.016, -0.014)   # detrás de las aletas, hacia atrás
-    finish("chuck", rod((0.07, 0, 0.09), (0.1, 0, 0.09), 0.022, 0.015), COPPER, root, mat, 0.002)
+    axis_z = 0.09
+    motor = lathe_x([(-0.05, 0.02), (-0.048, 0.026), (-0.042, 0.029), (0.06, 0.029), (0.068, 0.026), (0.072, 0.02)], 16)
+    finish("motor", place(motor, (0, 0, axis_z)), METAL, root, mat)
+    for k, x in enumerate((-0.03, -0.008, 0.014)):
+        coil = lathe_x([(x, 0.029), (x + 0.002, 0.0325), (x + 0.012, 0.0325), (x + 0.014, 0.029)], 16)
+        finish("coil_%d" % k, place(coil, (0, 0, axis_z)), COPPER, root, mat)
+    # Aletas de refrigeración: discos finos y redondeados delante de las bobinas.
+    for k, x in enumerate((0.036, 0.045, 0.054)):
+        fin = lathe_x([(x, 0.029), (x + 0.0012, 0.035), (x + 0.0038, 0.035), (x + 0.005, 0.029)], 16)
+        finish("fin_%d" % k, place(fin, (0, 0, axis_z)), METAL_DARK, root, mat)
+    cell(root, mat, (-0.05, 0, axis_z), (-0.078, 0, axis_z))
+    antennae(root, mat, (-0.04, 0, axis_z + 0.027), 0.01, 0.016, -0.014)
+    chuck = lathe_x([(0.07, 0.022), (0.074, 0.023), (0.088, 0.019), (0.098, 0.015), (0.102, 0.011)], 14)
+    finish("chuck", place(chuck, (0, 0, axis_z)), COPPER, root, mat)
     # Broca: tramos de 4 lados, cada uno girado un poco más, que se afinan hacia la punta (parece una espiral).
     bit_pivot = bpy.data.objects.new("bit_pivot", None)
     bit_pivot.empty_display_size = 0.02
     bpy.context.collection.objects.link(bit_pivot)
     bit_pivot.parent = root
-    bit_pivot.location = (0.1, 0, 0.09)
+    bit_pivot.location = (0.1, 0, axis_z)
     inverse = Matrix.Translation(-bit_pivot.location)
-    segments, x0, x1 = 6, 0.1, 0.205
+    segments, x0, x1 = 8, 0.1, 0.205
     for k in range(segments):
         a = x0 + (x1 - x0) * k / segments
         b = x0 + (x1 - x0) * (k + 1) / segments
         r0 = 0.009 - 0.004 * k / segments
         r1 = 0.009 - 0.004 * (k + 1) / segments
-        bm = prism(4, r0, r1, 0.0, b - a, math.radians(25 * k))
-        piece = finish("bit_%d" % k, place(bm, (a, 0, 0.09), Matrix.Rotation(math.radians(90), 4, "Y")), METAL_LIGHT, root, mat)
+        bm = prism(4, r0, r1, 0.0, b - a, math.radians(20 * k))
+        piece = finish("bit_%d" % k, place(bm, (a, 0, axis_z), Matrix.Rotation(math.radians(90), 4, "Y")), METAL_LIGHT, root, mat)
         piece.parent, piece.matrix_parent_inverse = bit_pivot, inverse
-    tip = finish("bit_tip", place(prism(4, 0.005, 0.0005, 0.0, 0.02, math.radians(150)), (x1, 0, 0.09),
+    tip = finish("bit_tip", place(prism(4, 0.005, 0.0005, 0.0, 0.02, math.radians(160)), (x1, 0, axis_z),
                                   Matrix.Rotation(math.radians(90), 4, "Y")), METAL_LIGHT, root, mat)
     tip.parent, tip.matrix_parent_inverse = bit_pivot, inverse
+
+
+def lathe_x(profile, sides=14, caps=True, closed=False):
+    # Sólido de revolución alrededor del eje X: `profile` = [(x, radio), …] de atrás adelante. Con `caps`, se cierran
+    # las tapas de los extremos; con `closed`, el perfil se cierra sobre sí mismo (un aro, sin tapas). Con muchos lados
+    # y sin aristas vivas (cantos redondeados, D-443).
+    bm = bmesh.new()
+    rings = []
+    for x, r in profile:
+        rings.append([bm.verts.new((x, r * math.cos(2 * math.pi * i / sides), r * math.sin(2 * math.pi * i / sides)))
+                      for i in range(sides)])
+    pairs = list(zip(rings, rings[1:])) + ([(rings[-1], rings[0])] if closed else [])
+    for a, b in pairs:
+        for i in range(sides):
+            j = (i + 1) % sides
+            bm.faces.new((a[i], a[j], b[j], b[i]))
+    if caps and not closed:
+        bm.faces.new(list(reversed(rings[0])))
+        bm.faces.new(rings[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
+def blower(root, mat):
+    # Sopladora (sesión 57, César): como las sopladoras de hojas, en versión del Nexo. Detrás, la toma de aire con su
+    # rejilla de cobre y una turbina que gira (`turbine_pivot`, sobre el eje X); en medio, el motor con dos bobinas de
+    # cobre; encima, la célula; delante, un tubo largo de cobre que se estrecha hasta la boquilla, con la boca oscura.
+    # Todo redondeado: cuerpos de revolución en lugar de cajas.
+    pistol_grip(root, mat)
+    axis_z = 0.09
+    # Motor: un cilindro de cantos redondeados.
+    motor = lathe_x([(-0.048, 0.022), (-0.046, 0.028), (-0.04, 0.031), (0.035, 0.031), (0.045, 0.028), (0.05, 0.022)], 16)
+    finish("motor", place(motor, (0, 0, axis_z)), METAL, root, mat)
+    for k, x in enumerate((-0.022, 0.012)):
+        coil = lathe_x([(x, 0.031), (x + 0.002, 0.034), (x + 0.012, 0.034), (x + 0.014, 0.031)], 16)
+        finish("coil_%d" % k, place(coil, (0, 0, axis_z)), COPPER, root, mat)
+    # Toma de aire detrás: campana que se abre, con un aro de cobre en el borde.
+    # Campana hueca: pared de fuera y de dentro; el fondo (tras la turbina) queda oscuro.
+    bell = lathe_x([(-0.058, 0.0), (-0.058, 0.03), (-0.07, 0.036), (-0.09, 0.038), (-0.092, 0.041), (-0.088, 0.043),
+                    (-0.07, 0.04), (-0.055, 0.033), (-0.046, 0.026), (-0.046, 0.0)], 16, caps=False)
+    finish("intake", place(bell, (0, 0, axis_z)), METAL_DARK, root, mat)
+    lip = lathe_x([(-0.097, 0.041), (-0.095, 0.046), (-0.089, 0.046), (-0.087, 0.042), (-0.092, 0.039)], 16, caps=False, closed=True)
+    finish("intake_lip", place(lip, (0, 0, axis_z)), COPPER, root, mat)
+    finish("intake_back", place(lathe_x([(-0.0585, 0.0), (-0.0585, 0.03), (-0.059, 0.0)], 16, caps=False), (0, 0, axis_z)),
+           RUBBER, root, mat)
+    # Rejilla de cobre: un aro y tres barras.
+    for k in range(3):
+        a = math.radians(90 + 60 * k)
+        d = Vector((0, math.cos(a), math.sin(a))) * 0.041
+        finish("grille_%d" % k, rod(Vector((-0.094, 0, axis_z)) + d, Vector((-0.094, 0, axis_z)) - d, 0.0024, 0.0024, 6), COPPER_LIGHT, root, mat)
+    finish("grille_hub", place(lathe_x([(-0.097, 0.0), (-0.097, 0.007), (-0.092, 0.008), (-0.09, 0.0)], 10), (0, 0, axis_z)),
+           COPPER, root, mat)
+    # Turbina: buje y seis aspas inclinadas, que giran sobre X.
+    pivot = bpy.data.objects.new("turbine_pivot", None)
+    pivot.empty_display_size = 0.02
+    bpy.context.collection.objects.link(pivot)
+    pivot.parent = root
+    pivot.location = (-0.072, 0.0, axis_z)
+    inverse = Matrix.Translation(-pivot.location)
+    parts = [place(lathe_x([(-0.082, 0.0), (-0.082, 0.009), (-0.076, 0.012), (-0.064, 0.012), (-0.062, 0.0)], 12), (0, 0, axis_z))]
+    for k in range(6):
+        blade = box((0.012, 0.003, 0.026), (0.0, 0.0, 0.022))
+        bmesh.ops.rotate(blade, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(30), 3, "Z"), verts=blade.verts)
+        bmesh.ops.rotate(blade, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(60 * k), 3, "X"), verts=blade.verts)
+        parts.append(place(blade, (-0.072, 0, axis_z)))
+    turbine = bmesh.new()
+    for part in parts:
+        mesh = bpy.data.meshes.new("_tmp")
+        part.to_mesh(mesh)
+        part.free()
+        turbine.from_mesh(mesh)
+        bpy.data.meshes.remove(mesh)
+    blades = finish("turbine", turbine, METAL_LIGHT, root, mat)
+    blades.parent, blades.matrix_parent_inverse = pivot, inverse
+    # Tubo de cobre: nace del motor y se estrecha hasta la boquilla, con un reborde y la boca oscura.
+    tube = lathe_x([(0.048, 0.024), (0.06, 0.022), (0.12, 0.017), (0.19, 0.0135), (0.196, 0.0135)], 14)
+    finish("nozzle", place(tube, (0, 0, axis_z)), COPPER, root, mat)
+    collar = lathe_x([(0.046, 0.026), (0.05, 0.029), (0.06, 0.029), (0.064, 0.025)], 14)
+    finish("nozzle_collar", place(collar, (0, 0, axis_z)), METAL_DARK, root, mat)
+    tip = lathe_x([(0.188, 0.0145), (0.19, 0.0172), (0.2, 0.0172), (0.202, 0.0155), (0.202, 0.0095), (0.196, 0.0095)], 14)
+    finish("nozzle_tip", place(tip, (0, 0, axis_z)), METAL_DARK, root, mat)
+    finish("nozzle_mouth", place(lathe_x([(0.196, 0.0), (0.196, 0.0096), (0.1965, 0.0096), (0.1965, 0.0)], 14), (0, 0, axis_z)),
+           RUBBER, root, mat)
+    # Célula encima del motor, sobre una cuna, y las antenitas detrás.
+    finish("cell_saddle", box((0.04, 0.02, 0.008), (-0.006, 0, axis_z + 0.031)), METAL_DARK, root, mat, 0.003)
+    cell(root, mat, (-0.03, 0, axis_z + 0.05), (0.022, 0, axis_z + 0.05))
+    antennae(root, mat, (-0.04, 0, axis_z + 0.03), 0.012, 0.016, -0.014)
+    empty = bpy.data.objects.new("air_mouth", None)   # boca del chorro de aire (Godot: partículas)
+    empty.empty_display_size = 0.02
+    bpy.context.collection.objects.link(empty)
+    empty.parent = root
+    empty.location = (0.203, 0.0, axis_z)
 
 
 # --- Plano de los modos construir y desmontar (D-223, César) ---
@@ -646,7 +757,7 @@ def build():
         bpy.context.collection.objects.link(root)
         root.location = (i * SPACING, 0.0, 0.0)
         globals()[tool_id](root, mat)
-        if tool_id in ("biter", "hand_drill"):
+        if tool_id in ("biter", "hand_drill", "blower"):
             enlarge(root)
     for tool_id in TOOLS:
         root = bpy.data.objects["tool_" + tool_id]

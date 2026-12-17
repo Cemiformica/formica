@@ -20,6 +20,11 @@ extends Resource
 ## es el del 2.º módulo, el segundo el del 3.º… Solo se usan sus `inputs`. Un nivel sin coste aún no se puede hacer
 ## (llegará con los componentes de las islas siguientes).
 @export var upgrade_levels: Array[RecipeData] = []
-## Nombre e icono de la tarjeta del banco cuando la receta no da ningún ítem (las mejoras).
+## Reciclaje (sesión 57, César: «nada se pierde para siempre»): desmonta una herramienta en el banco y devuelve lo que
+## costó (hierro y célula del Nexo). Van en su propia pestaña del banco; la tarjeta usa `name_key` y el icono de la
+## herramienta que se desmonta.
+@export var recycle: bool = false
+## Nombre e icono de la tarjeta del banco cuando la receta no da ningún ítem (las mejoras). Las de reciclaje usan
+## también `name_key`.
 @export var name_key: String = ""
 @export var icon: Texture2D

@@ -91,6 +91,8 @@ var held_slot: int = 0
 var planter: PlantController
 ## Modo desmontar con X (C2.2).
 var dismantler: DismantleController
+## Sopladora de los hornos manuales (sesión 57): se saca con «Fundir» y se guarda con Esc.
+var blower: BlowerController
 ## Pisadas (sesión 28): pasos según lo que se pisa, golpe al aterrizar y crujido de cuerda al trepar.
 var footsteps: Footsteps
 ## El clic izquierdo de trabajar (talar, picar…) empezó con el ratón ya capturado. Así, el clic que solo
@@ -166,6 +168,9 @@ func _ready() -> void:
 	dismantler = DismantleController.new()
 	dismantler.player = self
 	add_child(dismantler)
+	blower = BlowerController.new()
+	blower.player = self
+	add_child(blower)
 	footsteps = Footsteps.new()
 	footsteps.player = self
 	add_child(footsteps)
@@ -198,6 +203,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	# Clic izquierdo: usar lo que se lleva en la mano (César). Con una semilla, plantar (C1.9); si no,
 	# trabajar lo que miramos (C1.8), y mantenerlo sigue golpeando (ver `_physics_process`).
 	if event.is_action_pressed("use_tool"):
+		# Con la sopladora en la mano, el clic sopla (lo lee `BlowerController`) y el brazo trabaja como con las demás.
 		var ready_to_use: bool = pointer_was_ready and not in_tool_mode()
 		if ready_to_use and planter.held_seed() != null:
 			planter.try_plant()

@@ -126,7 +126,7 @@ SOURCE_STONE,Recoge con E las rocas sueltas o pícalas con la barrena.,Recull am
 SOURCE_ACORN,Sale al talar un roble a mano.,Surt en talar un roure a mà.,Drops when you chop an oak by hand.
 SOURCE_PINE_CONE,Sale al talar un pino a mano.,Surt en talar un pi a mà.,Drops when you chop a pine by hand.
 SOURCE_COPPER_ORE,Pica la veta de malaquita con la barrena o pon un extractor sobre ella.,Pica la veta de malaquita amb la barrina o posa-hi un extractor a sobre.,Mine the malachite vein with the drill or place an extractor on it.
-SOURCE_IRON_INGOT,Lo trae Mira del Nexo en su mochila. Aún no se puede fabricar.,El porta la Mira del Nexe a la motxilla. Encara no es pot fabricar.,Mira brings it from the Nexus in her backpack. It can't be made yet.
+SOURCE_IRON_INGOT,Lo trae Mira del Nexo en su mochila. Se recupera desmontando herramientas en el banco.,El porta la Mira del Nexe a la motxilla. Es recupera desmuntant eines al banc.,Mira brings it from the Nexus in her backpack. You get it back by taking tools apart at the workbench.
 SOURCE_SOLAR_CELL,La trae Mira del Nexo en su mochila. Aún no se puede fabricar.,La porta la Mira del Nexe a la motxilla. Encara no es pot fabricar.,Mira brings it from the Nexus in her backpack. It can't be made yet.
 SOURCE_FIBER,Recoge con E las matas de esparto maduras o ponles un talador en modo Esparto.,Recull amb E les mates d'espart madures o posa-hi un talador en mode Espart.,Gather ripe esparto tufts with E or set a tree cutter to Esparto.
 SOURCE_ESPARTO_SEED,Sale al recoger con E una mata de esparto madura.,Surt en recollir amb E una mata d'espart madura.,Drops when you gather a ripe esparto tuft with E.
@@ -149,6 +149,7 @@ DISMANTLE_HINT_CONFIRM,Desmontar (%d),Desmuntar (%d),Dismantle (%d)
 CATALOG_TITLE,Catálogo,Catàleg,Catalog
 CATALOG_POWER,Energía,Energia,Power
 CATALOG_PRODUCTION,Producción,Producció,Production
+CATALOG_CRAFTS,Artesanal,Artesanal,Handcraft
 CATALOG_LOGISTICS,Logística,Logística,Logistics
 CATALOG_STORAGE,Almacenes,Magatzems,Storage
 CATALOG_FLUIDS,Fluidos,Fluids,Fluids
@@ -328,6 +329,7 @@ ITEM_COPPER_SHEET,Chapa de cobre,Xapa de coure,Copper sheet
 ITEM_COPPER_SCREW,Tornillo de cobre,Cargol de coure,Copper screw
 ITEM_COPPER_GEAR,Engranaje de cobre,Engranatge de coure,Copper gear
 ITEM_SMALL_MOTOR,Motor pequeño,Motor petit,Small motor
+ITEM_DYNAMO,Dinamo,Dinamo,Dynamo
 ITEM_CANTEEN,Cantimplora,Cantimplora,Canteen
 ITEM_TORCH,Antorcha,Torxa,Torch
 ITEM_COPPER_LANTERN,Farol de cobre,Fanal de coure,Copper lantern
@@ -336,3 +338,34 @@ TAB_EQUIPMENT,Equipo,Equip,Equipment
 TAB_MATERIALS_ONE,Material,Material,Material
 TAB_EQUIPMENT_ONE,Equipo,Equip,Equipment
 COST_CLICK_HINT,Pulsa para ver cómo se consigue,Prem per veure com s'aconsegueix,Click to see how to get it
+BUILDING_PIT_FURNACE,Horno de pozo,Forn de pou,Pit furnace
+BUILDING_PIT_FURNACE_DESC,Funde cobre a mano y sin energía: hay que avivar las brasas soplando.,Fon coure a mà i sense energia: cal avivar les brases bufant.,Smelts copper by hand with no power: you have to stoke the embers by blowing.
+WINDOW_HEAT,Calor,Calor,Heat
+WINDOW_HEAT_COLD,Frío: aviva las brasas,Fred: aviva les brases,Cold: stoke the embers
+WINDOW_HEAT_LOW,Tibio: funde despacio,Tebi: fon a poc a poc,Warm: smelts slowly
+WINDOW_HEAT_IDEAL,En su punto,A punt,Just right
+WINDOW_HEAT_HOT,Demasiado caliente: gasta más carbón,Massa calent: gasta més carbó,Too hot: burns more charcoal
+WINDOW_SMELT,Fundir,Fondre,Smelt
+BUILDING_CAMPFIRE,Hoguera,Foguera,Campfire
+BUILDING_CAMPFIRE_DESC,Quema madera tapada con poco aire y la convierte en carbón vegetal. Sin energía.,Crema fusta tapada amb poc aire i la converteix en carbó vegetal. Sense energia.,Burns covered wood with little air and turns it into charcoal. No power needed.
+RECIPE_BURN_CHARCOAL,Carbón vegetal,Carbó vegetal,Charcoal
+BLOWER_HINT_BLOW,Soplar las brasas,Bufar les brases,Blow on the embers
+BLOWER_HINT_PUT_AWAY,Guardar la sopladora,Desar la bufadora,Put the blower away
+BLOWER_TOO_FAR,Acércate más: el aire no llega,Apropa't més: l'aire no hi arriba,Get closer: the air does not reach
+BLOWER_NO_FUEL,Sin carbón: no prende,Sense carbó: no s'encén,No charcoal: it will not light
+BLOWER_SMELTING,Fundiendo %d %%,Fonent %d %%,Smelting %d %%
+BLOWER_AIM,Apunta a las brasas de un horno,Apunta a les brases d'un forn,Aim at the embers of a furnace
+ITEM_NEXUS_CELL,Célula del Nexo,Cèl·lula del Nexe,Nexus cell
+SOURCE_NEXUS_CELL,La trae Mira del Nexo en su mochila. Da energía a las herramientas y se recupera desmontándolas en el banco.,La porta la Mira del Nexe a la motxilla. Dona energia a les eines i es recupera desmuntant-les al banc.,Mira brings it from the Nexus in her backpack. It powers the tools and you get it back by taking them apart at the workbench.
+TAB_RECYCLE,Reciclar,Reciclar,Recycle
+TAB_RECYCLE_ONE,Reciclaje,Reciclatge,Recycling
+RECIPE_RECYCLE_BITER,Desmontar mordedora,Desmuntar mossegadora,Take apart biter
+RECIPE_RECYCLE_HAND_DRILL,Desmontar barrena,Desmuntar barrina,Take apart hand drill
+CRAFT_RECOVER,Recuperarás %s,Recuperaràs %s,You'll get back %s
+WINDOW_RECYCLE,Reciclar,Reciclar,Recycle
+CRAFT_TAB_COUNT,%d recetas,%d receptes,%d recipes
+CRAFT_TAB_COUNT_ONE,1 receta,1 recepta,1 recipe
+ITEM_BLOWER,Sopladora,Bufadora,Blower
+RECIPE_RECYCLE_BLOWER,Desmontar sopladora,Desmuntar bufadora,Take apart blower
+WINDOW_SMELT_HINT,Aviva las brasas con la sopladora: llévala en la barra y mantén el clic apuntando a ellas.,Aviva les brases amb la bufadora: porta-la a la barra i mantén el clic apuntant-hi.,Stoke the embers with the blower: carry it in your hotbar and hold click while aiming at them.
+BLOWER_NO_MATERIALS,Falta mineral: no hay nada que fundir,Falta mineral: no hi ha res per fondre,Missing ore: there is nothing to smelt
