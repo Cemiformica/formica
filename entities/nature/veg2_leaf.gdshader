@@ -18,6 +18,9 @@ uniform float wrap_amount = 0.2;
 uniform float backlight = 0.25;
 uniform float max_clump_size = 2.0;
 uniform float bulge_amount = 0.35;
+// 1 = el relieve se hace en la malla (el centro del racimo se adelanta hacia la cámara), no escribiendo la profundidad por píxel.
+// Solo tiene sentido con la variante del shader que no escribe DEPTH (sesión 64).
+uniform float geo_bulge = 0.0;
 // Forma de la copa (en el espacio del modelo): el tono y la normal salen de la posición de cada punto de la lámina,
 // no de un valor fijo por racimo, así dos racimos vecinos coinciden donde se cruzan y no se ven parches cuadrados.
 uniform vec3 canopy_center = vec3(0.0, 3.1, 0.0);
@@ -52,6 +55,8 @@ void vertex() {
 	bob -= look * dot(bob, look);
 	// Orden fijo entre racimos: los de dentro un poco más lejos, y cada uno con su propio desfase.
 	world_off += look * ((1.0 - COLOR.g) * 0.5 + (COLOR.b - 0.5) * 0.2);
+	vec2 uc = UV * 2.0 - 1.0;
+	world_off -= look * sqrt(max(1.0 - dot(uc, uc) / 0.7, 0.0)) * size * bulge_amount * geo_bulge;
 	// Del mundo al espacio del modelo (la instancia puede ir escalada).
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * (world_off + bob);
 	vec3 rel = (VERTEX - canopy_center) / canopy_radii;

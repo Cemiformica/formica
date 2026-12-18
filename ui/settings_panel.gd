@@ -49,6 +49,8 @@ func _build() -> void:
 	_add_row(grid, &"smaa", "SETTINGS_SMAA", [tr("SETTINGS_OFF"), tr("SETTINGS_ON")])
 	_add_row(grid, &"shadow_quality", "SETTINGS_SHADOWS", [tr("SETTINGS_LOW"), tr("SETTINGS_MEDIUM"), tr("SETTINGS_HIGH")])
 	_add_row(grid, &"render_scale", "SETTINGS_RENDER_SCALE", ["50 %", "75 %", "100 %"])
+	# Provisional (sesión 64): árboles de Vegetación 2.0 para compararlos con los de siempre en Isla Alba.
+	_add_row(grid, &"veg2_trees", "Vegetación 2.0 (prueba)", [tr("SETTINGS_OFF"), tr("SETTINGS_ON")])
 	column.add_child(UiSection.new(tr("SETTINGS_AUDIO")))
 	grid = _make_grid()
 	column.add_child(grid)

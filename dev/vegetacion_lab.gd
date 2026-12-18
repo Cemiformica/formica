@@ -3,6 +3,10 @@ extends Node3D
 ## Izquierda (A): el roble actual de `nature.glb`. Derecha (B): el roble nuevo de racimos que miran a la cámara.
 ## Teclas: 1/2/3 = 1, 100 o 1000 árboles por lado; Z = viento; X = sombras; C = recolocar cámara;
 ## WASD + Q/E = mover (Shift = rápido); arrastrar con el ratón o flechas = girar; N/B/V = acercar a A/B/C.
+## Palancas de medida (sesión 64): H = hojas, J = núcleo, K = tronco (ocultar o mostrar), I = profundidad abombada,
+## L = sombra de tronco y núcleo. Sirven para ver cuánto cuesta cada pieza por separado.
+## O = hojas con dos versiones según la distancia (cerca, relieve por píxel; lejos, relieve en la malla); coma y punto
+## cambian la distancia del cambio. Solo se ve bien con 1 árbol por lado (con más, la distancia se mide al centro del grupo).
 
 const LEAF_SHADER: Shader = preload("res://entities/nature/veg2_leaf.gdshader")
 const CORE_SHADER: Shader = preload("res://entities/nature/veg2_core.gdshader")
@@ -11,6 +15,8 @@ const FROND_SHADER: Shader = preload("res://entities/nature/veg2_frond.gdshader"
 const SKY_SHADER: Shader = preload("res://entities/nature/sky.gdshader")
 
 const COUNTS: Array[int] = [1, 100, 1000]
+## Distancia (m) a la que las hojas pasan de la versión cara (relieve por píxel) a la barata (relieve en la malla).
+const LOD_DISTANCE_DEFAULT: float = 15.0
 const SPACING: float = 5.0
 const CLUMPS_PER_TREE: int = 44
 const LOBES_PER_TREE: int = 5
@@ -56,6 +62,16 @@ var _look_active: bool = false
 var _yaw: float = 0.0
 var _pitch: float = 0.0
 var _info_timer: float = 0.0
+## Palancas de medida (sesión 64).
+var _hidden_parts: Dictionary = {}
+var _shadow_parts_on: bool = true
+## Relieve de las hojas: 0 = profundidad por píxel (como hasta ahora), 1 = relieve en la malla, 2 = sin relieve.
+var _bulge_mode: int = 0
+var _lod_on: bool = false
+var _lod_distance: float = LOD_DISTANCE_DEFAULT
+var _leaf_material_far: ShaderMaterial
+var _pine_leaf_material_far: ShaderMaterial
+var _leaf_shader_flat: Shader
 
 
 func _ready() -> void:
@@ -154,6 +170,9 @@ func _build_environment() -> void:
 
 
 func _build_materials() -> void:
+	# Variante de las hojas sin escribir profundidad (sin relieve abombado), solo para medir su coste.
+	_leaf_shader_flat = Shader.new()
+	_leaf_shader_flat.code = LEAF_SHADER.code.replace("DEPTH = clip.z / clip.w;", "")
 	_leaf_material = ShaderMaterial.new()
 	_leaf_material.shader = LEAF_SHADER
 	_leaf_material.set_shader_parameter(&"leaf_tex", _make_leaf_texture(7))
@@ -197,6 +216,16 @@ func _build_materials() -> void:
 	_trunk_material.albedo_color = Color(0.42, 0.29, 0.19)
 	_trunk_material.roughness = 1.0
 	_trunk_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# Hojas lejanas: copia de cada material con el shader sin DEPTH y el relieve en la malla.
+	_leaf_material_far = _make_far_leaf_material(_leaf_material)
+	_pine_leaf_material_far = _make_far_leaf_material(_pine_leaf_material)
+
+
+func _make_far_leaf_material(source: ShaderMaterial) -> ShaderMaterial:
+	var far_material := source.duplicate() as ShaderMaterial
+	far_material.shader = _leaf_shader_flat
+	far_material.set_shader_parameter(&"geo_bulge", 1.0)
+	return far_material
 
 
 func _build_ui() -> void:
@@ -218,7 +247,7 @@ func _make_leaf_texture(seed_value: int, needles: bool = false) -> ImageTexture:
 	var img := Image.create_empty(full, full, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0.0, 0.0, 0.0, 0.0))
 	for cell in 4:
-		var origin := Vector2i((cell % 2) * LEAF_TEX_SIZE, (cell / 2) * LEAF_TEX_SIZE)
+		var origin := Vector2i((cell % 2) * LEAF_TEX_SIZE, (cell >> 1) * LEAF_TEX_SIZE)
 		if needles:
 			_stamp_needles(img, origin, seed_value + cell * 101)
 		else:
@@ -385,16 +414,17 @@ func _make_oak(seed_value: int, hybrid: bool) -> Dictionary:
 	var uvs := PackedVector2Array()
 	var uvs2 := PackedVector2Array()
 	var indices := PackedInt32Array()
-	var corner_uvs: Array[Vector2] = [Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)]
+	var corner_uvs: Array[Vector2] = [Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0), Vector2(0.5, 0.5)]
 	for clump in clumps:
 		var first: int = verts.size()
-		for c in 4:
+		for c in 5:
 			verts.append(clump["centre"])
 			normals.append(clump["normal"])
 			colors.append(clump["color"])
 			uvs.append(corner_uvs[c])
 			uvs2.append(clump["cell"])
-		indices.append_array(PackedInt32Array([first, first + 1, first + 2, first, first + 2, first + 3]))
+		# 5 vértices (4 esquinas y el centro) y 4 triángulos: el centro puede adelantarse sin escribir profundidad (modo «en la malla»).
+		indices.append_array(PackedInt32Array([first, first + 1, first + 4, first + 1, first + 2, first + 4, first + 2, first + 3, first + 4, first + 3, first, first + 4]))
 
 	var canopy := ArrayMesh.new()
 	var arrays: Array = []
@@ -567,16 +597,17 @@ func _make_pine(seed_value: int) -> Dictionary:
 	var uvs := PackedVector2Array()
 	var uvs2 := PackedVector2Array()
 	var indices := PackedInt32Array()
-	var corner_uvs: Array[Vector2] = [Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)]
+	var corner_uvs: Array[Vector2] = [Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0), Vector2(0.5, 0.5)]
 	for clump in clumps:
 		var first: int = verts.size()
-		for c in 4:
+		for c in 5:
 			verts.append(clump["centre"])
 			normals.append(clump["normal"])
 			colors.append(clump["color"])
 			uvs.append(corner_uvs[c])
 			uvs2.append(clump["cell"])
-		indices.append_array(PackedInt32Array([first, first + 1, first + 2, first, first + 2, first + 3]))
+		# 5 vértices (4 esquinas y el centro) y 4 triángulos: el centro puede adelantarse sin escribir profundidad (modo «en la malla»).
+		indices.append_array(PackedInt32Array([first, first + 1, first + 4, first + 1, first + 2, first + 4, first + 2, first + 3, first + 4, first + 3, first, first + 4]))
 	var canopy := ArrayMesh.new()
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -996,20 +1027,28 @@ func _spawn_new(centre_x: float, count: int, cols: int, half: float, rng: Random
 				customs.append(Color(rng.randf(), rng.randf(), 0.0, 0.0))
 		var oak: Dictionary = oaks[variant]
 		var fringe_shadow: GeometryInstance3D.ShadowCastingSetting = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if oak.get("fringe_cast", false) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_spawn_multimesh(oak["trunk"], oak.get("trunk_mat", _trunk_material), transforms, customs, GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
-		_spawn_multimesh(oak["canopy"], oak.get("fringe_mat", _leaf_material), transforms, customs, fringe_shadow)
+		_spawn_multimesh(oak["trunk"], oak.get("trunk_mat", _trunk_material), transforms, customs, GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "trunk")
+		var canopy_material: Material = oak.get("fringe_mat", _leaf_material)
+		var near_canopy: MultiMeshInstance3D = _spawn_multimesh(oak["canopy"], canopy_material, transforms, customs, fringe_shadow, "canopy")
+		if _lod_on and near_canopy != null:
+			near_canopy.set_meta(&"lod", "near")
+			near_canopy.visibility_range_end = _lod_distance
+			var far_material: Material = _pine_leaf_material_far if canopy_material == _pine_leaf_material else _leaf_material_far
+			var far_canopy: MultiMeshInstance3D = _spawn_multimesh(oak["canopy"], far_material, transforms, customs, fringe_shadow, "canopy")
+			far_canopy.set_meta(&"lod", "far")
+			far_canopy.visibility_range_begin = _lod_distance
 		if oak.has("extra"):
-			_spawn_multimesh(oak["extra"], oak["extra_mat"], transforms, customs, GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+			_spawn_multimesh(oak["extra"], oak["extra_mat"], transforms, customs, GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "extra")
 		if oak.has("core"):
 			# Con núcleo sólido, él mismo da la sombra: no hace falta la bola de sombra.
-			_spawn_multimesh(oak["core"], oak.get("core_mat", _core_material), transforms, customs, GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+			_spawn_multimesh(oak["core"], oak.get("core_mat", _core_material), transforms, customs, GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "core")
 		elif oak.has("proxy"):
-			_spawn_multimesh(oak["proxy"], null, transforms, customs, GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
+			_spawn_multimesh(oak["proxy"], null, transforms, customs, GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY, "proxy")
 
 
-func _spawn_multimesh(mesh: Mesh, material: Material, transforms: Array[Transform3D], customs: Array[Color], shadow_mode: GeometryInstance3D.ShadowCastingSetting) -> void:
+func _spawn_multimesh(mesh: Mesh, material: Material, transforms: Array[Transform3D], customs: Array[Color], shadow_mode: GeometryInstance3D.ShadowCastingSetting, part: String = "") -> MultiMeshInstance3D:
 	if transforms.is_empty():
-		return
+		return null
 	var multimesh := MultiMesh.new()
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	multimesh.use_custom_data = true
@@ -1022,8 +1061,13 @@ func _spawn_multimesh(mesh: Mesh, material: Material, transforms: Array[Transfor
 	instance.multimesh = multimesh
 	if material != null:
 		instance.material_override = material
+	instance.set_meta(&"part", part)
+	instance.visible = not bool(_hidden_parts.get(part, false))
+	if not _shadow_parts_on and (part == "trunk" or part == "core"):
+		shadow_mode = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	instance.cast_shadow = shadow_mode
 	_zone_parent.add_child(instance)
+	return instance
 
 
 func _add_label(pos: Vector3, text: String) -> void:
@@ -1073,6 +1117,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_wind_on = not _wind_on
 				_leaf_material.set_shader_parameter(&"wind", 1.0 if _wind_on else 0.0)
 				_pine_leaf_material.set_shader_parameter(&"wind", 1.0 if _wind_on else 0.0)
+				_leaf_material_far.set_shader_parameter(&"wind", 1.0 if _wind_on else 0.0)
+				_pine_leaf_material_far.set_shader_parameter(&"wind", 1.0 if _wind_on else 0.0)
 				_palm_frond_material.set_shader_parameter(&"wind", 1.0 if _wind_on else 0.0)
 			KEY_X:
 				_sun.shadow_enabled = not _sun.shadow_enabled
@@ -1092,6 +1138,24 @@ func _unhandled_input(event: InputEvent) -> void:
 				_close_up(0)
 			KEY_V:
 				_close_up(1)
+			KEY_H:
+				_toggle_part("canopy")
+			KEY_J:
+				_toggle_part("core")
+			KEY_K:
+				_toggle_part("trunk")
+			KEY_L:
+				_shadow_parts_on = not _shadow_parts_on
+				_apply_part_shadows()
+			KEY_O:
+				_lod_on = not _lod_on
+				_rebuild()
+			KEY_COMMA, KEY_PERIOD:
+				_lod_distance = maxf(2.0, _lod_distance + (2.0 if key == KEY_PERIOD else -2.0))
+				_apply_lod_distance()
+			KEY_I:
+				_bulge_mode = (_bulge_mode + 1) % 3
+				_apply_bulge_mode()
 	elif event is InputEventMouseMotion:
 		# Se gira arrastrando con cualquier botón del ratón (sin capturar el puntero: así funciona también dentro del editor).
 		var held: bool = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
@@ -1100,6 +1164,79 @@ func _unhandled_input(event: InputEvent) -> void:
 			_yaw -= motion.x * 0.004
 			_pitch = clampf(_pitch - motion.y * 0.004, -1.5, 1.5)
 			_camera.rotation = Vector3(_pitch, _yaw, 0.0)
+
+
+## Oculta o muestra todas las piezas de un tipo («canopy», «core», «trunk») en las zonas actuales.
+func _toggle_part(part: String) -> void:
+	_hidden_parts[part] = not bool(_hidden_parts.get(part, false))
+	for zone in _zones:
+		for child in zone.get_children():
+			var instance := child as MultiMeshInstance3D
+			if instance != null and instance.has_meta(&"part") and String(instance.get_meta(&"part")) == part:
+				instance.visible = not bool(_hidden_parts[part])
+
+
+## Quita o pone la sombra del tronco y del núcleo (las hojas nunca dan sombra).
+func _apply_part_shadows() -> void:
+	var mode: GeometryInstance3D.ShadowCastingSetting = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if _shadow_parts_on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for zone in _zones:
+		for child in zone.get_children():
+			var instance := child as MultiMeshInstance3D
+			if instance != null and instance.has_meta(&"part"):
+				var part: String = String(instance.get_meta(&"part"))
+				if part == "trunk" or part == "core":
+					instance.cast_shadow = mode
+
+
+## Pone la distancia actual del cambio de versión en las hojas ya creadas.
+func _apply_lod_distance() -> void:
+	for zone in _zones:
+		for child in zone.get_children():
+			var instance := child as MultiMeshInstance3D
+			if instance != null and instance.has_meta(&"lod"):
+				if String(instance.get_meta(&"lod")) == "near":
+					instance.visibility_range_end = _lod_distance
+				else:
+					instance.visibility_range_begin = _lod_distance
+
+
+## Aplica el modo de relieve de las hojas (tecla I).
+func _apply_bulge_mode() -> void:
+	var leaf_shader: Shader = LEAF_SHADER if _bulge_mode == 0 else _leaf_shader_flat
+	var materials: Array[ShaderMaterial] = [_leaf_material, _pine_leaf_material]
+	for material in materials:
+		_set_leaf_shader(material, leaf_shader)
+		material.set_shader_parameter(&"geo_bulge", 1.0 if _bulge_mode == 1 else 0.0)
+
+
+## Cambia el shader de las hojas conservando todos sus valores.
+func _set_leaf_shader(material: ShaderMaterial, shader: Shader) -> void:
+	var saved: Dictionary = {}
+	for uniform in material.shader.get_shader_uniform_list():
+		var entry: Dictionary = uniform
+		var uniform_name := StringName(entry["name"])
+		saved[uniform_name] = material.get_shader_parameter(uniform_name)
+	material.shader = shader
+	for key: StringName in saved:
+		material.set_shader_parameter(key, saved[key])
+
+
+func _bulge_name() -> String:
+	match _bulge_mode:
+		0:
+			return tr("por píxel")
+		1:
+			return tr("en la malla")
+		_:
+			return tr("ninguno")
+
+
+func _yes_no(flag: bool) -> String:
+	return tr("sí") if flag else tr("no")
+
+
+func _part_state(part: String) -> String:
+	return _yes_no(not bool(_hidden_parts.get(part, false)))
 
 
 func _process(delta: float) -> void:
@@ -1130,6 +1267,8 @@ func _process(delta: float) -> void:
 		var gpu_ms: float = RenderingServer.viewport_get_measured_render_time_gpu(rid)
 		var cpu_ms: float = RenderingServer.viewport_get_measured_render_time_cpu(rid)
 		var draws: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
-		_info.text = tr("Árboles por lado: %d | FPS: %d | GPU: %.2f ms | CPU: %.2f ms | Llamadas: %d\nViento: %s | Sombras: %s | 1/2/3 cantidad, Z viento, X sombras, C/N/B/V cámara, 7/8/9 ocultar zonas, F1 roble, F2 pino, F3 palmera") % [
+		_info.text = tr("Árboles por lado: %d | FPS: %d | GPU: %.2f ms | CPU: %.2f ms | Llamadas: %d\nViento: %s | Sombras: %s | 1/2/3 cantidad, Z viento, X sombras, C/N/B/V cámara, 7/8/9 ocultar zonas, F1 roble, F2 pino, F3 palmera\nHojas: %s | Núcleo: %s | Tronco: %s | Abombado: %s | Sombra de tronco y núcleo: %s | H, J, K, I, L alternan cada uno\nVersión según distancia: %s (cambio a %d m) | O la activa, coma y punto cambian la distancia") % [
 			COUNTS[_count_index], Engine.get_frames_per_second(), gpu_ms, cpu_ms, draws,
-			tr("sí") if _wind_on else tr("no"), tr("sí") if _sun.shadow_enabled else tr("no")]
+			tr("sí") if _wind_on else tr("no"), tr("sí") if _sun.shadow_enabled else tr("no"),
+			_part_state("canopy"), _part_state("core"), _part_state("trunk"), _bulge_name(), _yes_no(_shadow_parts_on),
+			_yes_no(_lod_on), int(_lod_distance)]

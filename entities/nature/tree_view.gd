@@ -133,6 +133,9 @@ var _shake: float = 0.0
 var _tremble: float = 0.0
 var _fx_ms: int = -100000
 var _saw_sound: LoopSound = null
+## Opción «Vegetación 2.0» con la que se dibujó este árbol (sesión 64). `_veg2_checked` es false si no es un árbol (roca, mata…).
+var _veg2_checked: bool = false
+var _veg2_setting: bool = false
 
 
 ## Radio (m) de la base que tiene que quedar dentro del suelo en una cuesta (tronco y raíces de los árboles).
@@ -152,6 +155,8 @@ func setup(p_cell: Vector2i, p_island: IslandState) -> void:
 	var collision := CollisionShape3D.new()
 	collision.shape = _shape
 	add_child(collision)
+	if not Settings.changed.is_connected(_on_settings_changed):
+		Settings.changed.connect(_on_settings_changed)
 
 
 ## Vuelve a dibujar según la fase actual (la llama `IslandView` cuando cambia).
@@ -159,6 +164,7 @@ func refresh() -> void:
 	var state: NatureState = island.nature.get(cell, null)
 	if state == null:
 		return
+	_veg2_checked = false
 	if _visual != null:
 		_visual.queue_free()
 	_visual = Node3D.new()
@@ -217,18 +223,32 @@ func refresh() -> void:
 		NatureState.Stage.YOUNG:
 			phase = "young"
 	display_name_key = NAME_KEYS.get(state.species, NAME_KEYS[NatureState.OAK])[phase]
-	var phase_scale: Vector2 = PHASE_SCALE[species][phase]
-	_visual.scale = Vector3(phase_scale.x, phase_scale.y, phase_scale.x) * size
 	var variant: int = (seed_value >> 5) % int(MODELS[species][phase])
-	var wood_tint: Vector3 = wood_tint_for(seed_value, phase == "young")
-	_add_model("tree_%s_%s_%d" % [species, phase, variant], wood_tint, leaf_tint_for(seed_value))
-	if state.has_ripe_fruit():
-		# Dátiles (sesión 43): pieza aparte hecha para la copa de esa variante; se redibuja al madurar y al cosecharlos.
-		_add_model("tree_%s_dates_%d" % [species, variant], wood_tint)
+	_veg2_checked = true
+	_veg2_setting = Settings.veg2_trees
+	var veg2_variants: int = Veg2Trees.variant_count(species)
+	if _veg2_setting and phase == "mature" and veg2_variants > 0:
+		# Vegetación 2.0 (sesión 64): el árbol maduro nuevo, hecho por código; ya viene a su tamaño (sin PHASE_SCALE) y con su tono.
+		_visual.scale = Vector3.ONE * size
+		Veg2Trees.add_to(_visual, species, variant % veg2_variants, seed_value, state.has_ripe_fruit())
+	else:
+		var phase_scale: Vector2 = PHASE_SCALE[species][phase]
+		_visual.scale = Vector3(phase_scale.x, phase_scale.y, phase_scale.x) * size
+		var wood_tint: Vector3 = wood_tint_for(seed_value, phase == "young")
+		_add_model("tree_%s_%s_%d" % [species, phase, variant], wood_tint, leaf_tint_for(seed_value))
+		if state.has_ripe_fruit():
+			# Dátiles (sesión 43): pieza aparte hecha para la copa de esa variante; se redibuja al madurar y al cosecharlos.
+			_add_model("tree_%s_dates_%d" % [species, variant], wood_tint)
 	var collision: Vector2 = COLLISION[phase]
 	_shape.radius = collision.y
 	_shape.height = collision.x
 	(get_child(0) as CollisionShape3D).position.y = collision.x * 0.5
+
+
+## Si cambia la opción «Vegetación 2.0», los árboles ya dibujados se vuelven a dibujar (sesión 64).
+func _on_settings_changed() -> void:
+	if _veg2_checked and _veg2_setting != Settings.veg2_trees and island != null:
+		refresh()
 
 
 ## Clic: talar si está maduro, arrancar si es un tocón, recoger si es una roca. Lo obtenido va al

@@ -9,7 +9,7 @@ signal changed
 
 const PATH: String = "user://settings.cfg"
 ## Nombres de las opciones (también son las claves del archivo), por sección del archivo.
-const GRAPHICS_OPTIONS: Array[StringName] = [&"fullscreen", &"vsync", &"msaa", &"smaa", &"shadow_quality", &"render_scale"]
+const GRAPHICS_OPTIONS: Array[StringName] = [&"fullscreen", &"vsync", &"msaa", &"smaa", &"shadow_quality", &"render_scale", &"veg2_trees"]
 const AUDIO_OPTIONS: Array[StringName] = [&"music_volume", &"sfx_volume", &"ambient_volume"]
 const CONTROLS_OPTIONS: Array[StringName] = [&"mouse_sensitivity_percent"]
 ## Sensibilidad del ratón en % (sesión 43, César): la barra va de MOUSE_SENS_MIN a MOUSE_SENS_MAX en pasos de
@@ -42,6 +42,7 @@ var msaa: int = 2 ## índice en MSAA_LEVELS (4x)
 var smaa: bool = true
 var shadow_quality: int = 2 ## índice en SHADOW_LEVELS (Alta)
 var render_scale: int = 2 ## índice en RENDER_SCALES (100 %)
+var veg2_trees: bool = false ## roble, pino y palmera de Vegetación 2.0 (sesión 64, de prueba; `Veg2Trees`)
 var music_volume: int = 7 ## en décimas: 7 = 70 % (bus «Music»)
 var sfx_volume: int = 10 ## en décimas: 10 = 100 % (bus «SFX»)
 var ambient_volume: int = 7 ## en décimas: 7 = 70 % (bus «Ambient», sesión 32)
