@@ -15,6 +15,8 @@
 # Exportar: con el .blend guardado, export_nature() une cada pieza en una malla con su nombre (en el origen)
 # y escribe assets/models/props/nature.glb (escribe antes su .import si es la primera vez, D-083).
 # Dónde tocar: la lista PIECES (qué variantes hay y con qué semilla) y las medidas de cada función.
+# Sesión 60: las copas de los robles llevan tarjetas de hojas recortadas con la máscara `leaf_clusters.png` (constantes CARD_*,
+# más abajo), con color de vértice «wind» para el viento; cada roble sale también en versión lejana sin ellas (`<nombre>_far`).
 
 import bpy
 import bmesh
@@ -189,6 +191,137 @@ TWIG_SIDES = 6
 CANOPY_OVERLAP = 0.15  # cuánto baja la bola central por debajo de la punta del tronco (César: sin hueco)
 
 
+# Tarjetas de hojas sobre las bolas de la copa (sesión 60, tercera versión; César: los mechones de triángulos dejaban la copa
+# calva, «pepitas pegadas a una bola»; opción B1). Cada tarjeta es un cuadrado con un racimo de hojas recortado: la silueta
+# sale de la máscara `assets/textures/leaf_clusters.png` (la genera `make_leaf_mask.py`; atlas de 2 × 2 racimos) y el color,
+# de la paleta, como todo. Así la copa se llena y el borde queda deshilachado con muy pocos triángulos. Reglas:
+#  - Cada tarjeta nace en la superficie de una bola y se levanta hacia fuera y algo hacia abajo (como las tejas), con el
+#    racimo creciendo desde su borde de abajo. Solo se ponen donde se ven (si su centro o su punta quedarían dentro de OTRA
+#    bola, se descarta). Cada tarjeta toma el verde de su bola (a veces el vecino: más claro arriba, más oscuro abajo).
+#  - Luz de bola: cada vértice toma casi del todo la normal de su bola (CARD_NORMAL), así la copa se lee como un volumen con
+#    un solo degradado y no como mil planos sueltos.
+#  - Dos caras (dos triángulos por lado): se ven por delante y por detrás sin cambiar el material de todo el árbol.
+#  - Segunda UV («mask»): qué racimo del atlas usa la tarjeta. Color de vértice «wind»: R = lo que se mueve (0 abajo, 1
+#    arriba), G = el desfase de la tarjeta, A = 1 (marca de tarjeta; el resto de piezas, A = 0). Lo lee `nature.gdshader`.
+#  - Son piezas aparte (`_card_N`, una por color): las bolas no se tocan. La versión lejana (`<nombre>_far`) sale sin ellas.
+# Dónde tocar: estas constantes (sin tarjetas: CARD_DENSITY y CARD_MIN a 0) y `make_leaf_mask.py` para la forma.
+CARD_DENSITY = 85.0      # tarjetas por bola = esto × (radio de la bola / tamaño del árbol)², mínimo CARD_MIN
+CARD_MIN = 12
+CARD_SIZE = (1.10, 1.60) # lado de la tarjeta, en radios de la bola (mínimo, máximo)
+CARD_LIFT = (5.0, 35.0)  # grados que se separa de la bola la tarjeta (mínimo, máximo)
+CARD_SINK = 0.28         # cuánto se hunde la base en la bola (en lados de tarjeta): el racimo nace dentro de la bola
+CARD_YAW = 0.6           # giro al azar de cada tarjeta sobre la bola (radianes)
+CARD_Z_MIN = -0.80       # hasta qué altura de la bola hay tarjetas (-1 = también bajo el todo; 1 = solo arriba)
+CARD_HIDDEN = 0.50       # un punto con (distancia a otra bola)² por debajo de esto, en radios, está dentro de ella
+CARD_TRIES = 12          # intentos por tarjeta para encontrar un sitio donde se vea
+CARD_NORMAL = 0.9        # cuánto toma cada vértice la normal de la bola (1 = sombreado de bola lisa)
+CARD_COLOR_SHIFT = 0.3   # parte de las tarjetas que toman el verde vecino al de su bola (0 = todas el de su bola)
+CARD_ATLAS = 2           # racimos por lado del atlas de `leaf_clusters.png`
+
+
+def _inside_other(point: Vector, blobs: list, skip: int, squash: float) -> bool:
+    for j, (cj, rj, _color) in enumerate(blobs):
+        if j == skip:
+            continue
+        q = point - cj
+        if (q.x / rj) ** 2 + (q.y / rj) ** 2 + (q.z / (rj * squash)) ** 2 < CARD_HIDDEN:
+            return True
+    return False
+
+
+def add_cards(groups: dict, blobs: list, index: int, squash: float, size: float, rng: random.Random) -> None:
+    # Pone las tarjetas de la bola `index` de `blobs` (lista de (centro, radio, color)) en `groups`: por color, una lista de
+    # tarjetas (cuatro esquinas, normales, UV de la máscara y color de viento).
+    c, radius, blob_color = blobs[index]
+    count = max(CARD_MIN, int(round(CARD_DENSITY * (radius / size) ** 2)))
+    placed = 0
+    for _attempt in range(count * CARD_TRIES):
+        if placed >= count:
+            break
+        z = rng.uniform(CARD_Z_MIN, 1.0)
+        phi = rng.uniform(0.0, math.tau)
+        ring = math.sqrt(max(0.0, 1.0 - z * z))
+        d = Vector((ring * math.cos(phi), ring * math.sin(phi), z))
+        normal = Vector((d.x, d.y, d.z / max(squash, 0.2))).normalized()   # normal del elipsoide aplastado
+        surface = c + Vector((d.x * radius, d.y * radius, d.z * radius * squash))
+        down = Vector((0.0, 0.0, -1.0))
+        along = down - normal * down.dot(normal)                            # cuesta abajo sobre la bola
+        if along.length < 0.2:                                              # arriba del todo: hacia fuera
+            along = Vector((math.cos(phi), math.sin(phi), 0.0))
+        along = (Matrix.Rotation(rng.uniform(-CARD_YAW, CARD_YAW), 3, normal) @ along.normalized()).normalized()
+        across = along.cross(normal)
+        lift = math.radians(rng.uniform(*CARD_LIFT))
+        side = rng.uniform(*CARD_SIZE) * radius
+        up = (along * math.cos(lift) + normal * math.sin(lift)).normalized()   # hacia donde crece el racimo
+        origin = surface - up * (CARD_SINK * side)
+
+        def place(u: float, v: float) -> Vector:
+            return origin + across * ((u - 0.5) * side) + up * (v * side)
+
+        if _inside_other(place(0.5, 0.55), blobs, index, squash) or _inside_other(place(0.5, 1.0), blobs, index, squash):
+            continue   # quedaría tapada por otra bola
+        placed += 1
+        # El verde de su bola (así bola y tarjetas se funden), a veces el vecino: más claro arriba y más oscuro abajo.
+        k = LEAVES_A.index(blob_color)
+        if rng.random() < CARD_COLOR_SHIFT:
+            k += -1 if z > 0.3 else (1 if z < -0.2 else rng.choice((-1, 1)))
+        color = LEAVES_A[max(0, min(len(LEAVES_A) - 1, k))]
+        cell = rng.randrange(CARD_ATLAS * CARD_ATLAS)
+        cu, cv = cell % CARD_ATLAS, cell // CARD_ATLAS
+        corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+        points = [place(u, v) for u, v in corners]
+        normals = []
+        for p in points:
+            radial = Vector((p.x - c.x, p.y - c.y, (p.z - c.z) / (squash * squash))).normalized()
+            face = across.cross(up).normalized()
+            if face.dot(normal) < 0.0:
+                face = -face
+            normals.append((face * (1.0 - CARD_NORMAL) + radial * CARD_NORMAL).normalized())
+        # UV de la máscara: la imagen va de arriba (v = 1 en Blender) a abajo; el racimo nace abajo de su casilla.
+        mask_uv = [((cu + u) / CARD_ATLAS, 1.0 - (cv + 1.0 - v) / CARD_ATLAS) for u, v in corners]
+        wind = [(v, 0.0, 0.0, 1.0) for _u, v in corners]
+        phase = rng.random()
+        wind = [(r, phase, b, a) for r, _g, b, a in wind]
+        groups.setdefault(color, []).append((points, normals, mask_uv, wind))
+
+
+def finish_cards(name: str, cards: list, color, root, mat):
+    # Malla de tarjetas de un color: cada una con sus dos caras, la UV de la paleta (primera, como todas las piezas), la UV
+    # de la máscara (segunda), sus normales y el color de vértice «wind».
+    verts, faces, normals, mask_uv, wind = [], [], [], [], []
+    for points, card_normals, card_uv, card_wind in cards:
+        for side in (0, 1):
+            base = len(verts)
+            verts.extend(points)
+            normals.extend(card_normals)
+            mask_uv.extend(card_uv)
+            wind.extend(card_wind)
+            faces.append((base, base + 1, base + 2, base + 3) if side == 0 else (base + 3, base + 2, base + 1, base))
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([tuple(v) for v in verts], [], faces)
+    swatch = swatch_uv(*color)
+    uv_palette = mesh.uv_layers.new(name="UVMap")
+    uv_mask = mesh.uv_layers.new(name="mask")
+    for poly in mesh.polygons:
+        for li in poly.loop_indices:
+            vi = mesh.loops[li].vertex_index
+            uv_palette.data[li].uv = swatch
+            uv_mask.data[li].uv = mask_uv[vi]
+    mesh.materials.append(mat)
+    for p in mesh.polygons:
+        p.use_smooth = True
+    mesh.update()
+    mesh.normals_split_custom_set_from_vertices(normals)
+    attr = mesh.color_attributes.new("wind", "FLOAT_COLOR", "POINT")
+    for i, rgba in enumerate(wind):
+        attr.data[i].color = rgba
+    mesh.color_attributes.active_color = attr
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(obj)
+    obj.parent = root
+    return obj
+
+
 def canopy_center(trunk_top: float, size: float, squash: float) -> float:
     # Altura del centro de la copa para que su bola central abrace la punta del tronco.
     return trunk_top - CANOPY_OVERLAP * size + 0.75 * size * squash * 0.85
@@ -197,16 +330,28 @@ def canopy_center(trunk_top: float, size: float, squash: float) -> float:
 def canopy_a(name: str, root, mat, rng: random.Random, top: float, spread: float, count: int, size: float,
              squash: float = 0.85) -> None:
     # Una bola central y `count` alrededor, a alturas y tamaños distintos. `top` es el centro de la central.
-    finish(name + "_leaves_c", blob((0, 0, top), 0.75 * size, squash, rng, subdivisions=2), rng.choice(LEAVES_A[1:3]), root, mat, organic=True)
+    # Las hojas (sesión 60) usan su propio azar y van al final, así las bolas y el resto del árbol salen igual que antes.
+    centre_color = rng.choice(LEAVES_A[1:3])
+    blobs: list = [(Vector((0, 0, top)), 0.75 * size, centre_color)]
+    finish(name + "_leaves_c", blob((0, 0, top), 0.75 * size, squash, rng, subdivisions=2), centre_color, root, mat, organic=True)
     start = rng.uniform(0, math.tau)
     for k in range(count):
         a = start + math.tau * k / count + rng.uniform(-0.35, 0.35)
         r = rng.uniform(0.38, 0.55) * size
         c = (math.cos(a) * spread * size, math.sin(a) * spread * size, top + rng.uniform(-0.35, 0.25) * size)
-        finish("%s_leaves_%d" % (name, k), blob(c, r, squash, rng, subdivisions=2), rng.choice(LEAVES_A), root, mat,
-               organic=True)
-    finish(name + "_leaves_t", blob((rng.uniform(-0.1, 0.1), rng.uniform(-0.1, 0.1), top + 0.48 * size), 0.45 * size, squash, rng, subdivisions=2),
+        color = rng.choice(LEAVES_A)
+        finish("%s_leaves_%d" % (name, k), blob(c, r, squash, rng, subdivisions=2), color, root, mat, organic=True)
+        blobs.append((Vector(c), r, color))
+    top_center = (rng.uniform(-0.1, 0.1), rng.uniform(-0.1, 0.1), top + 0.48 * size)
+    finish(name + "_leaves_t", blob(top_center, 0.45 * size, squash, rng, subdivisions=2),
            LEAVES_A[0], root, mat, organic=True)
+    blobs.append((Vector(top_center), 0.45 * size, LEAVES_A[0]))
+    cards: dict = {}
+    card_rng = random.Random(name + "_cards")
+    for index in range(len(blobs)):
+        add_cards(cards, blobs, index, squash, size, card_rng)
+    for index, color in enumerate(sorted(cards)):
+        finish_cards("%s_card_%d" % (name, index), cards[color], color, root, mat)
 
 
 # Tres siluetas de frondoso maduro (César: que se distingan): normal, ancho y bajo, y alto y estrecho.
@@ -229,7 +374,7 @@ def tree_a_mature(name: str, root, mat, rng: random.Random) -> None:
            BARK, root, mat, organic=True)
     canopy_a(name, root, mat, rng, canopy_center(h, size, squash), spread, count, size, squash)
     for obj in root.children:
-        if "_leaves" in obj.name:
+        if "_leaves" in obj.name or "_card" in obj.name:
             obj.location += lean
 
 
@@ -643,7 +788,7 @@ ISLAND_PASSES = 40
 
 def _island_offenders(root, blobs) -> set:
     from mathutils.bvhtree import BVHTree
-    meshes = [o for o in root.children if o.type == "MESH"]
+    meshes = [o for o in root.children if o.type == "MESH" and "_card" not in o.name]   # las hojas (sesión 60) no cuentan
     verts, polys, owner = [], [], []
     for o in meshes:
         mw = o.matrix_world
@@ -774,8 +919,60 @@ def build() -> None:
 
 
 
+FAR_PIECES = ("tree_a_mature_", "tree_a_young_")   # los robles que llevan versión lejana (sin tarjetas de hojas)
+
+
+# En la versión cercana (con tarjetas), las bolas de la copa se encogen hacia su centro: quedan de relleno por dentro y no
+# cortan las hojas (César: de cerca se veía la pared lisa de la bola y hojas «medio atravesadas»). La versión lejana y la
+# sombra las llevan enteras. 1 = sin encoger.
+NEAR_BLOB_SCALE = 0.85
+
+
+def _copies(root, temp, skip_cards: bool) -> list:
+    # Copias de las mallas de una pieza, sin padre y con la posición relativa a la raíz.
+    inv = root.matrix_world.inverted()
+    has_cards = any("_card" in c.name for c in root.children_recursive)
+    copies = []
+    for child in root.children_recursive:
+        if child.type != "MESH" or (skip_cards and "_card" in child.name):
+            continue
+        dup = child.copy()
+        dup.data = child.data.copy()
+        dup.parent = None
+        temp.objects.link(dup)
+        dup.matrix_world = inv @ child.matrix_world
+        if has_cards and not skip_cards and "_leaves" in child.name:
+            me = dup.data
+            centre = sum((v.co for v in me.vertices), Vector()) / len(me.vertices)
+            for v in me.vertices:
+                v.co = centre + (v.co - centre) * NEAR_BLOB_SCALE
+            me.update()
+        copies.append(dup)
+    return copies
+
+
+def _join(copies):
+    bpy.ops.object.select_all(action="DESELECT")
+    for dup in copies:
+        dup.select_set(True)
+    bpy.context.view_layer.objects.active = copies[0]
+    bpy.ops.object.join()
+    piece = bpy.context.view_layer.objects.active
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    wind = piece.data.color_attributes.get("wind")
+    if wind is not None:   # al unir, las piezas sin hojas se rellenan con ceros: R = 0 es «no se mueve»
+        piece.data.color_attributes.active_color = wind
+    return piece
+
+
+def _triangles(obj) -> int:
+    return sum(len(p.vertices) - 2 for p in obj.data.polygons)
+
+
 def export_nature(filepath: str = "//../../assets/models/props/nature.glb") -> None:
     # Copias temporales: cada pieza unida en una malla con su nombre y llevada al origen. El .blend no cambia.
+    # Los robles adultos y jóvenes salen dos veces: la normal (`tree_a_mature_1`) y la lejana, sin tarjetas de hojas
+    # (`tree_a_mature_1_far`), que Godot pone a partir de cierta distancia (`TreeView.LEAF_DISTANCE`).
     names = sorted(name for name, _func, _seed in PIECES)
     temp = bpy.data.collections.new("_export_tmp")
     bpy.context.scene.collection.children.link(temp)
@@ -786,37 +983,24 @@ def export_nature(filepath: str = "//../../assets/models/props/nature.glb") -> N
     with bpy.context.temp_override(window=win, area=area, region=region):
         for name in names:
             root = bpy.data.objects[name]
-            inv = root.matrix_world.inverted()
-            copies = []
-            for child in root.children_recursive:
-                if child.type != "MESH":
-                    continue
-                dup = child.copy()
-                dup.data = child.data.copy()
-                dup.parent = None
-                temp.objects.link(dup)
-                dup.matrix_world = inv @ child.matrix_world
-                copies.append(dup)
-            bpy.ops.object.select_all(action="DESELECT")
-            for dup in copies:
-                dup.select_set(True)
-            bpy.context.view_layer.objects.active = copies[0]
-            bpy.ops.object.join()
-            piece = bpy.context.view_layer.objects.active
-            bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-            joined.append((name, piece))
+            joined.append((name, _join(_copies(root, temp, False))))
+            if name.startswith(FAR_PIECES):
+                joined.append((name + "_far", _join(_copies(root, temp, True))))
         originals = [bpy.data.objects[name] for name in names]
         for obj in originals:
             obj.name = "_orig_" + obj.name
         for name, piece in joined:
             piece.name = name
             piece.data.name = name
+        for name, piece in joined:
+            if name.startswith("tree_a_mature_") or name.startswith("tree_a_young_"):
+                print(name, "triángulos:", _triangles(piece))
         bpy.ops.object.select_all(action="DESELECT")
         for _name, piece in joined:
             piece.select_set(True)
         bpy.ops.export_scene.gltf(filepath=bpy.path.abspath(filepath), export_format="GLB", use_selection=True,
                                   export_yup=True, export_apply=True, export_cameras=False, export_lights=False,
-                                  export_animations=False)
+                                  export_animations=False, export_vertex_color="NAME", export_vertex_color_name="wind")
         for _name, piece in joined:
             mesh = piece.data
             bpy.data.objects.remove(piece, do_unlink=True)
@@ -824,7 +1008,6 @@ def export_nature(filepath: str = "//../../assets/models/props/nature.glb") -> N
         bpy.data.collections.remove(temp)
         for obj in originals:
             obj.name = obj.name[len("_orig_"):]
-    print("exportado:", filepath, "| piezas:", names)
-
+    print("exportado:", filepath, "| piezas:", [n for n, _p in joined])
 
 build()

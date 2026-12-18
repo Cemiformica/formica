@@ -30,6 +30,13 @@ const NAME_KEYS: Dictionary = {
 	NatureState.PINE: {"mature": "PROP_PINE", "young": "PROP_PINE_YOUNG", "sprout": "PROP_PINE_SPROUT", "stump": "PROP_PINE_STUMP"},
 	NatureState.DATE_PALM: {"mature": "PROP_DATE_PALM", "young": "PROP_DATE_PALM_YOUNG", "sprout": "PROP_DATE_PALM_SPROUT", "stump": "PROP_DATE_PALM_STUMP"},
 }
+## Distancia (m) a partir de la cual los robles se dibujan con su versión lejana, sin las tarjetas de hojas (pieza
+## `<modelo>_far` de `nature.glb`, sesión 60). Antes de llegar aquí, las tarjetas ya se han deshecho con un tramado
+## (`nature.gdshader`, LEAF_FADE_START y LEAF_FADE_END, que debe valer lo mismo que esto): el cambio no se ve. Una pieza sin
+## versión lejana (pinos, palmeras, tocones…) se dibuja siempre igual.
+const LEAF_DISTANCE: float = 90.0
+## Máscara de los racimos de hojas de las tarjetas (la genera `art/tools/make_leaf_mask.py`).
+const LEAF_MASK: Texture2D = preload("res://assets/textures/leaf_clusters.png")
 const SCALE_MIN: float = 0.9
 const SCALE_MAX: float = 1.1
 ## Tamaño de cada fase sobre el modelo de `nature.glb`: ancho (x) y alto (y). César: árboles adultos más
@@ -488,6 +495,32 @@ func _add_model(model_name: String, wood_tint: Vector3 = Vector3.ONE, leaf_tint:
 	_visual.add_child(instance)
 	instance.set_instance_shader_parameter(&"wood_tint", wood_tint)
 	instance.set_instance_shader_parameter(&"leaf_tint", leaf_tint)
+	# Versión lejana (sin tarjetas de hojas): se ve desde LEAF_DISTANCE y la completa deja de verse ahí. Va después de la
+	# normal porque `FallingTree` copia el tono instancia a instancia, en este orden.
+	var far_mesh: Mesh = _meshes.get(model_name + "_far", null)
+	if far_mesh != null:
+		instance.visibility_range_end = LEAF_DISTANCE
+		var far_instance := MeshInstance3D.new()
+		far_instance.mesh = far_mesh
+		far_instance.material_override = _nature_material()
+		far_instance.visibility_range_begin = LEAF_DISTANCE
+		# Las dos versiones miden la distancia desde el centro de su caja; con cajas distintas quedaba un anillo en el que no se
+		# veía ninguna (César: el árbol parpadeaba al cambiar). Con la misma caja, una empieza justo donde acaba la otra.
+		far_instance.custom_aabb = mesh.get_aabb()
+		_visual.add_child(far_instance)
+		far_instance.set_instance_shader_parameter(&"wood_tint", wood_tint)
+		far_instance.set_instance_shader_parameter(&"leaf_tint", leaf_tint)
+		# La sombra sale SIEMPRE de la versión lejana (bolas y tronco), a cualquier distancia (César: la sombra cambiaba de
+		# golpe al acercarse). Las tarjetas no dan sombra: así no cuestan en las sombras y la del suelo no cambia nunca.
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		far_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var shadow_instance := MeshInstance3D.new()
+		shadow_instance.mesh = far_mesh
+		shadow_instance.material_override = _nature_material()
+		shadow_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		_visual.add_child(shadow_instance)
+		shadow_instance.set_instance_shader_parameter(&"wood_tint", wood_tint)
+		shadow_instance.set_instance_shader_parameter(&"leaf_tint", leaf_tint)
 
 
 ## Pone la mata de esparto `piece` de `plants.glb` con el shader de las plantas. Va en un MultiMesh de una sola copia
@@ -566,6 +599,8 @@ static func _nature_material() -> ShaderMaterial:
 		_material.set_shader_parameter(&"surface_texture", SURFACE_TEXTURE)
 		# Viento de los árboles (sesión 59): la misma textura de ráfagas que el césped y las plantas.
 		_material.set_shader_parameter(&"wind_noise", PLANTS_MATERIAL.get_shader_parameter(&"wind_noise"))
+		# Silueta de los racimos de las tarjetas de hojas (sesión 60).
+		_material.set_shader_parameter(&"leaf_clusters", LEAF_MASK)
 	return _material
 
 

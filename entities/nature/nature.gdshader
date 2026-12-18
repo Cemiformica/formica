@@ -1,4 +1,7 @@
 shader_type spatial;
+// Recorte de las hojas suavizado con el MSAA (sesión 60). PRUEBA: desactivado para medir si manda todo este material a la
+// pasada de transparencias (con los árboles, esa pasada subía de 0,34 a 1,95 ms). Para volver a activarlo, quitar el «//».
+// render_mode alpha_to_coverage;
 // Naturaleza (César, sesión 23): igual que el material paleta (`palette.tres`: color de la paleta, y brillo y
 // rugosidad del mapa de superficie, D-105), pero
 // - cada árbol tiñe un poco su madera y sus hojas para que no salgan todos del mismo color exacto. El tono lo pone
@@ -51,10 +54,19 @@ const float GROOVE_SEGMENTS_PER_M = 2.4;
 const float BASE_DARK = 0.8;          // color al pie del tronco
 const float BASE_HEIGHT = 0.55;       // hasta dónde llega lo oscuro (m del modelo)
 // Hojas: manchas grandes, motas finas y sombra de juguete (abajo más oscuro, arriba más claro).
-const float LEAF_PATCHES = 0.22;
+const float LEAF_PATCHES = 0.34;      // sesión 60: manchas de grupos de hojas más marcadas (antes 0,22)
 const float LEAF_SPECKS = 0.10;
 const float LEAF_SHADE_LOW = 0.72;
 const float LEAF_SHADE_HIGH = 1.08;
+// Color de la luz en la copa (sesión 60, referencia: Quadrillion Carrots; César: hojas más vivas): arriba, más cálida y
+// amarillenta; abajo, verde azulada en vez de solo más oscura. Multiplican el color de la hoja (1, 1, 1 = sin cambio).
+const vec3 LEAF_TOP_TINT = vec3(1.12, 1.07, 0.76);
+const vec3 LEAF_BOTTOM_TINT = vec3(0.72, 0.90, 0.96);
+// Borde luminoso de la copa vista de lado (0 = sin él) y cuánto toma del color de la hoja (1) frente al de la luz (0).
+const float LEAF_RIM = 0.35;
+const float LEAF_RIM_TINT = 0.6;
+// Luz verde que se cuela por las hojas cuando el sol queda detrás de la copa (0, 0, 0 = sin ella).
+const vec3 LEAF_BACKLIGHT = vec3(0.20, 0.30, 0.07);
 // Piedra: motas.
 const float STONE_SPECKS = 0.16;
 
@@ -82,11 +94,37 @@ const float TREE_ROCK_SPEED = 2.1;
 const float TREE_BEND_HEIGHT = 3.0;    // altura (m del modelo) a la que se dobla «del todo»
 const float FROND_FLAP = 0.06;         // m que sube y baja la punta de una fronda (a 1 m del tronco)
 const float FROND_FLAP_SPEED = 2.4;
+// Tarjetas de hojas de los robles (sesión 60, César: hojas que se muevan con el aire). El modelo lleva un color de vértice
+// «wind» (art/tools/nature_blockout.py): R = cuánto se mueve (0 en la base de la tarjeta, 1 arriba), G = el desfase de la
+// tarjeta, B = 0 y A = 1 (marca de tarjeta). Cada tarjeta se mece ENTERA (sin ondas dentro de ella: la regla de arriba) y
+// lo que se mueve crece con R al cuadrado, así la base no se despega de la bola. Las piezas sin ese color (tronco, pinos,
+// palmeras, versión lejana: Godot les da blanco, B = 1) no se mueven.
+const float LEAF_FLUTTER = 0.025;      // m del modelo que se mece lo alto de una tarjeta (César: la mitad de 0,05)
+const float LEAF_FLUTTER_SPEED = 2.6;
+const float LEAF_GUST = 0.05;          // m extra que empuja la ráfaga a la punta de la hoja, en la dirección del viento
 // Interruptor para medir (sesión 59: los fps bajaron a 115-120 en pantalla completa): false = árboles quietos.
 const bool TREE_WIND = true;
 // Aleteo de las frondas (fila 15). El árbol singular lo apaga (`SingularTreeView`): su musgo seco usa la misma fila
 // y aleteaba como si estuviera vivo (sesión 59, César).
 uniform bool frond_flap = true;
+
+// Racimos de hojas recortados (sesión 60, opción B1, Guía de arte: máscaras generadas por script). Las tarjetas de la copa
+// leen la silueta de `leaf_clusters.png` (la genera `art/tools/make_leaf_mask.py`) con su segunda UV: A = forma (se recorta
+// en 0,5, sin transparencia: va por el camino opaco) y R = matiz de cada hoja, que multiplica el color de la paleta.
+// El borde del recorte se suaviza con el antialiasing (MSAA, «alpha to coverage»): sin eso, las hojas se veían pixeladas.
+// (Se probó a adelgazar las tarjetas vistas de canto: al moverse, tramos de hojas aparecían y desaparecían. Quitado.)
+// `TreeView` pone la máscara; sin ella (blanca) no se recorta nada.
+uniform sampler2D leaf_clusters : hint_default_white, filter_linear_mipmap_anisotropic, repeat_disable;
+const float LEAF_MASK_MEAN = 0.86;     // matiz medio de la máscara: se divide por él para que la copa no se oscurezca
+// Al alejarse, la imagen se promedia y los bordes recortados se adelgazan hasta desaparecer: se compensa engordando la
+// forma un poco por cada nivel de reducción (0 = sin compensar).
+const float LEAF_MIP_KEEP = 0.15;   // sesión 60: la máscara con borde de distancia adelgaza menos (antes 0,3)
+// Las hojas de las tarjetas encogen hasta desaparecer entre estas distancias (m de la cámara al árbol), y a partir de la
+// última `TreeView` pone la versión lejana (solo las bolas): el cambio de modelo no se ve. LEAF_FADE_END debe ser igual a
+// `TreeView.LEAF_DISTANCE`. (César: a 22–28 m los árboles se quedaban calvos demasiado cerca, y a 38–48 m el cambio aún se
+// notaba.)
+const float LEAF_FADE_START = 70.0;
+const float LEAF_FADE_END = 90.0;
 
 varying vec3 local_pos;
 varying vec3 local_normal;
@@ -114,7 +152,17 @@ void vertex() {
 		float bend = pow(clamp(h / TREE_BEND_HEIGHT, 0.0, 1.5), 2.0);
 		float rock = TREE_ROCK * (0.5 + gust);
 		vec2 push = dir * (gust * TREE_GUST + sway * TREE_SWAY + rock_a * rock) + side2 * (rock_b * rock * 0.6);
-		VERTEX += inverse(mat3(MODEL_MATRIX)) * vec3(push.x, 0.0, push.y) * bend;
+		mat3 to_model = inverse(mat3(MODEL_MATRIX));
+		VERTEX += to_model * vec3(push.x, 0.0, push.y) * bend;
+
+		// 1b) Mechones de hojas: cada uno se mece entero, con su propio desfase (COLOR.g), más con la ráfaga.
+		float flex = COLOR.r * (1.0 - COLOR.b);
+		if (flex > 0.0) {
+			float t = TIME * LEAF_FLUTTER_SPEED + COLOR.g * 6.2832 + phase;
+			vec3 swing = vec3(sin(t), 0.6 * sin(t * 1.37 + 1.3), cos(t * 0.83 + 0.5));
+			vec3 gust_push = to_model * vec3(dir.x, 0.0, dir.y) * (gust * LEAF_GUST);
+			VERTEX += (swing * LEAF_FLUTTER * (0.5 + gust) + gust_push) * flex * flex;
+		}
 
 		// 2) Frondas de la palmera: cada una sube y baja entera. Su ritmo sale de hacia dónde apunta (igual en toda la
 		// fronda) y lo que se mueve crece con la distancia al eje del tronco (al cuadrado: se dobla como una vara).
@@ -130,6 +178,21 @@ void vertex() {
 
 
 void fragment() {
+	// Tarjeta de hojas (A = 1 y B = 0 en el color de vértice): recorta con la máscara. Todo va sin «if»: las derivadas
+	// (nivel de reducción) solo valen fuera de ramas.
+	float is_card = step(0.5, COLOR.a) * (1.0 - step(0.5, COLOR.b));
+	vec4 mask = texture(leaf_clusters, UV2);
+	vec2 texel = UV2 * vec2(textureSize(leaf_clusters, 0));
+	float mip = max(0.0, 0.5 * log2(max(dot(dFdx(texel), dFdx(texel)), dot(dFdy(texel), dFdy(texel)))));
+	float keep = 1.0 - smoothstep(LEAF_FADE_START, LEAF_FADE_END, length(NODE_POSITION_WORLD - CAMERA_POSITION_WORLD));
+	float card_alpha = clamp(mask.a * (1.0 + mip * LEAF_MIP_KEEP), 0.0, 1.0) * keep;
+	ALPHA = mix(1.0, card_alpha, is_card);
+	ALPHA_SCISSOR_THRESHOLD = 0.5;
+	// PRUEBA (sesión 60): sin el borde suavizado, por si escribirlo manda el material a la pasada de transparencias.
+	// ALPHA_ANTIALIASING_EDGE = 0.3;
+	// ALPHA_TEXTURE_COORDINATE = texel;
+	float card_shade = mix(1.0, mask.r / LEAF_MASK_MEAN, is_card);
+
 	vec3 color = texture(palette_texture, UV).rgb;
 	vec4 surface = texture(surface_texture, UV);
 	float row = floor(UV.y * 16.0);   // paleta B: 16 filas; las de siempre son la 0-7
@@ -202,7 +265,8 @@ void fragment() {
 	// Hojas: dos planos de ruido cruzados para que se vea bien desde todos los lados.
 	float patches = fbm(local_pos.xy * 1.8 + 5.0) * 0.5 + fbm(local_pos.zy * 1.8 + 31.0) * 0.5;
 	float leaf_fine = value_noise(local_pos.xz * 14.0 + local_pos.y * 9.0);
-	float shade = mix(LEAF_SHADE_LOW, LEAF_SHADE_HIGH, normalize(local_normal).y * 0.5 + 0.5);
+	float leaf_up = normalize(local_normal).y * 0.5 + 0.5;   // 0 = mira abajo, 1 = mira arriba
+	float shade = mix(LEAF_SHADE_LOW, LEAF_SHADE_HIGH, leaf_up);
 	float leaf = (1.0 + (patches - 0.5) * 2.0 * LEAF_PATCHES + (leaf_fine - 0.5) * 2.0 * LEAF_SPECKS) * shade;
 
 	float stone = 1.0 + (value_noise(local_pos.xz * 18.0 + local_pos.y * 11.0) - 0.5) * 2.0 * STONE_SPECKS;
@@ -211,7 +275,14 @@ void fragment() {
 	toy = mix(toy, leaf, max(is_leaf, is_palm_leaf));
 	toy = mix(toy, stone, is_stone);
 
-	ALBEDO = clamp(color * tint * toy, 0.0, 1.0);
+	// Color de la luz de la copa, borde luminoso y luz a contraluz: solo en las hojas (las frondas de la palmera, también).
+	float leaf_mask = max(is_leaf, is_palm_leaf);
+	vec3 leaf_tone = mix(vec3(1.0), mix(LEAF_BOTTOM_TINT, LEAF_TOP_TINT, leaf_up), leaf_mask);
+
+	ALBEDO = clamp(color * tint * toy * leaf_tone * card_shade, 0.0, 1.0);
+	RIM = LEAF_RIM * leaf_mask;
+	RIM_TINT = LEAF_RIM_TINT;
+	BACKLIGHT = LEAF_BACKLIGHT * leaf_mask;
 	METALLIC = surface.r;
 	ROUGHNESS = surface.g;
 }

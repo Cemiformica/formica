@@ -130,19 +130,26 @@ void fragment() {
 	// Tierra pisada: el sendero y sus extremos, más claros sueltos por las explanadas, con el borde irregular.
 	float worn = ground.b + (mid - 0.5) * 0.3 + (fine - 0.5) * 0.15;
 	// Claros sueltos: manchas redondeadas, con el borde roto por el ruido medio y el fino.
-	vec2 warp = vec2(fbm(p * 0.05 + 3.1), fbm(p * 0.05 + 9.7)) - 0.5;
-	float clearing_noise = fbm(p * 0.06 + warp * 0.8 + 73.0) + (mid - 0.5) * 0.12;
-	float clearing = smoothstep(clearing_threshold, clearing_threshold + 0.1, clearing_noise) * flat_area * flat_dirt_amount;
 	// Sin claros cerca del agua: junto a la orilla quedaba una franja de hierba suelta entre el claro y el agua.
-	clearing *= 1.0 - step(-50.0, ground_uv2.x);
+	// Sesión 60 (diagnóstico de FPS, D-526): los claros solo existen en las explanadas y lejos del agua; fuera de ahí se
+	// saltan sus tres ruidos de cuatro capas (valían 0 de todas formas: el resultado es el mismo).
+	float clearing = 0.0;
+	if (flat_area > 0.0 && flat_dirt_amount != 0.0 && ground_uv2.x < -50.0) {
+		vec2 warp = vec2(fbm(p * 0.05 + 3.1), fbm(p * 0.05 + 9.7)) - 0.5;
+		float clearing_noise = fbm(p * 0.06 + warp * 0.8 + 73.0) + (mid - 0.5) * 0.12;
+		clearing = smoothstep(clearing_threshold, clearing_threshold + 0.1, clearing_noise) * flat_area * flat_dirt_amount;
+	}
 	float path = smoothstep(0.3, 0.6, max(worn, clearing + (fine - 0.5) * 0.15)) * smoothstep(rock_to, rock_to + 0.1, steepness);
-	vec3 soil = dirt * (0.9 + 0.12 * fine + 0.08 * mid);
-	// Piedrecitas: motas pequeñas y redondeadas, algo más oscuras o algo más claras.
-	vec2 speck_p = mat2(vec2(0.6, 0.8), vec2(-0.8, 0.6)) * p * 6.0;
-	float pebble = smoothstep(0.78, 0.84, value_noise(speck_p + 29.0)) * pebble_amount;
-	float pebble_tone = step(0.5, value_noise(speck_p * 0.5 + 91.0)); // unas más oscuras y otras más claras
-	soil = mix(soil, dirt * mix(0.7, 1.1, pebble_tone), pebble * 0.8);
-	color = mix(color, soil, path);
+	// La tierra (y sus piedrecitas) solo se calcula donde hay tierra pisada: con `path` en 0 no se vería (sesión 60).
+	if (path > 0.0) {
+		vec3 soil = dirt * (0.9 + 0.12 * fine + 0.08 * mid);
+		// Piedrecitas: motas pequeñas y redondeadas, algo más oscuras o algo más claras.
+		vec2 speck_p = mat2(vec2(0.6, 0.8), vec2(-0.8, 0.6)) * p * 6.0;
+		float pebble = smoothstep(0.78, 0.84, value_noise(speck_p + 29.0)) * pebble_amount;
+		float pebble_tone = step(0.5, value_noise(speck_p * 0.5 + 91.0)); // unas más oscuras y otras más claras
+		soil = mix(soil, dirt * mix(0.7, 1.1, pebble_tone), pebble * 0.8);
+		color = mix(color, soil, path);
+	}
 
 	// Hondura bajo el agua en este punto y altura sobre ella.
 	float depth = ground_uv2.x - world_pos.y;
@@ -187,10 +194,14 @@ void fragment() {
 	float ripple_zone = smoothstep(ripple_from, ripple_from + 0.35, depth)
 			* (1.0 - smoothstep(ripple_to - 1.0, ripple_to, depth))
 			* (1.0 - smoothstep(ripple_max_slope * 0.6, ripple_max_slope, bed_slope)) * (1.0 - cliff);
-	float ripple_phase = depth / ripple_spacing + (big - 0.5) * 2.4 + (mid - 0.5) * 0.9;
-	float crest = pow(0.5 + 0.5 * sin(ripple_phase * TAU), 3.0);   // crestas estrechas y valles anchos
-	float ripple_patch = smoothstep(0.3, 0.6, fbm(p * 0.12 + 57.0));
-	float ripple = (crest - 0.35) * ripple_strength * ripple_zone * mix(0.4, 1.0, ripple_patch);
+	// Fuera de la zona de rizos (en tierra, sobre todo) no se calculan: valían 0 (sesión 60).
+	float ripple = 0.0;
+	if (ripple_zone > 0.0) {
+		float ripple_phase = depth / ripple_spacing + (big - 0.5) * 2.4 + (mid - 0.5) * 0.9;
+		float crest = pow(0.5 + 0.5 * sin(ripple_phase * TAU), 3.0);   // crestas estrechas y valles anchos
+		float ripple_patch = smoothstep(0.3, 0.6, fbm(p * 0.12 + 57.0));
+		ripple = (crest - 0.35) * ripple_strength * ripple_zone * mix(0.4, 1.0, ripple_patch);
+	}
 
 	// Bajo el agua: arena mojada en la orilla y cada vez más oscuro con la hondura.
 	color = mix(color, wet_sand, smoothstep(0.0, 0.12, depth) * (1.0 - submerged));

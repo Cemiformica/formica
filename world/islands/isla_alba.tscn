@@ -78,6 +78,7 @@ light_energy = 1.35
 shadow_enabled = true
 shadow_opacity = 0.85
 shadow_blur = 1.5
+directional_shadow_blend_splits = true
 directional_shadow_max_distance = 60.0
 
 [node name="IslandView" type="Node3D" parent="." unique_id=308458868]
