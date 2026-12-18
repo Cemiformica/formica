@@ -205,6 +205,14 @@ float waves(vec2 p, float scale, float seed) {
 	return value_noise(p * scale + vec2(TIME * 0.2, TIME * 0.17) * (seed > 0.0 ? vec2(0.0, 1.0) : vec2(1.0, 0.0)) + seed);
 }
 
+// Las olas pequeñas (cerca) y las grandes (lejos) mezcladas según `far`. Solo se calcula la escala que se ve: con `far` en
+// 0 o en 1 la otra no aporta nada (sesión 60: ahorro de ruidos por píxel, el resultado es el mismo).
+float waves_far(vec2 p, float seed, float far) {
+	float near_waves = far < 1.0 ? waves(p, 1.3, seed) : 0.0;
+	float far_waves = far > 0.0 ? waves(p, 0.3, seed) : 0.0;
+	return mix(near_waves, far_waves, far);
+}
+
 // Lo cerca que está `p` (x, z del mundo) de la línea de caída de la cascada: 1 justo debajo, 0 a `impact_zone.w` (detrás
 // del chorro llega menos). 0 si no hay cascada.
 float impact_amount(vec2 p) {
@@ -291,10 +299,13 @@ void fragment() {
 	// Ondas: la normal se mueve con un ruido suave que sigue la corriente. De lejos, ondas más grandes: el mar sigue
 	// teniendo oleaje, pero sin la vibración de las pequeñas.
 	float far = smoothstep(wave_far_start, wave_far_end, length(VERTEX));
-	float n1 = mix(waves(pa, 1.3, 0.0), waves(pa, 0.3, 0.0), far);
-	float n2 = mix(waves(pa, 1.3, 7.0), waves(pa, 0.3, 7.0), far);
-	n1 = mix(n1, mix(waves(pb, 1.3, 0.0), waves(pb, 0.3, 0.0), far), blend);
-	n2 = mix(n2, mix(waves(pb, 1.3, 7.0), waves(pb, 0.3, 7.0), far), blend);
+	float n1 = waves_far(pa, 0.0, far);
+	float n2 = waves_far(pa, 7.0, far);
+	// La segunda fase solo existe donde corre el agua y durante el cruce de las dos (sesión 60).
+	if (blend > 0.0) {
+		n1 = mix(n1, waves_far(pb, 0.0, far), blend);
+		n2 = mix(n2, waves_far(pb, 7.0, far), blend);
+	}
 	// La normal de las olas de Gerstner, del punto en reposo que ocupa este píxel, más el ruido suave de las ondas.
 	vec3 unused_disp;
 	vec3 swell_normal;
@@ -311,7 +322,10 @@ void fragment() {
 
 	// Corriente: líneas alargadas que avanzan río abajo, más fuertes donde corre más (más suaves en el natural).
 	if (speed > 0.001) {
-		float s = mix(streaks(pa, dir), streaks(pb, dir), blend);
+		float s = streaks(pa, dir);
+		if (blend > 0.0) {
+			s = mix(s, streaks(pb, dir), blend);
+		}
 		color = mix(color, foam_color, s * (natural ? 0.25 : 0.4) * smoothstep(0.0, 0.4, speed) * near * detail_visible(1.1, px));
 	}
 
@@ -355,10 +369,22 @@ void fragment() {
 	float foam_depth = max(min(foam_width, foam_reach * look_tan), 0.01);
 	float breath = sin(TIME * 1.3 + p.x * 0.4 + p.y * 0.3) * foam_breath * (foam_depth / foam_width);
 	// El borde de la espuma, con un ruido grande: así no sigue en línea recta los triángulos de la orilla (sesión 37).
-	float shore_wobble = (value_noise(p * 0.8 + 3.7) - 0.5) * foam_depth * 0.9 + (value_noise(p * 2.6) - 0.5) * foam_depth * 0.4 * detail_visible(1.3, px);
+	float wobble_detail = detail_visible(1.3, px);
+	float shore_wobble = (value_noise(p * 0.8 + 3.7) - 0.5) * foam_depth * 0.9;
+	if (wobble_detail > 0.0) {
+		shore_wobble += (value_noise(p * 2.6) - 0.5) * foam_depth * 0.4 * wobble_detail;
+	}
 	float edge = 1.0 - smoothstep(0.0, max(foam_depth + breath + shore_wobble, 0.005), thickness);
 	// De lejos, el ruido de la espuma se funde en su valor medio (0,5): la franja sigue ahí, sin parpadear.
-	float foam_noise = mix(0.5, mix(value_noise(pa * 3.0), value_noise(pb * 3.0), blend), detail_visible(1.5, px));
+	float foam_detail = detail_visible(1.5, px);
+	float foam_noise = 0.5;
+	if (foam_detail > 0.0) {
+		float foam_value = value_noise(pa * 3.0);
+		if (blend > 0.0) {
+			foam_value = mix(foam_value, value_noise(pb * 3.0), blend);
+		}
+		foam_noise = mix(0.5, foam_value, foam_detail);
+	}
 	float foam_shape = edge * (0.65 + foam_noise * 0.7);
 	float foam = natural ? smoothstep(0.35, 0.6, foam_shape) * 0.85 : step(0.45, foam_shape);
 	color = mix(color, foam_color, foam);
@@ -386,10 +412,15 @@ void fragment() {
 	// Refracción (C9): lo que hay detrás se ve torcido por dos capas de ondas que se mueven en sentidos opuestos, y se
 	// tiñe con el color del agua según la hondura. Antes esto lo hacía la transparencia; ahora se mezcla a mano para
 	// poder desplazar lo que se ve. Si algo tapa el agua en el punto torcido (una roca, la hierba), no se tuerce.
-	vec2 shift_a = vec2(value_noise(p * 1.6 + vec2(TIME * 0.21, 0.0)), value_noise(p * 1.6 + vec2(17.0, TIME * 0.18))) - 0.5;
-	vec2 shift_b = vec2(value_noise(p * 2.3 - vec2(TIME * 0.17, 9.0)), value_noise(p * 2.3 - vec2(5.0, TIME * 0.23) + 31.0)) - 0.5;
 	float refract_amount = refraction_strength * smoothstep(0.0, 0.6, thickness) * near * detail_visible(1.15, px);
-	vec2 refracted_uv = clamp(SCREEN_UV + (shift_a + shift_b) * refract_amount, vec2(0.002), vec2(0.998));
+	// Los cuatro ruidos del torcido solo se calculan si el agua tuerce algo (en la orilla y a lo lejos, `refract_amount` es 0).
+	vec2 refract_shift = vec2(0.0);
+	if (refract_amount > 0.0) {
+		vec2 shift_a = vec2(value_noise(p * 1.6 + vec2(TIME * 0.21, 0.0)), value_noise(p * 1.6 + vec2(17.0, TIME * 0.18))) - 0.5;
+		vec2 shift_b = vec2(value_noise(p * 2.3 - vec2(TIME * 0.17, 9.0)), value_noise(p * 2.3 - vec2(5.0, TIME * 0.23) + 31.0)) - 0.5;
+		refract_shift = (shift_a + shift_b) * refract_amount;
+	}
+	vec2 refracted_uv = clamp(SCREEN_UV + refract_shift, vec2(0.002), vec2(0.998));
 	float refracted_depth = texture(depth_texture, refracted_uv).r;
 	vec4 refracted_view = INV_PROJECTION_MATRIX * vec4(refracted_uv * 2.0 - 1.0, refracted_depth, 1.0);
 	refracted_view.xyz /= refracted_view.w;
