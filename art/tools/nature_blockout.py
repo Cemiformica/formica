@@ -17,6 +17,8 @@
 # Dónde tocar: la lista PIECES (qué variantes hay y con qué semilla) y las medidas de cada función.
 # Sesión 60: las copas de los robles llevan tarjetas de hojas recortadas con la máscara `leaf_clusters.png` (constantes CARD_*,
 # más abajo), con color de vértice «wind» para el viento; cada roble sale también en versión lejana sin ellas (`<nombre>_far`).
+# Sesión 61: los pinos (maduro y joven) llevan también tarjetas, con ramitas de agujas (mitad derecha del atlas, constantes
+# PINE_CARD_*) puestas sobre todo en el borde de cada piso, y su versión lejana.
 
 import bpy
 import bmesh
@@ -216,7 +218,17 @@ CARD_HIDDEN = 0.50       # un punto con (distancia a otra bola)² por debajo de 
 CARD_TRIES = 12          # intentos por tarjeta para encontrar un sitio donde se vea
 CARD_NORMAL = 0.9        # cuánto toma cada vértice la normal de la bola (1 = sombreado de bola lisa)
 CARD_COLOR_SHIFT = 0.3   # parte de las tarjetas que toman el verde vecino al de su bola (0 = todas el de su bola)
-CARD_ATLAS = 2           # racimos por lado del atlas de `leaf_clusters.png`
+CARD_ATLAS = 2           # racimos por lado de cada mitad del atlas de `leaf_clusters.png`
+# Sesión 61: el atlas es doble de ancho (roble a la izquierda, agujas a la derecha): la U de la máscara va de 0 a 1 en todo él.
+CARD_ATLAS_HALVES = 2
+
+
+def mask_uv_for(cell: int, needles: bool, corners: list) -> list:
+    # UV de la máscara de una tarjeta: la imagen va de arriba (v = 1 en Blender) a abajo y el racimo nace abajo de su casilla.
+    cu, cv = cell % CARD_ATLAS, cell // CARD_ATLAS
+    cols = CARD_ATLAS * CARD_ATLAS_HALVES
+    first = CARD_ATLAS if needles else 0
+    return [((first + cu + u) / cols, 1.0 - (cv + 1.0 - v) / CARD_ATLAS) for u, v in corners]
 
 
 def _inside_other(point: Vector, blobs: list, skip: int, squash: float) -> bool:
@@ -267,7 +279,6 @@ def add_cards(groups: dict, blobs: list, index: int, squash: float, size: float,
             k += -1 if z > 0.3 else (1 if z < -0.2 else rng.choice((-1, 1)))
         color = LEAVES_A[max(0, min(len(LEAVES_A) - 1, k))]
         cell = rng.randrange(CARD_ATLAS * CARD_ATLAS)
-        cu, cv = cell % CARD_ATLAS, cell // CARD_ATLAS
         corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
         points = [place(u, v) for u, v in corners]
         normals = []
@@ -277,8 +288,7 @@ def add_cards(groups: dict, blobs: list, index: int, squash: float, size: float,
             if face.dot(normal) < 0.0:
                 face = -face
             normals.append((face * (1.0 - CARD_NORMAL) + radial * CARD_NORMAL).normalized())
-        # UV de la máscara: la imagen va de arriba (v = 1 en Blender) a abajo; el racimo nace abajo de su casilla.
-        mask_uv = [((cu + u) / CARD_ATLAS, 1.0 - (cv + 1.0 - v) / CARD_ATLAS) for u, v in corners]
+        mask_uv = mask_uv_for(cell, False, corners)
         wind = [(v, 0.0, 0.0, 1.0) for _u, v in corners]
         phase = rng.random()
         wind = [(r, phase, b, a) for r, _g, b, a in wind]
@@ -442,12 +452,124 @@ def pine_tier(sides: int, r: float, z0: float, z1: float, angle: float, rng: ran
 
 PINE_SIDES = 10
 
+# Tarjetas de agujas de los pinos (sesión 61, César: que los pinos no desentonen junto a los robles; opción A: mismos pisos
+# y ramitas de agujas encima). Cada piso del pino hace de «bola»: las ramitas nacen dentro del piso, cerca de su borde, y
+# salen hacia fuera y algo hacia abajo, casi planas (como las ramas de un abeto); unas pocas salen por encima del piso,
+# más levantadas. La luz de cada vértice toma casi del todo la dirección desde el eje del pino (el piso se lee como un
+# volumen). Dónde tocar: estas constantes (sin tarjetas en los pinos: PINE_CARD_HEM y PINE_CARD_TOP a 0).
+PINE_CARD_HEM = 3.6       # ramitas en el borde de un piso = esto × radio del piso / 0,1 (un piso de 0,88 m lleva ~32)
+PINE_CARD_TOP = 1.0       # parte de más, sobre la falda del piso, más levantadas
+PINE_CARD_SIZE = (0.70, 0.95)   # lado de la tarjeta, en radios del piso
+PINE_CARD_MIN_SIDE = 0.36       # lado mínimo en metros (los pisos de arriba y los pinos jóvenes son pequeños; sesión 61c: 0,12 → 0,36)
+PINE_CARD_MIN_HEM = 22    # mínimo de ramitas en el borde de cualquier piso (sesión 61c, César: arriba quedaba calvo)
+PINE_CARD_MIN_TOP = 18    # mínimo de ramitas sobre la ladera de cualquier piso
+PINE_CARD_UNDER = 0.6     # ramitas que cuelgan bajo cada piso, en partes de las del borde (sesión 61e, César: desde abajo
+                          # se veía el plato oscuro de cada piso con su borde recto)
+PINE_CARD_UNDER_DROOP = (38.0, 65.0)   # grados que caen las de debajo
+PINE_CARD_TUFT = 6        # ramitas del penacho de la punta (último piso), hacia arriba
+PINE_CARD_TUFT_LIFT = (45.0, 72.0)   # grados que suben las del penacho
+PINE_CARD_START = (0.35, 0.70)  # dónde nace la ramita, en radios del piso desde el eje (dentro del piso)
+PINE_CARD_DROOP = (18.0, 42.0)   # grados que cae la ramita del borde respecto a la horizontal
+PINE_CARD_ROLL = 60.0     # giro al azar de la ramita sobre su largo (grados): casi plana, pero que se vea desde el lado
+PINE_CARD_TOP_LIFT = (4.0, 22.0)   # grados que se levanta la ramita de encima sobre la ladera del piso (sesión 61b)
+PINE_CARD_NORMAL = 0.85   # cuánto toma cada vértice la dirección desde el eje del pino (1 = piso liso)
+PINE_CARD_COLOR_SHIFT = 0.3
 
-def cones_b(name: str, root, mat, rng: random.Random, tiers: list, z_base: float) -> None:
+
+def _pine_surface(t: float, z0: float, height: float) -> float:
+    # Altura de la ladera de un piso (`pine_tier`) a `t` radios del eje: punta a 0,66 de alto y 0,22 de radio, anillo
+    # medio a 0,3 de alto y 0,6 de radio, borde a 0 y radio 1 (sin las puntas caídas).
+    if t <= 0.22:
+        return z0 + 0.66 * height
+    if t <= 0.6:
+        return z0 + (0.3 + 0.36 * (0.6 - t) / 0.38) * height
+    return z0 + 0.3 * height * (1.0 - t) / 0.4
+
+
+def _pine_slope(t: float, r: float, height: float) -> float:
+    # Ángulo de bajada (radianes) de esa ladera hacia fuera.
+    if t <= 0.6:
+        return math.atan2(0.36 * height, 0.38 * r)
+    return math.atan2(0.3 * height, 0.4 * r)
+
+
+def add_pine_cards(groups: dict, r: float, z0: float, z1: float, color, rng: random.Random, crown: bool = False) -> None:
+    # Ramitas de un piso de pino de radio `r` entre `z0` y `z1` en `groups` (por color, como `add_cards`).
+    hem = max(PINE_CARD_MIN_HEM, int(round(PINE_CARD_HEM * r / 0.1)))
+    top = max(PINE_CARD_MIN_TOP, int(round(hem * PINE_CARD_TOP)))
+    tuft = PINE_CARD_TUFT if crown else 0
+    under = int(round(hem * PINE_CARD_UNDER))
+    height = z1 - z0
+    centre = Vector((0.0, 0.0, z0 + 0.25 * height))   # centro de luz del piso: algo por encima de la falda
+    start_phi = rng.uniform(0.0, math.tau)
+    for n in range(hem + top + tuft + under):
+        on_top = hem <= n < hem + top
+        if n >= hem + top + tuft:
+            # Debajo (sesión 61e): nacen bajo el plato, entre el tronco y el borde, y cuelgan hacia fuera y abajo.
+            phi = start_phi + math.tau * (n + rng.uniform(-0.4, 0.4)) / max(1, under) + 0.5
+            start = rng.uniform(0.25, 0.65) * r
+            z = z0 - 0.02 * height
+            pitch = -math.radians(rng.uniform(*PINE_CARD_UNDER_DROOP))
+        elif n >= hem + top:
+            # Penacho (sesión 61c): desde cerca de la punta del último piso, hacia arriba y algo hacia fuera.
+            phi = rng.uniform(0.0, math.tau)
+            start = rng.uniform(0.0, 0.15) * r
+            z = z0 + rng.uniform(0.55, 0.75) * height
+            pitch = math.radians(rng.uniform(*PINE_CARD_TUFT_LIFT))
+        elif on_top:
+            # Sesión 61b (César: se veían «faldas»): las de encima van como tejas sobre la ladera del piso, nacen dentro
+            # de él y bajan con su misma cuesta, algo levantadas, para tapar el cono entre una fila de bordes y la siguiente.
+            phi = rng.uniform(0.0, math.tau)
+            start = rng.uniform(0.12, 0.55) * r
+            z = _pine_surface(start / r, z0, height) - 0.04 * height
+            slope = _pine_slope(start / r, r, height)
+            pitch = -slope + math.radians(rng.uniform(*PINE_CARD_TOP_LIFT))
+        else:
+            phi = start_phi + math.tau * (n + rng.uniform(-0.35, 0.35)) / hem
+            start = rng.uniform(*PINE_CARD_START) * r
+            z = z0 + 0.04 * height + (1.0 - start / r) * 0.22 * height
+            pitch = -math.radians(rng.uniform(*PINE_CARD_DROOP))
+        out = Vector((math.cos(phi), math.sin(phi), 0.0))
+        tangent = Vector((-math.sin(phi), math.cos(phi), 0.0))
+        up = (out * math.cos(pitch) + Vector((0.0, 0.0, 1.0)) * math.sin(pitch)).normalized()   # hacia donde crece
+        across = (Matrix.Rotation(math.radians(rng.uniform(-PINE_CARD_ROLL, PINE_CARD_ROLL)), 3, up) @ tangent).normalized()
+        side = max(PINE_CARD_MIN_SIDE, rng.uniform(*PINE_CARD_SIZE) * r)
+        origin = Vector((out.x * start, out.y * start, z)) - up * (0.12 * side)
+
+        def place(u: float, v: float) -> Vector:
+            return origin + across * ((u - 0.5) * side) + up * (v * side)
+
+        k = LEAVES_B.index(color)
+        if rng.random() < PINE_CARD_COLOR_SHIFT:
+            k += -1 if on_top else rng.choice((0, 1))
+        card_color = LEAVES_B[max(0, min(len(LEAVES_B) - 1, k))]
+        corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+        points = [place(u, v) for u, v in corners]
+        face = across.cross(up).normalized()
+        if face.z < 0.0:
+            face = -face
+        normals = []
+        for p in points:
+            radial = Vector((p.x - centre.x, p.y - centre.y, (p.z - centre.z) * 1.6)).normalized()
+            normals.append((face * (1.0 - PINE_CARD_NORMAL) + radial * PINE_CARD_NORMAL).normalized())
+        phase = rng.random()
+        wind = [(v, phase, 0.0, 1.0) for _u, v in corners]
+        cell = rng.randrange(CARD_ATLAS * CARD_ATLAS)
+        groups.setdefault(card_color, []).append((points, normals, mask_uv_for(cell, True, corners), wind))
+
+
+def cones_b(name: str, root, mat, rng: random.Random, tiers: list, z_base: float, cards: bool = False) -> None:
     turn = rng.uniform(0, 60)
+    groups: dict = {}
+    card_rng = random.Random(name + "_cards")   # azar propio: los pisos salen igual que antes
     for k, (r, z0, z1) in enumerate(tiers):
         cone = pine_tier(PINE_SIDES, r, z_base + z0, z_base + z1, math.radians(turn + rng.uniform(10, 20) * k), rng)
-        finish("%s_tier_%d" % (name, k), cone, LEAVES_B[(k + rng.randint(0, 1)) % 2 + 1], root, mat, organic=True)
+        color = LEAVES_B[(k + rng.randint(0, 1)) % 2 + 1]
+        finish("%s_tier_%d" % (name, k), cone, color, root, mat, organic=True)
+        if cards:
+            add_pine_cards(groups, r, z_base + z0, z_base + z1, color, card_rng, crown=k == len(tiers) - 1)
+    for index, color in enumerate(sorted(groups)):
+        finish_cards("%s_card_%d" % (name, index), groups[color], color, root, mat)
 
 
 def tree_b_mature(name: str, root, mat, rng: random.Random) -> None:
@@ -461,12 +583,12 @@ def tree_b_mature(name: str, root, mat, rng: random.Random) -> None:
         r = 0.88 - 0.6 * t + rng.uniform(-0.05, 0.05)
         z0 = 0.55 + (top - 0.95) * t
         tiers.append((r, z0, z0 + 0.95 - 0.25 * t))
-    cones_b(name, root, mat, rng, tiers, 0.0)
+    cones_b(name, root, mat, rng, tiers, 0.0, cards=True)
 
 
 def tree_b_young(name: str, root, mat, rng: random.Random) -> None:
     finish(name + "_trunk", prism(TRUNK_SIDES, 0.08, 0.06, 0.0, 0.45), BARK, root, mat, sharp_angle=TRUNK_SHARP)
-    cones_b(name, root, mat, rng, [(0.45, 0.25, 0.85), (0.33, 0.6, 1.15), (0.2, 0.92, 1.4)], 0.0)
+    cones_b(name, root, mat, rng, [(0.45, 0.25, 0.85), (0.33, 0.6, 1.15), (0.2, 0.92, 1.4)], 0.0, cards=True)
 
 
 def tree_b_sprout(name: str, root, mat, rng: random.Random) -> None:
@@ -919,13 +1041,23 @@ def build() -> None:
 
 
 
-FAR_PIECES = ("tree_a_mature_", "tree_a_young_")   # los robles que llevan versión lejana (sin tarjetas de hojas)
+# Los árboles que llevan versión lejana (sin tarjetas de hojas): robles y, desde la sesión 61, pinos.
+FAR_PIECES = ("tree_a_mature_", "tree_a_young_", "tree_b_mature_", "tree_b_young_")
 
 
 # En la versión cercana (con tarjetas), las bolas de la copa se encogen hacia su centro: quedan de relleno por dentro y no
 # cortan las hojas (César: de cerca se veía la pared lisa de la bola y hojas «medio atravesadas»). La versión lejana y la
 # sombra las llevan enteras. 1 = sin encoger.
 NEAR_BLOB_SCALE = 0.85
+# Lo mismo con los pisos de los pinos (sesión 61), pero solo hacia el eje (la altura no cambia): las ramitas asoman más y
+# entre ellas no se ve tanto la superficie lisa del piso. 1 = sin encoger.
+# Sesión 61e (César: de cerca y desde abajo se seguían viendo los bordes y los platos de los conos): en la versión
+# cercana los pisos quedan como un núcleo estrecho (la forma del pino la dan las ramitas) y se pintan con el verde más
+# oscuro de los pinos (NEAR_TIER_COLOR), que entre las ramitas se lee como sombra de dentro. Los de arriba, algo más
+# encogidos (NEAR_TIER_SCALE_TOP en el último). La versión lejana y la sombra llevan los pisos enteros y con su color.
+NEAR_TIER_SCALE = 0.35
+NEAR_TIER_SCALE_TOP = 0.3
+NEAR_TIER_COLOR = (2, 6)
 
 
 def _copies(root, temp, skip_cards: bool) -> list:
@@ -946,6 +1078,19 @@ def _copies(root, temp, skip_cards: bool) -> list:
             centre = sum((v.co for v in me.vertices), Vector()) / len(me.vertices)
             for v in me.vertices:
                 v.co = centre + (v.co - centre) * NEAR_BLOB_SCALE
+            me.update()
+        if has_cards and not skip_cards and "_tier_" in child.name:
+            tiers = sum(1 for c in root.children if "_tier_" in c.name)
+            k = int(child.name.rsplit("_", 1)[1])
+            t = k / max(1, tiers - 1)
+            scale = NEAR_TIER_SCALE + (NEAR_TIER_SCALE_TOP - NEAR_TIER_SCALE) * t
+            me = dup.data
+            for v in me.vertices:
+                v.co.x *= scale
+                v.co.y *= scale
+            dark = swatch_uv(*NEAR_TIER_COLOR)
+            for loop_uv in me.uv_layers[0].data:
+                loop_uv.uv = dark
             me.update()
         copies.append(dup)
     return copies
@@ -971,7 +1116,7 @@ def _triangles(obj) -> int:
 
 def export_nature(filepath: str = "//../../assets/models/props/nature.glb") -> None:
     # Copias temporales: cada pieza unida en una malla con su nombre y llevada al origen. El .blend no cambia.
-    # Los robles adultos y jóvenes salen dos veces: la normal (`tree_a_mature_1`) y la lejana, sin tarjetas de hojas
+    # Los robles y pinos adultos y jóvenes salen dos veces: la normal (`tree_a_mature_1`) y la lejana, sin tarjetas de hojas
     # (`tree_a_mature_1_far`), que Godot pone a partir de cierta distancia (`TreeView.LEAF_DISTANCE`).
     names = sorted(name for name, _func, _seed in PIECES)
     temp = bpy.data.collections.new("_export_tmp")
@@ -993,7 +1138,7 @@ def export_nature(filepath: str = "//../../assets/models/props/nature.glb") -> N
             piece.name = name
             piece.data.name = name
         for name, piece in joined:
-            if name.startswith("tree_a_mature_") or name.startswith("tree_a_young_"):
+            if name.startswith(FAR_PIECES):
                 print(name, "triángulos:", _triangles(piece))
         bpy.ops.object.select_all(action="DESELECT")
         for _name, piece in joined:

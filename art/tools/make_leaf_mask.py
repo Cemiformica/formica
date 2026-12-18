@@ -36,6 +36,16 @@ MIDRIB = 0.80               # matiz del nervio central respecto al de su hoja (1
 MIDRIB_WIDTH = 0.035        # ancho del nervio, en largos de hoja
 FILL = 0.86                 # color de lo transparente lejos de las hojas
 EDGE_RAMP = 8.0             # píxeles (a SIZE) que tarda el alfa en ir de 0,5 a 0 por fuera y de 0,5 a 1 por dentro
+# Sesión 61 (pinos con tarjetas): la mitad derecha del atlas lleva ramitas de agujas, también 2 × 2. El atlas pasa a
+# 2·SIZE × SIZE; los racimos de roble salen idénticos en la mitad izquierda (mismo azar y mismo orden).
+NEEDLE_SEED = 61
+TWIG_SIDES = (3, 3)         # ramitas laterales por lado del tallo (mínimo, máximo)
+TWIG_ANGLE = (58.0, 74.0)   # grados con que salen las ramitas del tallo
+NEEDLE_LENGTH = (0.075, 0.095)  # largo de cada aguja, en lados de casilla
+NEEDLE_WIDTH = 0.026        # grueso de la aguja, en lados de casilla (gruesa, de juguete: si no, de lejos se pierde)
+NEEDLE_STEP = 0.024         # separación entre agujas a lo largo de una ramita
+NEEDLE_FORWARD = 48.0       # grados que se inclinan las agujas hacia la punta de su ramita
+STEM_WIDTH = 0.022          # grueso del tallo y de las ramitas
 
 
 def leaf_path(ctx, length: float, width: float) -> None:
@@ -89,8 +99,63 @@ def cluster(ctx, x0: float, y0: float, cell: float, rng: random.Random) -> None:
         ctx.restore()
 
 
+def _twig(ctx, x: float, y: float, angle: float, length: float, cell: float, shade: float, rng: random.Random) -> None:
+    # Ramita recta de (x, y) hacia `angle` (0 = arriba) con agujas a los dos lados, cada vez más cortas hacia la punta.
+    dx, dy = math.sin(angle), -math.cos(angle)
+    ctx.move_to(x, y)
+    ctx.line_to(x + dx * length, y + dy * length)
+    ctx.set_line_width(STEM_WIDTH * cell)
+    ctx.set_line_cap(cairo.LINE_CAP_ROUND)
+    s = shade * 0.82
+    ctx.set_source_rgba(s, s, s, 1.0)
+    ctx.stroke()
+    steps = max(2, int(length / (NEEDLE_STEP * cell)))
+    for k in range(1, steps + 1):
+        t = k / (steps + 0.5)
+        px, py = x + dx * length * t, y + dy * length * t
+        for side in (-1.0, 1.0):
+            a = angle + side * math.radians(NEEDLE_FORWARD + rng.uniform(-8.0, 8.0))
+            nl = rng.uniform(*NEEDLE_LENGTH) * cell * (1.0 - 0.45 * t)
+            ctx.move_to(px, py)
+            ctx.line_to(px + math.sin(a) * nl, py - math.cos(a) * nl)
+            ctx.set_line_width(NEEDLE_WIDTH * cell * (1.0 - 0.3 * t))
+            v = shade * rng.uniform(0.9, 1.05)
+            ctx.set_source_rgba(v, v, v, 1.0)
+            ctx.stroke()
+
+
+def needle_cluster(ctx, x0: float, y0: float, cell: float, rng: random.Random) -> None:
+    # Ramita de abeto: un tallo que nace abajo en el centro y sube algo torcido, con ramitas a los dos lados
+    # (alternas, más cortas hacia arriba). Como los racimos de roble, nace donde la tarjeta se apoya en el pino.
+    root = (x0 + cell * 0.5, y0 + cell * 0.93)
+    lean = math.radians(rng.uniform(-8.0, 8.0))
+    stem = cell * 0.74
+    m = MARGIN * cell + NEEDLE_LENGTH[1] * cell
+    sides = rng.randint(*TWIG_SIDES)
+    twigs = []
+    for k in range(sides * 2):
+        t = 0.18 + 0.62 * (k / (sides * 2 - 1))
+        side = -1.0 if k % 2 == 0 else 1.0
+        bx = root[0] + math.sin(lean) * stem * t
+        by = root[1] - math.cos(lean) * stem * t
+        ang = lean + side * math.radians(rng.uniform(*TWIG_ANGLE))
+        length = cell * rng.uniform(0.36, 0.42) * (1.0 - 0.5 * t)
+        # Recortar para que la punta y sus agujas no salgan de la casilla.
+        while length > cell * 0.05:
+            tx, ty = bx + math.sin(ang) * length, by - math.cos(ang) * length
+            if x0 + m < tx < x0 + cell - m and y0 + m < ty < y0 + cell - m:
+                break
+            length *= 0.9
+        twigs.append((bx, by, ang, length, rng.uniform(*SHADE)))
+    # Primero las ramitas de abajo (quedan detrás), luego el tallo con sus agujas.
+    for bx, by, ang, length, shade in twigs:
+        _twig(ctx, bx, by, ang, length, cell, shade, rng)
+    _twig(ctx, root[0], root[1], lean, stem, cell, rng.uniform(0.88, 1.0), rng)
+
+
 def build(path: str) -> None:
-    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, SIZE, SIZE)
+    width = SIZE * 2
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, SIZE)
     ctx = cairo.Context(surface)
     ctx.set_antialias(cairo.ANTIALIAS_BEST)
     rng = random.Random(SEED)
@@ -98,9 +163,13 @@ def build(path: str) -> None:
     for j in range(CELLS):
         for i in range(CELLS):
             cluster(ctx, i * cell, j * cell, cell, rng)
+    needle_rng = random.Random(NEEDLE_SEED)
+    for j in range(CELLS):
+        for i in range(CELLS):
+            needle_cluster(ctx, SIZE + i * cell, j * cell, cell, needle_rng)
     surface.flush()
     # Cairo guarda BGRA premultiplicado: se pasa a RGBA normal y lo transparente toma el color FILL.
-    data = np.frombuffer(surface.get_data(), dtype=np.uint8).reshape(SIZE, SIZE, 4).astype(np.float32)
+    data = np.frombuffer(surface.get_data(), dtype=np.uint8).reshape(SIZE, width, 4).astype(np.float32)
     alpha = data[:, :, 3] / 255.0
     grey = np.where(alpha > 0.0, data[:, :, 2] / 255.0 / np.maximum(alpha, 1e-6), FILL)
     # Alfa de distancia: + dentro, - fuera, en píxeles desde el borde.
@@ -111,11 +180,11 @@ def build(path: str) -> None:
     ramp = np.clip(0.5 + signed / (2.0 * EDGE_RAMP), 0.0, 1.0)
     # Fuera de las hojas, el matiz de la hoja más cercana (así el borde no se oscurece ni se aclara al ampliarlo).
     grey = np.where(inside, grey, grey[nearest[0], nearest[1]])
-    out = np.zeros((SIZE, SIZE, 4), dtype=np.uint8)
+    out = np.zeros((SIZE, width, 4), dtype=np.uint8)
     out[:, :, 0] = out[:, :, 1] = out[:, :, 2] = np.clip(grey * 255.0, 0, 255).astype(np.uint8)
     out[:, :, 3] = np.clip(ramp * 255.0, 0, 255).astype(np.uint8)
     Image.fromarray(out, "RGBA").save(path)
-    print("máscara:", path, f"{SIZE}×{SIZE}, {CELLS * CELLS} racimos")
+    print("máscara:", path, f"{width}×{SIZE}, {CELLS * CELLS} racimos de roble y {CELLS * CELLS} ramitas de agujas")
 
 
 if __name__ == "__main__":

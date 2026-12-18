@@ -88,8 +88,15 @@ const GRASS_ABOVE_WATER: float = 0.01
 const GRASS_SLOPE_ROCK_UP: float = 0.58
 ## Pendientes (componente vertical de la normal) entre las que el terreno deja de pintar tierra pisada: las mismas que
 ## `rock_to` y `rock_to + 0,1` de `terrain.gdshader`.
-const GRASS_PATH_SLOPE_FROM: float = 0.75
-const GRASS_PATH_SLOPE_TO: float = 0.85
+## Sesión 61: el shader funde ahora la tierra de la cuesta en un margen más ancho (`rock_to - 0,02` a `rock_to + 0,2`).
+const GRASS_PATH_SLOPE_FROM: float = 0.73
+const GRASS_PATH_SLOPE_TO: float = 0.95
+## Bordes irregulares de la tierra pisada (sesión 61, César: que no sean cortes rectos ni redondos entre el césped y la
+## tierra). Donde la tierra pisada va de 0 a 1 (el borde), se le suma un ruido: PATH_EDGE_ROUGH es cuánto (0 = como antes)
+## y PATH_EDGE_SCALE el tamaño de los entrantes (más bajo = entrantes más largos; 0,7 son tramos de algo más de 1 m, con
+## mordiscos más pequeños encima). Va en el dato de la malla, así el shader y el césped siguen el mismo borde.
+const PATH_EDGE_ROUGH: float = 0.4
+const PATH_EDGE_SCALE: float = 0.7
 const GRASS_WALL_ROCK_UP: float = 0.64
 ## Sesión 45 (César: matas sueltas sobre la tierra pisada): entre qué valores de «tierra pisada» (COLOR.b del terreno) se
 ## quita el césped. El shader pinta tierra desde ~0,3 (con el ruido del borde, a ratos desde ~0,15), así que quitarlo solo
@@ -932,6 +939,7 @@ func _build_layout_ground(island: IslandState) -> void:
 			if lawn:
 				sand = 0.0
 				path = 0.0
+				flat = 0.0   # sesión 61: sin claros sueltos del shader sobre el césped pintado (cortaban junto a una loma)
 			var index: int = j * row + i
 			sand_at[index] = sand
 			wet_at[index] = wet
@@ -959,7 +967,7 @@ func _build_layout_ground(island: IslandState) -> void:
 			var z: float = b * step
 			var y: float = layout.terrain_height(x, z)
 			var sand: float = _lerp_corners(sand_at, row, x, z)
-			var path: float = _lerp_corners(path_at, row, x, z)
+			var path: float = _rough_path_edge(_lerp_corners(path_at, row, x, z), x, z)
 			var water_surface: float = _lerp_corners(depth_at, row, x, z)
 			var flat: float = _lerp_corners(flat_at, row, x, z)
 			var wall: float = layout.wall_amount(x, z)
@@ -1240,6 +1248,17 @@ func _is_clearing(x: float, z: float) -> bool:
 	var noise: float = _fbm(p * 0.06 + warp * 0.8 + Vector2(73.0, 73.0)) + (mid - 0.5) * 0.12
 	var clearing: float = smoothstep(CLEARING_THRESHOLD, CLEARING_THRESHOLD + 0.1, noise) * flat
 	return clearing + (fine - 0.5) * 0.15 > 0.45
+
+
+## Borde de la tierra pisada con entrantes y salientes (sesión 61): solo cambia donde la tierra no es ni 0 ni 1.
+static func _rough_path_edge(path: float, x: float, z: float) -> float:
+	if path <= 0.0 or path >= 1.0 or PATH_EDGE_ROUGH <= 0.0:
+		return path
+	var p := Vector2(0.866 * x - 0.5 * z, 0.5 * x + 0.866 * z) * PATH_EDGE_SCALE
+	var noise: float = (_value_noise(p + Vector2(57.0, 13.0)) - 0.5) * 1.3 \
+			+ (_value_noise(p * 2.7 + Vector2(5.0, 91.0)) - 0.5) * 0.7
+	var edge: float = 4.0 * path * (1.0 - path)   # 1 en mitad del borde, 0 dentro y fuera
+	return clampf(path + noise * PATH_EDGE_ROUGH * edge, 0.0, 1.0)
 
 
 ## Copias de `toy_noise.gdshaderinc` para las pisadas.

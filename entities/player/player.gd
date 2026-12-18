@@ -33,6 +33,8 @@ const BLOWER_MOUTH_OFFSET: Vector3 = Vector3(0.15, -0.15, -0.4)   # en ejes de l
 @export var coyote_time: float = 0.1 ## Segundos tras salir de un borde en los que aún se puede saltar.
 @export var jump_buffer_time: float = 0.12 ## Segundos que se recuerda el salto pulsado justo antes de tocar el suelo.
 @export var step_height: float = 0.3 ## Bordes que sube solo al caminar, sin saltar (cintas, losas bajas) (B3.7).
+## Tramo que tiene que quedar libre por encima de un escalón, y con suelo andable debajo, para subirlo (sesión 61).
+@export var step_probe: float = 0.25
 @export var climb_speed: float = 1.6 ## Velocidad por una escala (m/s a lo largo de ella; C5.6b).
 @export var climb_top_entry: float = 0.8 ## Al agarrarse arriba, se empieza esto por debajo del final (m; César: si no, salía).
 @export var climb_turn_time: float = 0.25 ## Al agarrarse, lo que tarda en girarse hacia la escala (s; César).
@@ -614,8 +616,20 @@ func _step_up(delta: float) -> void:
 	var up: Vector3 = Vector3.UP * step_height
 	if test_move(global_transform, up):
 		return # no hay sitio encima (techo)
-	if test_move(global_transform.translated(up), motion):
+	# Sesión 61 (César: saltitos al empujar contra una tubería o un escalón alto del terreno): antes solo se miraba el
+	# avance de un fotograma (unos 7 cm) a la altura del escalón. Contra una cuesta empinada o la parte de arriba redonda
+	# de una tubería, ese poco salía libre, Mira subía, no encontraba dónde posarse, caía y volvía a probar. Ahora tiene
+	# que quedar libre un tramo de verdad (`step_probe`) y, al final, tiene que haber suelo andable a menos de
+	# `step_height` por debajo; si no, no es un escalón y Mira se queda parada contra él.
+	var probe: Vector3 = horizontal.normalized() * maxf(motion.length(), step_probe)
+	var raised: Transform3D = global_transform.translated(up)
+	if test_move(raised, probe):
 		return # también choca más arriba: es una pared, no un escalón
+	var landing := KinematicCollision3D.new()
+	if not test_move(raised.translated(probe), -up, landing):
+		return # al otro lado no hay suelo a esa altura: no hay dónde posarse
+	if landing.get_normal().angle_to(Vector3.UP) > floor_max_angle:
+		return # se posaría en una cuesta o en una curva: tampoco es un escalón
 	global_position += up
 
 

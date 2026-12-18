@@ -20,7 +20,21 @@ uniform float wet_height = 0.45;
 // se va secando. Cada tramo de playa va a su ritmo.
 uniform float swash_period = 7.0;
 uniform float wet_darken = 0.68;   // lo oscura que queda la arena empapada (1 = nada)
+// Tierra pisada (sesión 61, César: variante 1 con relieve suave): polvo claro en el borde y marrón cálido y apretado en
+// lo más pisado. `dirt` ya no se usa en el color; se deja para no romper materiales que lo guarden.
 uniform vec3 dirt : source_color = vec3(0.71, 0.62, 0.49);
+uniform vec3 dirt_edge : source_color = vec3(0.78, 0.69, 0.53);
+uniform vec3 dirt_core : source_color = vec3(0.62, 0.49, 0.36);
+// Entre qué desgaste se pasa del borde al centro (el desgaste es el mismo valor que decide dónde hay tierra pisada).
+uniform float dirt_core_from = 0.45;
+uniform float dirt_core_to = 0.85;
+// Borde irregular (sesión 61, César): el ancho máximo del borde claro no cambia, pero por tramos se estrecha y casi
+// desaparece. En esos tramos el marrón del centro se adelanta `dirt_edge_vary` (de desgaste) y el color del borde se
+// acerca al del centro `dirt_edge_fade` (0 = nada, 1 = del todo). Los dos a 0: borde igual en todas partes. Más suave:
+// 0,12 y 0,55. `dirt_edge_scale`: tamaño de los tramos (más bajo = tramos más largos; 0,5 son unos 2 m).
+uniform float dirt_edge_vary = 0.15;
+uniform float dirt_edge_fade = 0.85;
+uniform float dirt_edge_scale = 0.5;
 uniform vec3 rock : source_color = vec3(0.66, 0.44, 0.32);
 // Estratos de la roca (C5.4c): tonos de las capas, alto de cada una (m) y la línea oscura entre ellas.
 uniform vec3 rock_light : source_color = vec3(0.76, 0.54, 0.38);
@@ -68,6 +82,11 @@ uniform float flat_dirt_amount = 1.0;
 uniform float clearing_threshold = 0.53;
 // Piedrecitas y motas oscuras en la tierra, para que se lea como suelo pisado.
 uniform float pebble_amount = 1.0;
+// Margen de pendiente en el que la tierra pisada da paso a la hierba en las cuestas (sesión 61; antes 0,1, de golpe).
+uniform float path_slope_soft = 0.2;
+// Relieve de las motas (sesión 61): las claras abultan y las oscuras se hunden. Es la altura en metros que se finge en la
+// luz (la malla no cambia). 0 = sin relieve; subir poco a poco (0,003 ya se nota de cerca).
+uniform float pebble_relief = 0.003;
 // Para modelos que son parte del terreno, como el hormiguero del refugio (C5.5, `assets/materials/terrain_rock.tres`):
 // no se lee el color de vértice (sin arena, mojado ni sendero; la altura sale de la posición), así se ven con los
 // mismos estratos y la misma hierba que los acantilados.
@@ -81,6 +100,23 @@ varying vec3 world_pos;
 varying vec3 world_normal;
 
 #include "res://entities/nature/toy_noise.gdshaderinc"
+
+// Ruido de valor (el mismo que `value_noise`) con su pendiente en .yz, sin dFdx: así el relieve de las motas se puede
+// calcular dentro del `if` de la tierra (las derivadas de pantalla no valen dentro de un `if` que cambia de un píxel a otro).
+vec3 value_noise_grad(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	vec2 du = 6.0 * f * (1.0 - f);
+	float a = hash(i);
+	float b = hash(i + vec2(1.0, 0.0));
+	float c = hash(i + vec2(0.0, 1.0));
+	float d = hash(i + vec2(1.0, 1.0));
+	float k = a - b - c + d;
+	return vec3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y,
+			du.x * ((b - a) + k * u.y),
+			du.y * ((c - a) + k * u.x));
+}
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -134,21 +170,55 @@ void fragment() {
 	// Sesión 60 (diagnóstico de FPS, D-526): los claros solo existen en las explanadas y lejos del agua; fuera de ahí se
 	// saltan sus tres ruidos de cuatro capas (valían 0 de todas formas: el resultado es el mismo).
 	float clearing = 0.0;
-	if (flat_area > 0.0 && flat_dirt_amount != 0.0 && ground_uv2.x < -50.0) {
+	// Sesión 61 (César: un corte recto en diagonal en el sur de la isla): antes era un `ground_uv2.x < -50` en seco, y
+	// como ese valor va de esquina a esquina de cada triángulo, el claro se cortaba siguiendo el lado de un triángulo.
+	// Ahora se funde, con el borde movido por el ruido para que no siga la malla.
+	float far_from_water = 1.0 - smoothstep(-75.0, -25.0, ground_uv2.x + (mid - 0.5) * 50.0 + (fine - 0.5) * 12.0);
+	// Sesión 61 (César: corte recto al pie de la loma): el paso de la explanada lleva ruido (antes se multiplicaba por
+	// `flat_area`, que va de esquina a esquina de cada triángulo). La condición del `if` usa ese mismo valor: con
+	// `flat_area > 0`, el claro se cortaba en seco justo donde `flat_area` llega a 0, en el lado de un triángulo.
+	// El último `smoothstep` lo apaga del todo antes de que `flat_area` llegue a 0: sin salto en ese borde y sin calcular el
+	// claro fuera de las explanadas.
+	float flat_soft = smoothstep(0.15, 0.55, flat_area + (mid - 0.5) * 0.4 + (fine - 0.5) * 0.1) * smoothstep(0.0, 0.12, flat_area);
+	if (flat_soft > 0.0 && flat_dirt_amount != 0.0 && far_from_water > 0.0) {
 		vec2 warp = vec2(fbm(p * 0.05 + 3.1), fbm(p * 0.05 + 9.7)) - 0.5;
 		float clearing_noise = fbm(p * 0.06 + warp * 0.8 + 73.0) + (mid - 0.5) * 0.12;
-		clearing = smoothstep(clearing_threshold, clearing_threshold + 0.1, clearing_noise) * flat_area * flat_dirt_amount;
+		clearing = smoothstep(clearing_threshold, clearing_threshold + 0.1, clearing_noise) * flat_soft * flat_dirt_amount
+				* far_from_water;
 	}
-	float path = smoothstep(0.3, 0.6, max(worn, clearing + (fine - 0.5) * 0.15)) * smoothstep(rock_to, rock_to + 0.1, steepness);
+	float wear = max(worn, clearing + (fine - 0.5) * 0.15);
+	// Sesión 61 (César: corte recto en diagonal al sur de la isla): la tierra pisada se quitaba en la cuesta en un margen
+	// de pendiente muy corto (0,1), y donde la malla dobla a lo largo de una diagonal el corte seguía ese pliegue. Ahora el
+	// margen es más ancho (`path_slope_soft`) y el ruido mueve el borde.
+	float path_slope = steepness + (mid - 0.5) * 0.12 + (fine - 0.5) * 0.04;
+	float path = smoothstep(0.3, 0.6, wear) * smoothstep(rock_to - 0.02, rock_to + path_slope_soft, path_slope);
 	// La tierra (y sus piedrecitas) solo se calcula donde hay tierra pisada: con `path` en 0 no se vería (sesión 60).
 	if (path > 0.0) {
-		vec3 soil = dirt * (0.9 + 0.12 * fine + 0.08 * mid);
-		// Piedrecitas: motas pequeñas y redondeadas, algo más oscuras o algo más claras.
-		vec2 speck_p = mat2(vec2(0.6, 0.8), vec2(-0.8, 0.6)) * p * 6.0;
-		float pebble = smoothstep(0.78, 0.84, value_noise(speck_p + 29.0)) * pebble_amount;
+		// Sesión 61: del polvo claro del borde al marrón apretado de lo más pisado.
+		float narrow = smoothstep(0.25, 0.6, value_noise(p * dirt_edge_scale + 123.0));   // 1 = tramo de borde estrecho
+		float core = smoothstep(dirt_core_from - narrow * dirt_edge_vary, dirt_core_to - narrow * dirt_edge_vary, wear);
+		vec3 edge_color = mix(dirt_edge, dirt_core, narrow * dirt_edge_fade);
+		vec3 soil = mix(edge_color, dirt_core, core) * (0.93 + 0.1 * fine + 0.06 * mid);
+		// Piedrecitas: motas pequeñas y redondeadas, algo más oscuras o algo más claras que la tierra de alrededor.
+		mat2 speck_turn = mat2(vec2(0.6, 0.8), vec2(-0.8, 0.6));
+		vec2 speck_p = speck_turn * p * 6.0;
+		vec3 speck = value_noise_grad(speck_p + 29.0);
+		float pebble = smoothstep(0.78, 0.84, speck.x) * pebble_amount;
 		float pebble_tone = step(0.5, value_noise(speck_p * 0.5 + 91.0)); // unas más oscuras y otras más claras
-		soil = mix(soil, dirt * mix(0.7, 1.1, pebble_tone), pebble * 0.8);
+		soil = mix(soil, soil * mix(0.72, 1.12, pebble_tone), pebble * 0.8);
 		color = mix(color, soil, path);
+		// Relieve: la pendiente de la mota inclina la normal (las claras hacia arriba, las oscuras hacia abajo).
+		if (pebble_relief > 0.0 && pebble > 0.0) {
+			float s = clamp((speck.x - 0.78) / 0.06, 0.0, 1.0);
+			vec2 slope_q = speck.yz * (6.0 * s * (1.0 - s) / 0.06) * pebble_amount;
+			// De las coordenadas del ruido a metros del mundo (giros de 30° y de las motas, y la escala 6).
+			mat2 to_noise = speck_turn * mat2(vec2(0.866, 0.5), vec2(-0.5, 0.866)) * 6.0;
+			vec2 slope = transpose(to_noise) * slope_q * (pebble_tone * 2.0 - 1.0) * pebble_relief * path;
+			vec3 n = normalize(world_normal);
+			vec3 g = vec3(slope.x, 0.0, slope.y);
+			g -= n * dot(g, n);
+			NORMAL = normalize((VIEW_MATRIX * vec4(normalize(n - g), 0.0)).xyz);
+		}
 	}
 
 	// Hondura bajo el agua en este punto y altura sobre ella.
