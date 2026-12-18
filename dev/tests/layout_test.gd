@@ -319,16 +319,25 @@ func _ready() -> void:
 		# (su borde es verde: nada de tierra pisada ni sendero alrededor, César) y con explanada al este para el extractor.
 		var stone_cells: Array[Vector2i] = alba.cells_of("S")
 		var stone_ok: bool = stone_cells.size() == 9 and alba.ground(stone_cells[4]) == IslandLayout.Ground.HIGH_FLAT
+		var stone_why: String = ""   # qué condición falla y dónde (sesión 62), para no adivinar
+		if stone_cells.size() != 9:
+			stone_why = "la veta tiene %d casillas (deben ser 9)" % stone_cells.size()
+		elif not stone_ok:
+			stone_why = "el suelo del centro %s no es explanada alta (es %d)" % [stone_cells[4], alba.ground(stone_cells[4])]
 		if stone_ok:
 			for dy: int in range(-1, 4):
 				for dx: int in range(-1, 4):
 					var around: Vector2i = stone_cells[0] + Vector2i(dx, dy)
 					if alba.is_path(around) or alba.wear(around) > 0.25:
 						stone_ok = false
+						stone_why += "tierra pisada o sendero en %s (pisada %.2f, sendero %s); " % [around, alba.wear(around), alba.is_path(around)]
 			for dy: int in range(3):
-				if not alba.can_build(stone_cells[0] + Vector2i(3, dy)) or not alba.can_build(stone_cells[0] + Vector2i(4, dy)):
-					stone_ok = false
-		_check("Isla Alba: la veta de piedra está en la explanada alta, rodeada de césped y con sitio al este", stone_ok)
+				for ex: int in range(3, 5):
+					var east: Vector2i = stone_cells[0] + Vector2i(ex, dy)
+					if not alba.can_build(east):
+						stone_ok = false
+						stone_why += "no se puede construir al este en %s; " % east
+		_check("Isla Alba: la veta de piedra está en la explanada alta, rodeada de césped y con sitio al este %s" % (("(" + stone_why.strip_edges() + ")") if not stone_ok else ""), stone_ok)
 		# Poblar desde el plano (C5.3c): árboles y la veta, solo en una partida nueva.
 		var isle: IslandState = WorldState.get_island(&"test_alba")
 		isle.apply_layout(alba)

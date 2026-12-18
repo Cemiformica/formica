@@ -26,8 +26,8 @@ uniform vec3 dirt : source_color = vec3(0.71, 0.62, 0.49);
 uniform vec3 dirt_edge : source_color = vec3(0.78, 0.69, 0.53);
 uniform vec3 dirt_core : source_color = vec3(0.62, 0.49, 0.36);
 // Entre qué desgaste se pasa del borde al centro (el desgaste es el mismo valor que decide dónde hay tierra pisada).
-uniform float dirt_core_from = 0.45;
-uniform float dirt_core_to = 0.85;
+uniform float dirt_core_from = 0.5;
+uniform float dirt_core_to = 0.68;
 // Borde irregular (sesión 61, César): el ancho máximo del borde claro no cambia, pero por tramos se estrecha y casi
 // desaparece. En esos tramos el marrón del centro se adelanta `dirt_edge_vary` (de desgaste) y el color del borde se
 // acerca al del centro `dirt_edge_fade` (0 = nada, 1 = del todo). Los dos a 0: borde igual en todas partes. Más suave:
@@ -191,7 +191,9 @@ void fragment() {
 	// de pendiente muy corto (0,1), y donde la malla dobla a lo largo de una diagonal el corte seguía ese pliegue. Ahora el
 	// margen es más ancho (`path_slope_soft`) y el ruido mueve el borde.
 	float path_slope = steepness + (mid - 0.5) * 0.12 + (fine - 0.5) * 0.04;
-	float path = smoothstep(0.3, 0.6, wear) * smoothstep(rock_to - 0.02, rock_to + path_slope_soft, path_slope);
+	// Sesión 62 (César: bordes con manchas anchas y blandas): el paso de césped a tierra y el del polvo claro al marrón
+	// son más cortos (antes 0,3–0,6 y 0,45–0,85), así el borde es más estrecho y se marca más.
+	float path = smoothstep(0.38, 0.52, wear) * smoothstep(rock_to - 0.02, rock_to + path_slope_soft, path_slope);
 	// La tierra (y sus piedrecitas) solo se calcula donde hay tierra pisada: con `path` en 0 no se vería (sesión 60).
 	if (path > 0.0) {
 		// Sesión 61: del polvo claro del borde al marrón apretado de lo más pisado.

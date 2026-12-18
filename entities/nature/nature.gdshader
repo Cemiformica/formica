@@ -123,6 +123,14 @@ const float LEAF_MIP_KEEP = 0.15;   // sesión 60: la máscara con borde de dist
 // última `TreeView` pone la versión lejana (solo las bolas): el cambio de modelo no se ve. LEAF_FADE_END debe ser igual a
 // `TreeView.LEAF_DISTANCE`. (César: a 22–28 m los árboles se quedaban calvos demasiado cerca, y a 38–48 m el cambio aún se
 // notaba.)
+// Sesión 62 (César, referencia Quadrillion Carrots: miles de hojas juntas sin que los solapes se vean raros): dos oscurecimientos
+// que hacen que lo que se tapa parezca sombra y no «otra hoja distinta» (1 = sin oscurecer):
+//  - CARD_BASE_DARK: la base de cada tarjeta (de donde nace) es más oscura que la punta; donde una tarjeta tapa a otra queda
+//    una sombra de contacto suave y las capas se leen como un solo montón.
+//  - LEAF_CORE_DARK: la bola o piso de debajo de las tarjetas es más oscura que ellas; lo que se ve por los huecos parece el
+//    interior en sombra de la copa y no una pieza lisa distinta (se veía como si las hojas flotaran).
+const float CARD_BASE_DARK = 0.80;
+const float LEAF_CORE_DARK = 0.72;
 const float LEAF_FADE_START = 70.0;
 const float LEAF_FADE_END = 90.0;
 
@@ -192,6 +200,7 @@ void fragment() {
 	// ALPHA_ANTIALIASING_EDGE = 0.3;
 	// ALPHA_TEXTURE_COORDINATE = texel;
 	float card_shade = mix(1.0, mask.r / LEAF_MASK_MEAN, is_card);
+	card_shade *= mix(1.0, mix(CARD_BASE_DARK, 1.0, smoothstep(0.0, 0.7, COLOR.r)), is_card);   // COLOR.r = 0 en la base de la tarjeta, 1 en la punta
 
 	vec3 color = texture(palette_texture, UV).rgb;
 	vec4 surface = texture(surface_texture, UV);
@@ -279,7 +288,8 @@ void fragment() {
 	float leaf_mask = max(is_leaf, is_palm_leaf);
 	vec3 leaf_tone = mix(vec3(1.0), mix(LEAF_BOTTOM_TINT, LEAF_TOP_TINT, leaf_up), leaf_mask);
 
-	ALBEDO = clamp(color * tint * toy * leaf_tone * card_shade, 0.0, 1.0);
+	float core_dark = mix(1.0, LEAF_CORE_DARK, is_leaf * (1.0 - is_card));
+	ALBEDO = clamp(color * tint * toy * leaf_tone * card_shade * core_dark, 0.0, 1.0);
 	RIM = LEAF_RIM * leaf_mask;
 	RIM_TINT = LEAF_RIM_TINT;
 	BACKLIGHT = LEAF_BACKLIGHT * leaf_mask;

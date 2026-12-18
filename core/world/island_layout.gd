@@ -298,6 +298,8 @@ static func from_text(text: String) -> IslandLayout:
 		for x: int in mini(worn_rows[y].length(), width):
 			if worn_rows[y][x] == "x":
 				layout._worn[y * width + x] = 1
+			elif worn_rows[y][x] == "h":
+				layout._worn[y * width + x] = 2   # media casilla de tierra pisada (sesión 62): ver WEAR_HALF
 	layout.fence_cells = _layer_cells(PackedStringArray(layers.get(FENCE_LAYER_HEADER, [])), "b", layout.size)
 	layout.ladder_cells = _layer_cells(PackedStringArray(layers.get(LADDER_LAYER_HEADER, [])), "e", layout.size)
 	layout._forced_grass.resize(width * rows.size())
@@ -2215,11 +2217,48 @@ func _compute_wear() -> void:
 				continue
 			var index: int = y * size.x + x
 			_wear[index] *= 1.0 - smoothstep(WEAR_FLAT_FROM, WEAR_FLAT_TO, _drops[index])
+	if WEAR_SMOOTH:
+		_smooth_wear()
+	# Casillas «a medias» (`h` en la capa de tierra pisada): ni césped ni tierra del todo, para que el borde baje en
+	# diagonal y no en escalón. Van después del suavizado y mandan sobre él.
+	for y: int in size.y:
+		for x: int in size.x:
+			if _worn[y * size.x + x] == 2 and not is_steep(Vector2i(x, y)):
+				_wear[y * size.x + x] = WEAR_HALF
 	# El césped pintado manda (sesión 26): sin tierra pisada, también en el sendero.
 	for y: int in size.y:
 		for x: int in size.x:
 			if is_forced_grass(Vector2i(x, y)):
 				_wear[y * size.x + x] = 0.0
+
+## Suaviza la tierra pisada con un desenfoque de 3 × 3 (sesión 62, César: la S del sendero se veía escalonada, como
+## casillas). No toca los pies de acantilado ni las lomas (para eso se quitaron en `_put_wear`) y no debilita los centros
+## (se queda con el mayor entre el desenfoque y el 85 % del valor de antes). Se hace antes del césped pintado, que sigue
+## mandando. `WEAR_SMOOTH = false` vuelve a lo de antes.
+const WEAR_SMOOTH: bool = true
+## Tierra pisada de una casilla «a medias» (`h`): justo en el umbral del shader, así el borde la cruza por la mitad.
+const WEAR_HALF: float = 0.45
+const _BLUR_KERNEL: Array[float] = [1.0, 2.0, 1.0]
+func _smooth_wear() -> void:
+	var source: PackedFloat32Array = _wear.duplicate()
+	for y: int in size.y:
+		for x: int in size.x:
+			var cell := Vector2i(x, y)
+			if not is_land(cell) or is_steep(cell) or _touches_hill(cell):
+				continue
+			var total: float = 0.0
+			var sum: float = 0.0
+			for dy: int in range(-1, 2):
+				for dx: int in range(-1, 2):
+					var other := Vector2i(x + dx, y + dy)
+					if not has_cell(other):
+						continue
+					var weight: float = _BLUR_KERNEL[dx + 1] * _BLUR_KERNEL[dy + 1]
+					total += weight
+					sum += weight * source[other.y * size.x + other.x]
+			var index: int = y * size.x + x
+			_wear[index] = maxf(sum / total, source[index] * 0.85)
+
 
 ## Casillas a `radius` casillas o menos (en diagonal también cuenta 1) de agua de la isla (lago, río, remanso): 1; las
 ## demás, 0.
@@ -2269,8 +2308,24 @@ func _add_wear_line(a: Vector2, b: Vector2, width: float) -> void:
 			_put_wear(Vector2i(x, y), (1.0 - point.distance_to(closest) / width) * WEAR_TRAIL_STRENGTH)
 
 
+## ¿Es la casilla una loma (alta o baja) o toca una (a 1 casilla, en diagonal también)? La tierra pisada de las manchas
+## y del camino suave no sube por las lomas: el suelo allí cambia de pendiente y salían bordes finos de pintura verde.
+func _touches_hill(cell: Vector2i) -> bool:
+	for dy: int in range(-1, 2):
+		for dx: int in range(-1, 2):
+			var other := Vector2i(cell.x + dx, cell.y + dy)
+			if not has_cell(other):
+				continue
+			var g: Ground = ground(other)
+			if g == Ground.HILL or g == Ground.HIGH_HILL:
+				return true
+	return false
+
+
 func _put_wear(cell: Vector2i, amount: float) -> void:
 	if amount <= 0.0 or not is_land(cell) or _is_slope(cell) or is_steep(cell):
 		return   # ni en la ladera (solo el sendero) ni al pie de un acantilado (captura de César)
+	if _touches_hill(cell):
+		return   # ni sobre una loma ni pegada a ella: la mancha redonda se montaba en la aguja (sesión 62, captura de César)
 	var index: int = cell.y * size.x + cell.x
 	_wear[index] = maxf(_wear[index], amount)

@@ -101,8 +101,9 @@ const GRASS_WALL_ROCK_UP: float = 0.64
 ## Sesión 45 (César: matas sueltas sobre la tierra pisada): entre qué valores de «tierra pisada» (COLOR.b del terreno) se
 ## quita el césped. El shader pinta tierra desde ~0,3 (con el ruido del borde, a ratos desde ~0,15), así que quitarlo solo
 ## entre 0,38 y 0,62 dejaba una franja de matas sobre tierra ya pintada. Para volver a lo de antes: 0,38 y 0,62.
-const GRASS_PATH_REMOVE_FROM: float = 0.18
-const GRASS_PATH_REMOVE_TO: float = 0.42
+## Sesión 62: el shader pinta ahora la tierra desde ~0,38 (antes 0,3), así que el césped se quita un poco más tarde (antes 0,18 y 0,42).
+const GRASS_PATH_REMOVE_FROM: float = 0.26
+const GRASS_PATH_REMOVE_TO: float = 0.48
 const GRASS_ROCK_FADE: float = 0.04
 const GRASS_WALL_FROM: float = 0.15
 ## Objetos del plano bajo los que no crece: todos menos las arboledas y los árboles sueltos.

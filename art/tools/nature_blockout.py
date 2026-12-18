@@ -17,6 +17,7 @@
 # Dónde tocar: la lista PIECES (qué variantes hay y con qué semilla) y las medidas de cada función.
 # Sesión 60: las copas de los robles llevan tarjetas de hojas recortadas con la máscara `leaf_clusters.png` (constantes CARD_*,
 # más abajo), con color de vértice «wind» para el viento; cada roble sale también en versión lejana sin ellas (`<nombre>_far`).
+# Sesión 62: las agujas de los pinos van en coronas ordenadas por piso (constantes PINE_RING_*).
 # Sesión 61: los pinos (maduro y joven) llevan también tarjetas, con ramitas de agujas (mitad derecha del atlas, constantes
 # PINE_CARD_*) puestas sobre todo en el borde de cada piso, y su versión lejana.
 
@@ -210,7 +211,7 @@ CANOPY_OVERLAP = 0.15  # cuánto baja la bola central por debajo de la punta del
 CARD_DENSITY = 85.0      # tarjetas por bola = esto × (radio de la bola / tamaño del árbol)², mínimo CARD_MIN
 CARD_MIN = 12
 CARD_SIZE = (1.10, 1.60) # lado de la tarjeta, en radios de la bola (mínimo, máximo)
-CARD_LIFT = (5.0, 35.0)  # grados que se separa de la bola la tarjeta (mínimo, máximo)
+CARD_LIFT = (2.0, 20.0)  # grados que se separa de la bola la tarjeta (mínimo, máximo); sesión 62b: antes (5, 35), las hojas se veían flotando
 CARD_SINK = 0.28         # cuánto se hunde la base en la bola (en lados de tarjeta): el racimo nace dentro de la bola
 CARD_YAW = 0.6           # giro al azar de cada tarjeta sobre la bola (radianes)
 CARD_Z_MIN = -0.80       # hasta qué altura de la bola hay tarjetas (-1 = también bajo el todo; 1 = solo arriba)
@@ -221,6 +222,21 @@ CARD_COLOR_SHIFT = 0.3   # parte de las tarjetas que toman el verde vecino al de
 CARD_ATLAS = 2           # racimos por lado de cada mitad del atlas de `leaf_clusters.png`
 # Sesión 61: el atlas es doble de ancho (roble a la izquierda, agujas a la derecha): la U de la máscara va de 0 a 1 en todo él.
 CARD_ATLAS_HALVES = 2
+
+
+# Sesión 62 (César: con el viento, los grupos de hojas se atraviesan y no queda limpio): el desfase de cada tarjeta (canal G
+# del color «wind») ya no es al azar, sino una onda que viaja por la copa según dónde está la tarjeta. Las vecinas se mecen
+# casi a la vez (casi no se mueven unas respecto a otras: no se cruzan) y la copa entera sigue viéndose viva. Ciclos que
+# cambia el desfase por metro en x, y, z del modelo (0,1 → a 0,5 m de distancia solo 18° de diferencia) y azar pequeño.
+CARD_WAVE = (0.11, 0.07, 0.09)
+CARD_WAVE_JITTER = 0.05   # ± ciclos de azar por tarjeta
+
+
+def wave_phase(points: list, rng: random.Random) -> float:
+    # Desfase (0–1) de una tarjeta a partir de su centro; siempre gasta un número del azar, así el resto de la receta no cambia.
+    c = sum(points, Vector((0.0, 0.0, 0.0))) / len(points)
+    jitter = (rng.random() - 0.5) * 2.0 * CARD_WAVE_JITTER
+    return (c.x * CARD_WAVE[0] + c.y * CARD_WAVE[1] + c.z * CARD_WAVE[2] + jitter) % 1.0
 
 
 def mask_uv_for(cell: int, needles: bool, corners: list) -> list:
@@ -290,9 +306,45 @@ def add_cards(groups: dict, blobs: list, index: int, squash: float, size: float,
             normals.append((face * (1.0 - CARD_NORMAL) + radial * CARD_NORMAL).normalized())
         mask_uv = mask_uv_for(cell, False, corners)
         wind = [(v, 0.0, 0.0, 1.0) for _u, v in corners]
-        phase = rng.random()
+        phase = wave_phase(points, rng)
         wind = [(r, phase, b, a) for r, _g, b, a in wind]
         groups.setdefault(color, []).append((points, normals, mask_uv, wind))
+
+
+# Sesión 62 (César: las tarjetas, vistas de lado, se ven como láminas planas que se atraviesan): cada tarjeta se dobla por la
+# mitad a lo largo, como un tejado (el lomo hacia fuera), así de canto sigue habiendo grosor y la copa deja de leerse como
+# papeles. Cuesta el doble de triángulos por tarjeta. Cuánto sale el lomo, en lados de tarjeta (0 = tarjetas planas, como antes).
+CARD_FOLD = 0.22
+# Sesión 62b (César: con el doblez, las hojas parecían flotar y la copa quedaba hueca): el lomo solo sale esta parte del
+# doblez y las esquinas se hunden el resto hacia la bola; así la tarjeta sigue apoyada en ella en vez de hacer una tienda.
+CARD_FOLD_RIDGE = 0.3
+
+
+def _fold(points: list, normals: list, mask_uv: list, wind: list):
+    # Una tarjeta de cuatro esquinas (0,0), (1,0), (1,1), (0,1) pasa a seis vértices: dos nuevos en medio del borde de abajo y
+    # del de arriba, adelantados hacia donde mira la tarjeta. Devuelve (vértices, normales, uv, viento, caras).
+    across = points[1] - points[0]
+    face = across.cross(points[3] - points[0]).normalized()
+    mean_normal = sum(normals, Vector((0.0, 0.0, 0.0)))
+    if face.dot(mean_normal) < 0.0:
+        face = -face
+    fold = CARD_FOLD * across.length
+    ridge = face * (fold * CARD_FOLD_RIDGE)
+    sink = face * (fold * (1.0 - CARD_FOLD_RIDGE))
+
+    def mid(i: int, j: int):
+        point = (points[i] + points[j]) * 0.5 + ridge
+        normal = ((normals[i] + normals[j]) * 0.5).normalized()
+        uv = ((mask_uv[i][0] + mask_uv[j][0]) * 0.5, (mask_uv[i][1] + mask_uv[j][1]) * 0.5)
+        w = tuple((a + b) * 0.5 for a, b in zip(wind[i], wind[j]))
+        return point, normal, uv, w
+
+    low, high = mid(0, 1), mid(3, 2)
+    verts = [p - sink for p in points] + [low[0], high[0]]
+    norms = list(normals) + [low[1], high[1]]
+    uvs = list(mask_uv) + [low[2], high[2]]
+    winds = list(wind) + [low[3], high[3]]
+    return verts, norms, uvs, winds, [(0, 4, 5, 3), (4, 1, 2, 5)]
 
 
 def finish_cards(name: str, cards: list, color, root, mat):
@@ -300,13 +352,18 @@ def finish_cards(name: str, cards: list, color, root, mat):
     # de la máscara (segunda), sus normales y el color de vértice «wind».
     verts, faces, normals, mask_uv, wind = [], [], [], [], []
     for points, card_normals, card_uv, card_wind in cards:
+        if CARD_FOLD > 0.0:
+            card_verts, card_norms, card_uvs, card_winds, card_faces = _fold(points, card_normals, card_uv, card_wind)
+        else:
+            card_verts, card_norms, card_uvs, card_winds, card_faces = points, card_normals, card_uv, card_wind, [(0, 1, 2, 3)]
         for side in (0, 1):
             base = len(verts)
-            verts.extend(points)
-            normals.extend(card_normals)
-            mask_uv.extend(card_uv)
-            wind.extend(card_wind)
-            faces.append((base, base + 1, base + 2, base + 3) if side == 0 else (base + 3, base + 2, base + 1, base))
+            verts.extend(card_verts)
+            normals.extend(card_norms)
+            mask_uv.extend(card_uvs)
+            wind.extend(card_winds)
+            for quad in card_faces:
+                faces.append(tuple(base + i for i in (quad if side == 0 else reversed(quad))))
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata([tuple(v) for v in verts], [], faces)
     swatch = swatch_uv(*color)
@@ -456,22 +513,24 @@ PINE_SIDES = 10
 # y ramitas de agujas encima). Cada piso del pino hace de «bola»: las ramitas nacen dentro del piso, cerca de su borde, y
 # salen hacia fuera y algo hacia abajo, casi planas (como las ramas de un abeto); unas pocas salen por encima del piso,
 # más levantadas. La luz de cada vértice toma casi del todo la dirección desde el eje del pino (el piso se lee como un
-# volumen). Dónde tocar: estas constantes (sin tarjetas en los pinos: PINE_CARD_HEM y PINE_CARD_TOP a 0).
-PINE_CARD_HEM = 3.6       # ramitas en el borde de un piso = esto × radio del piso / 0,1 (un piso de 0,88 m lleva ~32)
-PINE_CARD_TOP = 1.0       # parte de más, sobre la falda del piso, más levantadas
-PINE_CARD_SIZE = (0.70, 0.95)   # lado de la tarjeta, en radios del piso
-PINE_CARD_MIN_SIDE = 0.36       # lado mínimo en metros (los pisos de arriba y los pinos jóvenes son pequeños; sesión 61c: 0,12 → 0,36)
-PINE_CARD_MIN_HEM = 22    # mínimo de ramitas en el borde de cualquier piso (sesión 61c, César: arriba quedaba calvo)
-PINE_CARD_MIN_TOP = 18    # mínimo de ramitas sobre la ladera de cualquier piso
-PINE_CARD_UNDER = 0.6     # ramitas que cuelgan bajo cada piso, en partes de las del borde (sesión 61e, César: desde abajo
-                          # se veía el plato oscuro de cada piso con su borde recto)
-PINE_CARD_UNDER_DROOP = (38.0, 65.0)   # grados que caen las de debajo
+# volumen). Dónde tocar: estas constantes (sin tarjetas en los pinos: PINE_RING_PER_RADIUS, PINE_RING_MIN y PINE_CARD_TUFT a 0).
+# Sesión 62 (César: las hojas de los pinos se solapaban y salían en todas direcciones; opción A «pisos ordenados»): cada piso
+# lleva coronas de ramitas a distancias iguales, todas hacia fuera y con la misma caída (como tejas), en vez de ramitas al azar.
+PINE_RING_PER_RADIUS = 20.0   # ramitas de la corona del borde = esto × radio del piso (un piso de 0,88 m lleva ~18)
+PINE_RING_MIN = 12            # mínimo de la corona del borde (pisos pequeños)
+PINE_RING_INNER = 0.75        # corona de encima de la ladera, en partes de la del borde (girada media vuelta)
+PINE_RING_INNER_START = (0.10, 0.30)   # dónde nace cada una, en radios del piso desde el eje
+PINE_RING_JITTER = 0.12       # lo que se descoloca cada ramita de su sitio, en pasos de la corona (0 = reloj)
+PINE_CARD_SIZE = (1.05, 1.25)   # lado de la tarjeta, en radios del piso (sesión 62b, César: quedaban calvos: más grandes)
+PINE_CARD_MIN_SIDE = 0.45       # lado mínimo en metros (los pisos de arriba y los pinos jóvenes son pequeños)
+PINE_CARD_UNDER = 0.5     # corona de debajo, en partes de la del borde (desde abajo se veía el plato oscuro del piso)
+PINE_CARD_UNDER_DROOP = (45.0, 55.0)   # grados que caen las de debajo
 PINE_CARD_TUFT = 6        # ramitas del penacho de la punta (último piso), hacia arriba
 PINE_CARD_TUFT_LIFT = (45.0, 72.0)   # grados que suben las del penacho
-PINE_CARD_START = (0.35, 0.70)  # dónde nace la ramita, en radios del piso desde el eje (dentro del piso)
-PINE_CARD_DROOP = (18.0, 42.0)   # grados que cae la ramita del borde respecto a la horizontal
-PINE_CARD_ROLL = 60.0     # giro al azar de la ramita sobre su largo (grados): casi plana, pero que se vea desde el lado
-PINE_CARD_TOP_LIFT = (4.0, 22.0)   # grados que se levanta la ramita de encima sobre la ladera del piso (sesión 61b)
+PINE_CARD_START = (0.30, 0.45)  # dónde nace la ramita, en radios del piso desde el eje (dentro del piso)
+PINE_CARD_DROOP = (24.0, 32.0)   # grados que cae la ramita del borde respecto a la horizontal
+PINE_CARD_ROLL = 12.0     # giro al azar de la ramita sobre su largo (grados): casi plana, pero que se vea desde el lado
+PINE_CARD_TOP_LIFT = (6.0, 14.0)   # grados que se levanta la ramita de encima sobre la ladera del piso (sesión 61b)
 PINE_CARD_NORMAL = 0.85   # cuánto toma cada vértice la dirección desde el eje del pino (1 = piso liso)
 PINE_CARD_COLOR_SHIFT = 0.3
 
@@ -495,40 +554,33 @@ def _pine_slope(t: float, r: float, height: float) -> float:
 
 def add_pine_cards(groups: dict, r: float, z0: float, z1: float, color, rng: random.Random, crown: bool = False) -> None:
     # Ramitas de un piso de pino de radio `r` entre `z0` y `z1` en `groups` (por color, como `add_cards`).
-    hem = max(PINE_CARD_MIN_HEM, int(round(PINE_CARD_HEM * r / 0.1)))
-    top = max(PINE_CARD_MIN_TOP, int(round(hem * PINE_CARD_TOP)))
-    tuft = PINE_CARD_TUFT if crown else 0
-    under = int(round(hem * PINE_CARD_UNDER))
+    ring = max(PINE_RING_MIN, int(round(PINE_RING_PER_RADIUS * r)))
+    inner = max(6, int(round(ring * PINE_RING_INNER)))
+    under = max(5, int(round(ring * PINE_CARD_UNDER)))
     height = z1 - z0
     centre = Vector((0.0, 0.0, z0 + 0.25 * height))   # centro de luz del piso: algo por encima de la falda
     start_phi = rng.uniform(0.0, math.tau)
-    for n in range(hem + top + tuft + under):
-        on_top = hem <= n < hem + top
-        if n >= hem + top + tuft:
-            # Debajo (sesión 61e): nacen bajo el plato, entre el tronco y el borde, y cuelgan hacia fuera y abajo.
-            phi = start_phi + math.tau * (n + rng.uniform(-0.4, 0.4)) / max(1, under) + 0.5
-            start = rng.uniform(0.25, 0.65) * r
-            z = z0 - 0.02 * height
-            pitch = -math.radians(rng.uniform(*PINE_CARD_UNDER_DROOP))
-        elif n >= hem + top:
-            # Penacho (sesión 61c): desde cerca de la punta del último piso, hacia arriba y algo hacia fuera.
-            phi = rng.uniform(0.0, math.tau)
-            start = rng.uniform(0.0, 0.15) * r
-            z = z0 + rng.uniform(0.55, 0.75) * height
-            pitch = math.radians(rng.uniform(*PINE_CARD_TUFT_LIFT))
-        elif on_top:
-            # Sesión 61b (César: se veían «faldas»): las de encima van como tejas sobre la ladera del piso, nacen dentro
-            # de él y bajan con su misma cuesta, algo levantadas, para tapar el cono entre una fila de bordes y la siguiente.
-            phi = rng.uniform(0.0, math.tau)
-            start = rng.uniform(0.12, 0.55) * r
-            z = _pine_surface(start / r, z0, height) - 0.04 * height
-            slope = _pine_slope(start / r, r, height)
-            pitch = -slope + math.radians(rng.uniform(*PINE_CARD_TOP_LIFT))
-        else:
-            phi = start_phi + math.tau * (n + rng.uniform(-0.35, 0.35)) / hem
-            start = rng.uniform(*PINE_CARD_START) * r
-            z = z0 + 0.04 * height + (1.0 - start / r) * 0.22 * height
-            pitch = -math.radians(rng.uniform(*PINE_CARD_DROOP))
+    jit = PINE_RING_JITTER
+    specs = []   # (ángulo, distancia al eje, altura, inclinación, ¿es de encima?)
+    for i in range(ring):   # corona del borde
+        phi = start_phi + math.tau * (i + rng.uniform(-jit, jit)) / ring
+        start = rng.uniform(*PINE_CARD_START) * r
+        z = z0 + 0.04 * height + (1.0 - start / r) * 0.22 * height
+        specs.append((phi, start, z, -math.radians(rng.uniform(*PINE_CARD_DROOP)), False))
+    for i in range(inner):   # corona de encima: como tejas sobre la ladera, girada media vuelta
+        phi = start_phi + math.tau * (i + 0.5 + rng.uniform(-jit, jit)) / inner
+        start = rng.uniform(*PINE_RING_INNER_START) * r
+        z = _pine_surface(start / r, z0, height) - 0.04 * height
+        pitch = -_pine_slope(start / r, r, height) + math.radians(rng.uniform(*PINE_CARD_TOP_LIFT))
+        specs.append((phi, start, z, pitch, True))
+    for i in range(under):   # corona de debajo: nacen bajo el plato y cuelgan hacia fuera
+        phi = start_phi + math.tau * (i + 0.25 + rng.uniform(-jit, jit)) / under
+        specs.append((phi, 0.45 * r, z0 - 0.02 * height, -math.radians(rng.uniform(*PINE_CARD_UNDER_DROOP)), False))
+    if crown:   # penacho de la punta: pocas ramitas a intervalos iguales, hacia arriba
+        for i in range(PINE_CARD_TUFT):
+            phi = start_phi + math.tau * (i + rng.uniform(-jit, jit)) / PINE_CARD_TUFT
+            specs.append((phi, 0.08 * r, z0 + 0.65 * height, math.radians(rng.uniform(*PINE_CARD_TUFT_LIFT)), True))
+    for phi, start, z, pitch, on_top in specs:
         out = Vector((math.cos(phi), math.sin(phi), 0.0))
         tangent = Vector((-math.sin(phi), math.cos(phi), 0.0))
         up = (out * math.cos(pitch) + Vector((0.0, 0.0, 1.0)) * math.sin(pitch)).normalized()   # hacia donde crece
@@ -552,7 +604,7 @@ def add_pine_cards(groups: dict, r: float, z0: float, z1: float, color, rng: ran
         for p in points:
             radial = Vector((p.x - centre.x, p.y - centre.y, (p.z - centre.z) * 1.6)).normalized()
             normals.append((face * (1.0 - PINE_CARD_NORMAL) + radial * PINE_CARD_NORMAL).normalized())
-        phase = rng.random()
+        phase = wave_phase(points, rng)
         wind = [(v, phase, 0.0, 1.0) for _u, v in corners]
         cell = rng.randrange(CARD_ATLAS * CARD_ATLAS)
         groups.setdefault(card_color, []).append((points, normals, mask_uv_for(cell, True, corners), wind))
